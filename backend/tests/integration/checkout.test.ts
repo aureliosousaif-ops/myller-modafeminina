@@ -36,7 +36,7 @@ vi.mock('../../src/modules/payments/mercadopago.js', () => ({
   verifyMercadoPagoWebhookSignature: mpVerify,
 }));
 
-import { app } from '../../src/app.mjs';
+import { app } from '../../src/app.js';
 import { createHash } from 'node:crypto';
 
 const ORDER_TOKEN = 'test-order-access-token-1234567890';

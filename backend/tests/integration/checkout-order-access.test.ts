@@ -19,7 +19,7 @@ vi.mock('../../src/database/prisma.js', () => ({
 }));
 
 import { hashPassword } from '../../src/shared/security/password.js';
-import { app } from '../../src/app.mjs';
+import { app } from '../../src/app.js';
 import { _resetLoginRateLimitForTests } from '../../src/middlewares/rate-limit-login.js';
 import { createHash } from 'node:crypto';
 
