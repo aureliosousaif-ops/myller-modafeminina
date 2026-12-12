@@ -10,6 +10,7 @@ const { prismaMock, getPrismaMock } = vi.hoisted(() => {
     customer: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
     order: { findMany: vi.fn() },
     accountClaimToken: { updateMany: vi.fn(), create: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
+    passwordResetToken: { updateMany: vi.fn(), create: vi.fn(), findUnique: vi.fn() },
     $transaction: vi.fn(),
   };
   return { prismaMock, getPrismaMock: vi.fn(() => prismaMock) };
@@ -23,6 +24,7 @@ vi.mock('../../src/database/prisma.js', () => ({
 import { hashPassword } from '../../src/shared/security/password.js';
 import { app } from '../../src/app.js';
 import { _resetLoginRateLimitForTests } from '../../src/middlewares/rate-limit-login.js';
+import { _resetPublicRateLimitForTests } from '../../src/middlewares/rate-limit-public.js';
 import { createHash } from 'node:crypto';
 
 const customer = {
@@ -50,6 +52,7 @@ describe('Customer auth/profile/orders', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     _resetLoginRateLimitForTests();
+    _resetPublicRateLimitForTests();
     customer.passwordHash = await hashPassword('Senha@123456');
     customer.sessionVersion = 0;
     prismaMock.$transaction.mockImplementation(async (fn: any) => fn(prismaMock));
@@ -258,4 +261,66 @@ describe('Customer auth/profile/orders', () => {
     const me = await request(app).get('/api/v1/customer/auth/me').set('Cookie', cookie);
     expect(me.status).toBe(401);
   });
+
+  it('password reset request is generic and creates hashed token for existing active account', async () => {
+    prismaMock.customer.findUnique.mockResolvedValue({ id: customer.id, isActive: true, passwordHash: customer.passwordHash });
+    prismaMock.passwordResetToken.updateMany.mockResolvedValue({ count: 0 });
+    prismaMock.passwordResetToken.create.mockResolvedValue({ id: 'rt1' });
+    const res = await request(app)
+      .post('/api/v1/customer/auth/password-reset/request')
+      .set('Origin', 'http://localhost:4173')
+      .send({ email: customer.email });
+    expect(res.status).toBe(200);
+    expect(res.body.data.message).toMatch(/instru/);
+    expect(res.body.data.debugResetToken).toBeTruthy(); // test env only
+    expect(prismaMock.passwordResetToken.create).toHaveBeenCalled();
+    const arg = prismaMock.passwordResetToken.create.mock.calls[0]![0] as any;
+    expect(arg.data.tokenHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(arg.data.customerId).toBe(customer.id);
+  });
+
+  it('password reset request is generic for unknown email (no enumeration)', async () => {
+    prismaMock.customer.findUnique.mockResolvedValue(null);
+    const res = await request(app)
+      .post('/api/v1/customer/auth/password-reset/request')
+      .set('Origin', 'http://localhost:4173')
+      .send({ email: 'naoexiste@myller.com' });
+    expect(res.status).toBe(200);
+    expect(res.body.data.message).toMatch(/instru/);
+    expect(res.body.data.debugResetToken).toBeUndefined();
+    expect(prismaMock.passwordResetToken.create).not.toHaveBeenCalled();
+  });
+
+  it('password reset confirm rejects invalid/expired token', async () => {
+    const rawToken = 'r'.repeat(32);
+    const tokenHash = createHash('sha256').update(rawToken).digest('hex');
+    prismaMock.customer.findUnique.mockResolvedValue({ id: customer.id, isActive: true });
+    prismaMock.passwordResetToken.findUnique.mockResolvedValue({ id: 'rt1', customerId: customer.id, expiresAt: new Date(Date.now() - 1000), usedAt: null });
+    const res = await request(app)
+      .post('/api/v1/customer/auth/password-reset/confirm')
+      .set('Origin', 'http://localhost:4173')
+      .send({ email: customer.email, token: rawToken, password: 'NovaSenha@1234', confirmPassword: 'NovaSenha@1234' });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('INVALID_TOKEN');
+    expect(prismaMock.passwordResetToken.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { tokenHash } }));
+  });
+
+  it('password reset confirm sets new password, consumes token and invalidates sessions', async () => {
+    const rawToken = 's'.repeat(32);
+    const tokenHash = createHash('sha256').update(rawToken).digest('hex');
+    prismaMock.customer.findUnique.mockResolvedValue({ id: customer.id, isActive: true });
+    prismaMock.passwordResetToken.findUnique.mockResolvedValue({ id: 'rt1', customerId: customer.id, expiresAt: new Date(Date.now() + 600000), usedAt: null });
+    prismaMock.passwordResetToken.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+    prismaMock.customer.update.mockResolvedValue({ id: customer.id });
+    const res = await request(app)
+      .post('/api/v1/customer/auth/password-reset/confirm')
+      .set('Origin', 'http://localhost:4173')
+      .send({ email: customer.email, token: rawToken, password: 'NovaSenha@1234', confirmPassword: 'NovaSenha@1234' });
+    expect(res.status).toBe(200);
+    expect(prismaMock.customer.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: customer.id },
+      data: expect.objectContaining({ sessionVersion: { increment: 1 } }),
+    }));
+  });
+
 });

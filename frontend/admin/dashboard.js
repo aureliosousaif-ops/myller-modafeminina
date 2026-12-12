@@ -14,7 +14,9 @@ function showNotice(message, kind = '') {
 
 function formatMoney(cents, currency = 'BRL') {
   if (cents === null || cents === undefined || Number.isNaN(Number(cents))) return 'â€”';
-  return new Intl.NumberFormat('pt-BR', { style: 'currency', currency }).format(Number(cents) / 100);
+  return new Intl.NumberFormat('pt-BR', { style: 'currency', currency }).format(
+    Number(cents) / 100,
+  );
 }
 
 function formatDate(iso) {
@@ -31,7 +33,11 @@ function statusClass(value) {
 async function api(path, options = {}) {
   const res = await fetch(path, {
     credentials: 'include',
-    headers: { 'X-Requested-With': 'fetch', ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(options.headers || {}) },
+    headers: {
+      'X-Requested-With': 'fetch',
+      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(options.headers || {}),
+    },
     ...options,
   });
   const data = await res.json().catch(() => null);
@@ -51,6 +57,8 @@ function renderAdmin(admin) {
   nameEl.textContent = admin.name || 'Administrador';
   roleEl.textContent = admin.role || '';
   emailEl.textContent = admin.email || '';
+  const settingsBtn = document.getElementById('nav-settings');
+  if (settingsBtn) settingsBtn.style.display = admin.role === 'OWNER' ? '' : 'none';
 }
 
 async function loadSummary() {
@@ -65,7 +73,10 @@ async function loadSummary() {
   document.getElementById('metric-active-products').textContent = s.activeProducts ?? 'â€”';
   document.getElementById('metric-total-orders').textContent = s.totalOrders ?? 'â€”';
   document.getElementById('metric-pending-payment').textContent = s.pendingPaymentOrders ?? 'â€”';
-  document.getElementById('metric-paid-revenue').textContent = formatMoney(s.paidRevenueCents ?? 0, 'BRL');
+  document.getElementById('metric-paid-revenue').textContent = formatMoney(
+    s.paidRevenueCents ?? 0,
+    'BRL',
+  );
   document.getElementById('metric-recent-count').textContent = s.recentOrdersCount ?? 'â€”';
 }
 
@@ -129,23 +140,34 @@ async function loadShippingOrders() {
   const wrap = document.getElementById('shipping-table-wrap');
   const tbody = document.getElementById('shipping-tbody');
   const meta = document.getElementById('shipping-meta');
-  loading.style.display = 'block'; empty.style.display = 'none'; wrap.style.display = 'none'; tbody.innerHTML = '';
+  loading.style.display = 'block';
+  empty.style.display = 'none';
+  wrap.style.display = 'none';
+  tbody.innerHTML = '';
   const { res, data } = await api('/api/v1/admin/orders/awaiting-shipping');
   loading.style.display = 'none';
   if (!res.ok || !data?.success) {
-    showNotice(data?.error?.message || 'NÃ£o foi possÃ­vel carregar pedidos aguardando frete.', 'warn');
-    empty.style.display = 'block'; empty.textContent = 'Erro ao carregar.'; return;
+    showNotice(
+      data?.error?.message || 'NÃ£o foi possÃ­vel carregar pedidos aguardando frete.',
+      'warn',
+    );
+    empty.style.display = 'block';
+    empty.textContent = 'Erro ao carregar.';
+    return;
   }
   const items = data.data.items || [];
   meta.textContent = items.length + ' pedido(s)';
-  if (!items.length) { empty.style.display = 'block'; return; }
+  if (!items.length) {
+    empty.style.display = 'block';
+    return;
+  }
   for (const o of items) {
     const tr = document.createElement('tr');
     const dest = [o.shippingCity, o.shippingState, o.shippingCep].filter(Boolean).join(' / ');
     tr.innerHTML = `
       <td>${escapeHtml(o.code)}</td>
       <td>${escapeHtml(formatDate(o.createdAt))}</td>
-      <td>${escapeHtml(dest || '-') }</td>
+      <td>${escapeHtml(dest || '-')}</td>
       <td>${escapeHtml(formatMoney(o.subtotalCents, 'BRL'))}</td>
       <td><input type="number" min="0" step="0.01" value="0" data-ship-input="${escapeHtml(o.id)}" style="width:110px" /></td>
       <td><button type="button" class="nav-item" data-ship-save="${escapeHtml(o.id)}">Salvar frete</button></td>
@@ -157,20 +179,31 @@ async function loadShippingOrders() {
       const id = btn.getAttribute('data-ship-save');
       const input = tbody.querySelector('[data-ship-input="' + CSS.escape(id) + '"]');
       const reais = Number(input.value);
-      if (!Number.isFinite(reais) || reais < 0) { showNotice('Valor de frete invÃ¡lido.', 'warn'); return; }
+      if (!Number.isFinite(reais) || reais < 0) {
+        showNotice('Valor de frete invÃ¡lido.', 'warn');
+        return;
+      }
       const shippingCents = Math.round(reais * 100);
       btn.disabled = true;
-      const { res, data } = await api('/api/v1/admin/orders/' + encodeURIComponent(id) + '/shipping', { method: 'PATCH', body: JSON.stringify({ shippingCents }) });
+      const { res, data } = await api(
+        '/api/v1/admin/orders/' + encodeURIComponent(id) + '/shipping',
+        { method: 'PATCH', body: JSON.stringify({ shippingCents }) },
+      );
       btn.disabled = false;
-      if (!res.ok || !data?.success) { showNotice(data?.error?.message || 'Falha ao salvar frete.', 'warn'); return; }
-      showNotice('Frete cotado para ' + (data.data?.order?.code || 'pedido') + '. Pagamento liberado.', '');
+      if (!res.ok || !data?.success) {
+        showNotice(data?.error?.message || 'Falha ao salvar frete.', 'warn');
+        return;
+      }
+      showNotice(
+        'Frete cotado para ' + (data.data?.order?.code || 'pedido') + '. Pagamento liberado.',
+        '',
+      );
       await loadShippingOrders();
       await loadSummary();
     });
   });
   wrap.style.display = 'block';
 }
-
 
 let _productsCache = [];
 let _categoriesCache = [];
@@ -180,22 +213,30 @@ let _selectedProductId = '';
 async function loadCategories() {
   const sel = document.getElementById('product-category');
   if (!sel) return;
-  const {res,data} = await api('/api/v1/admin/categories');
-  if(!res.ok||!data?.success) return;
+  const { res, data } = await api('/api/v1/admin/categories');
+  if (!res.ok || !data?.success) return;
   _categoriesCache = data.data.items || [];
   const current = sel.value;
-  sel.innerHTML = '<option value="">Selecione...</option>' + _categoriesCache.map(c=>'<option value="'+escapeHtml(c.id)+'">'+escapeHtml(c.name)+'</option>').join('');
+  sel.innerHTML =
+    '<option value="">Selecione...</option>' +
+    _categoriesCache
+      .map((c) => '<option value="' + escapeHtml(c.id) + '">' + escapeHtml(c.name) + '</option>')
+      .join('');
   if (current) sel.value = current;
 }
 
 async function loadSizes() {
   const sel = document.getElementById('variant-size');
   if (!sel) return;
-  const {res,data} = await api('/api/v1/admin/sizes');
-  if(!res.ok||!data?.success) return;
+  const { res, data } = await api('/api/v1/admin/sizes');
+  if (!res.ok || !data?.success) return;
   _sizesCache = data.data.items || [];
   const current = sel.value;
-  sel.innerHTML = '<option value="">Selecione...</option>' + _sizesCache.map(s=>'<option value="'+escapeHtml(s.id)+'">'+escapeHtml(s.label)+'</option>').join('');
+  sel.innerHTML =
+    '<option value="">Selecione...</option>' +
+    _sizesCache
+      .map((s) => '<option value="' + escapeHtml(s.id) + '">' + escapeHtml(s.label) + '</option>')
+      .join('');
   if (current) sel.value = current;
 }
 
@@ -204,33 +245,70 @@ function renderVariantsForSelectedProduct() {
   const tbody = document.getElementById('variants-tbody');
   const meta = document.getElementById('variants-meta');
   if (!wrap || !tbody || !meta) return;
-  const p = _productsCache.find(x=>x.id===_selectedProductId);
-  if (!p) { meta.textContent = 'Selecione um produto para editar.'; wrap.style.display='none'; tbody.innerHTML=''; return; }
+  const p = _productsCache.find((x) => x.id === _selectedProductId);
+  if (!p) {
+    meta.textContent = 'Selecione um produto para editar.';
+    wrap.style.display = 'none';
+    tbody.innerHTML = '';
+    return;
+  }
   meta.textContent = 'Produto: ' + p.name;
   const variants = p.variants || [];
-  if (!variants.length) { wrap.style.display='none'; tbody.innerHTML=''; meta.textContent = 'Produto: ' + p.name + ' (sem variantes)'; return; }
+  if (!variants.length) {
+    wrap.style.display = 'none';
+    tbody.innerHTML = '';
+    meta.textContent = 'Produto: ' + p.name + ' (sem variantes)';
+    return;
+  }
   tbody.innerHTML = '';
   for (const v of variants) {
     const inv = v.inventory || {};
     const tr = document.createElement('tr');
-    tr.innerHTML = '<td>'+escapeHtml(v.size?.label||'—')+'</td><td>'+(v.isActive?'Sim':'Não')+'</td><td>'+(inv.quantityOnHand??0)+'</td><td>'+(inv.quantityReserved??0)+'</td><td>'+(inv.minStock??0)+'</td><td><button class="nav-item" data-toggle-variant="'+escapeHtml(v.id)+'" data-variant-active="'+(v.isActive?'1':'0')+'">'+(v.isActive?'Desativar':'Ativar')+'</button></td>';
+    tr.innerHTML =
+      '<td>' +
+      escapeHtml(v.size?.label || '—') +
+      '</td><td>' +
+      (v.isActive ? 'Sim' : 'Não') +
+      '</td><td>' +
+      (inv.quantityOnHand ?? 0) +
+      '</td><td>' +
+      (inv.quantityReserved ?? 0) +
+      '</td><td>' +
+      (inv.minStock ?? 0) +
+      '</td><td><button class="nav-item" data-toggle-variant="' +
+      escapeHtml(v.id) +
+      '" data-variant-active="' +
+      (v.isActive ? '1' : '0') +
+      '">' +
+      (v.isActive ? 'Desativar' : 'Ativar') +
+      '</button></td>';
     tbody.appendChild(tr);
   }
-  tbody.querySelectorAll('[data-toggle-variant]').forEach(btn => {
+  tbody.querySelectorAll('[data-toggle-variant]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const id = btn.getAttribute('data-toggle-variant');
       const isActive = btn.getAttribute('data-variant-active') === '1';
       btn.disabled = true;
-      const {res,data} = await api('/api/v1/admin/variants/'+encodeURIComponent(id), { method:'PATCH', body: JSON.stringify({ isActive: !isActive }) });
+      const { res, data } = await api('/api/v1/admin/variants/' + encodeURIComponent(id), {
+        method: 'PATCH',
+        body: JSON.stringify({ isActive: !isActive }),
+      });
       btn.disabled = false;
       const msg = document.getElementById('variant-form-msg');
-      if(!res.ok||!data?.success){ msg.className='notice warn'; msg.textContent=data?.error?.message||'Falha ao atualizar variante.'; msg.style.display='block'; return; }
-      msg.className='notice ok'; msg.textContent='Variante atualizada.'; msg.style.display='block';
+      if (!res.ok || !data?.success) {
+        msg.className = 'notice warn';
+        msg.textContent = data?.error?.message || 'Falha ao atualizar variante.';
+        msg.style.display = 'block';
+        return;
+      }
+      msg.className = 'notice ok';
+      msg.textContent = 'Variante atualizada.';
+      msg.style.display = 'block';
       await loadProducts();
       renderVariantsForSelectedProduct();
     });
   });
-  wrap.style.display='block';
+  wrap.style.display = 'block';
 }
 
 function fillProductForm(p) {
@@ -246,7 +324,9 @@ function fillProductForm(p) {
   document.getElementById('product-price-normal').value = p?.priceNormalCents ?? '';
   document.getElementById('product-active').value = String(p?.isActive ?? true);
   document.getElementById('product-description').value = p?.description || '';
-  const imgs = (p?.images || []).map(img => img.url + (img.altText ? ' | ' + img.altText : '')).join('\n');
+  const imgs = (p?.images || [])
+    .map((img) => img.url + (img.altText ? ' | ' + img.altText : ''))
+    .join('\n');
   document.getElementById('product-images').value = imgs;
   renderVariantsForSelectedProduct();
 }
@@ -262,12 +342,27 @@ function readProductForm() {
   const priceNormalCents = priceNormalRaw === '' ? null : Number(priceNormalRaw);
   const isActive = document.getElementById('product-active').value === 'true';
   const description = document.getElementById('product-description').value.trim();
-  const imagesRaw = document.getElementById('product-images').value.split('\n').map(s=>s.trim()).filter(Boolean);
+  const imagesRaw = document
+    .getElementById('product-images')
+    .value.split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean);
   const images = imagesRaw.map((line, idx) => {
     const parts = line.split('|');
-    return { url: parts[0].trim(), altText: (parts[1]||'').trim() || null, isPrimary: idx === 0 };
+    return { url: parts[0].trim(), altText: (parts[1] || '').trim() || null, isPrimary: idx === 0 };
   });
-  return { name, slug, externalKey, categoryId, section, pricePixCents, priceNormalCents, isActive, description: description || null, images };
+  return {
+    name,
+    slug,
+    externalKey,
+    categoryId,
+    section,
+    pricePixCents,
+    priceNormalCents,
+    isActive,
+    description: description || null,
+    images,
+  };
 }
 
 async function loadProducts() {
@@ -276,37 +371,90 @@ async function loadProducts() {
   const wrap = document.getElementById('products-table-wrap');
   const tbody = document.getElementById('products-tbody');
   const meta = document.getElementById('products-meta');
-  if(!loading) return;
-  loading.style.display='block'; empty.style.display='none'; wrap.style.display='none'; tbody.innerHTML='';
-  const {res,data} = await api('/api/v1/admin/products');
-  loading.style.display='none';
-  if(!res.ok||!data?.success){ empty.style.display='block'; empty.textContent=data?.error?.message||'Erro ao carregar produtos.'; return; }
-  const items=data.data.items||[]; _productsCache = items;
-  meta.textContent=items.length+' produto(s)';
-  if(!items.length){ empty.style.display='block'; return; }
-  for(const p of items){
-    const tr=document.createElement('tr');
-    const stockTxt=(p.variants||[]).map(v=>escapeHtml(v.size?.label||'?')+': '+(((v.inventory?.quantityOnHand??0)-(v.inventory?.quantityReserved??0)))).join(', ') || 'â€”';
-    tr.innerHTML = '<td>'+escapeHtml(p.name)+'<div class="muted">'+escapeHtml(p.externalKey||'')+' Â· '+escapeHtml(p.slug||'')+'</div></td><td>'+escapeHtml(p.category?.name||'â€”')+'</td><td>'+escapeHtml(formatMoney(p.pricePixCents,'BRL'))+'</td><td>'+(p.isActive?'Sim':'NÃ£o')+'</td><td>'+stockTxt+'</td><td><div style="display:flex;gap:6px;flex-wrap:wrap;"><button class="nav-item" data-edit-product="'+escapeHtml(p.id)+'">Editar</button><button class="nav-item" data-toggle-product="'+escapeHtml(p.id)+'">'+(p.isActive?'Desativar':'Ativar')+'</button></div></td>';
+  if (!loading) return;
+  loading.style.display = 'block';
+  empty.style.display = 'none';
+  wrap.style.display = 'none';
+  tbody.innerHTML = '';
+  const { res, data } = await api('/api/v1/admin/products');
+  loading.style.display = 'none';
+  if (!res.ok || !data?.success) {
+    empty.style.display = 'block';
+    empty.textContent = data?.error?.message || 'Erro ao carregar produtos.';
+    return;
+  }
+  const items = data.data.items || [];
+  _productsCache = items;
+  meta.textContent = items.length + ' produto(s)';
+  if (!items.length) {
+    empty.style.display = 'block';
+    return;
+  }
+  for (const p of items) {
+    const tr = document.createElement('tr');
+    const stockTxt =
+      (p.variants || [])
+        .map(
+          (v) =>
+            escapeHtml(v.size?.label || '?') +
+            ': ' +
+            ((v.inventory?.quantityOnHand ?? 0) - (v.inventory?.quantityReserved ?? 0)),
+        )
+        .join(', ') || 'â€”';
+    tr.innerHTML =
+      '<td>' +
+      escapeHtml(p.name) +
+      '<div class="muted">' +
+      escapeHtml(p.externalKey || '') +
+      ' Â· ' +
+      escapeHtml(p.slug || '') +
+      '</div></td><td>' +
+      escapeHtml(p.category?.name || 'â€”') +
+      '</td><td>' +
+      escapeHtml(formatMoney(p.pricePixCents, 'BRL')) +
+      '</td><td>' +
+      (p.isActive ? 'Sim' : 'NÃ£o') +
+      '</td><td>' +
+      stockTxt +
+      '</td><td><div style="display:flex;gap:6px;flex-wrap:wrap;"><button class="nav-item" data-edit-product="' +
+      escapeHtml(p.id) +
+      '">Editar</button><button class="nav-item" data-toggle-product="' +
+      escapeHtml(p.id) +
+      '">' +
+      (p.isActive ? 'Desativar' : 'Ativar') +
+      '</button></div></td>';
     tbody.appendChild(tr);
   }
-  tbody.querySelectorAll('[data-edit-product]').forEach(btn=>{
-    btn.addEventListener('click', ()=>{
-      const id=btn.getAttribute('data-edit-product');
-      const p=_productsCache.find(x=>x.id===id);
-      if(p){ fillProductForm(p); showNotice('Editando produto: '+p.name, ''); window.scrollTo({top:0,behavior:'smooth'}); }
+  tbody.querySelectorAll('[data-edit-product]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-edit-product');
+      const p = _productsCache.find((x) => x.id === id);
+      if (p) {
+        fillProductForm(p);
+        showNotice('Editando produto: ' + p.name, '');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
     });
   });
-  tbody.querySelectorAll('[data-toggle-product]').forEach(btn=>{
-    btn.addEventListener('click', async ()=>{
-      const id=btn.getAttribute('data-toggle-product'); btn.disabled=true;
-      const {res,data}=await api('/api/v1/admin/products/'+encodeURIComponent(id)+'/toggle-active',{method:'POST'});
-      btn.disabled=false;
-      if(!res.ok||!data?.success){ showNotice(data?.error?.message||'Falha ao atualizar produto.','warn'); return; }
-      showNotice('Produto atualizado.',''); await loadProducts(); await loadSummary();
+  tbody.querySelectorAll('[data-toggle-product]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.getAttribute('data-toggle-product');
+      btn.disabled = true;
+      const { res, data } = await api(
+        '/api/v1/admin/products/' + encodeURIComponent(id) + '/toggle-active',
+        { method: 'POST' },
+      );
+      btn.disabled = false;
+      if (!res.ok || !data?.success) {
+        showNotice(data?.error?.message || 'Falha ao atualizar produto.', 'warn');
+        return;
+      }
+      showNotice('Produto atualizado.', '');
+      await loadProducts();
+      await loadSummary();
     });
   });
-  wrap.style.display='block';
+  wrap.style.display = 'block';
   renderVariantsForSelectedProduct();
 }
 
@@ -314,62 +462,140 @@ function setupProductForm() {
   const form = document.getElementById('product-form');
   const resetBtn = document.getElementById('product-form-reset');
   if (!form) return;
-  resetBtn?.addEventListener('click', ()=>{ fillProductForm(null); const m=document.getElementById('product-form-msg'); m.style.display='none'; });
-  form.addEventListener('submit', async (e)=>{
+  resetBtn?.addEventListener('click', () => {
+    fillProductForm(null);
+    const m = document.getElementById('product-form-msg');
+    m.style.display = 'none';
+  });
+  form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const msg = document.getElementById('product-form-msg');
-    msg.style.display='none';
+    msg.style.display = 'none';
     const id = document.getElementById('product-id').value.trim();
     const body = readProductForm();
-    if (!body.name || !body.slug || !body.externalKey || !body.categoryId || !Number.isFinite(body.pricePixCents) || body.pricePixCents < 0) {
-      msg.className='notice warn'; msg.textContent='Preencha os campos obrigatÃ³rios corretamente.'; msg.style.display='block'; return;
+    if (
+      !body.name ||
+      !body.slug ||
+      !body.externalKey ||
+      !body.categoryId ||
+      !Number.isFinite(body.pricePixCents) ||
+      body.pricePixCents < 0
+    ) {
+      msg.className = 'notice warn';
+      msg.textContent = 'Preencha os campos obrigatÃ³rios corretamente.';
+      msg.style.display = 'block';
+      return;
     }
     const path = id ? '/api/v1/admin/products/' + encodeURIComponent(id) : '/api/v1/admin/products';
     const method = id ? 'PATCH' : 'POST';
-    const {res,data} = await api(path, { method, body: JSON.stringify(body) });
-    if(!res.ok||!data?.success){ msg.className='notice warn'; msg.textContent=data?.error?.message||'Falha ao salvar produto.'; msg.style.display='block'; return; }
-    msg.className='notice ok'; msg.textContent = id ? 'Produto atualizado com sucesso.' : 'Produto criado com sucesso.'; msg.style.display='block';
+    const { res, data } = await api(path, { method, body: JSON.stringify(body) });
+    if (!res.ok || !data?.success) {
+      msg.className = 'notice warn';
+      msg.textContent = data?.error?.message || 'Falha ao salvar produto.';
+      msg.style.display = 'block';
+      return;
+    }
+    msg.className = 'notice ok';
+    msg.textContent = id ? 'Produto atualizado com sucesso.' : 'Produto criado com sucesso.';
+    msg.style.display = 'block';
     if (!id) fillProductForm(null);
     await Promise.all([loadProducts(), loadSummary()]);
   });
 }
 
 async function loadStock() {
-  const loading=document.getElementById('stock-loading'); const wrap=document.getElementById('stock-table-wrap'); const tbody=document.getElementById('stock-tbody'); const meta=document.getElementById('stock-meta');
-  if(!loading) return;
-  loading.style.display='block'; wrap.style.display='none'; tbody.innerHTML='';
-  const {res,data}=await api('/api/v1/admin/stock');
-  loading.style.display='none';
-  if(!res.ok||!data?.success){ showNotice(data?.error?.message||'Erro ao carregar estoque.','warn'); return; }
-  const items=data.data.items||[]; meta.textContent=items.length+' variante(s)';
+  const loading = document.getElementById('stock-loading');
+  const wrap = document.getElementById('stock-table-wrap');
+  const tbody = document.getElementById('stock-tbody');
+  const meta = document.getElementById('stock-meta');
+  if (!loading) return;
+  loading.style.display = 'block';
+  wrap.style.display = 'none';
+  tbody.innerHTML = '';
+  const { res, data } = await api('/api/v1/admin/stock');
+  loading.style.display = 'none';
+  if (!res.ok || !data?.success) {
+    showNotice(data?.error?.message || 'Erro ao carregar estoque.', 'warn');
+    return;
+  }
+  const items = data.data.items || [];
+  meta.textContent = items.length + ' variante(s)';
   const sel = document.getElementById('move-variant-id');
   const prev = sel?.value || '';
-  if (sel) sel.innerHTML = '<option value="">Selecione...</option>' + items.map(i=>'<option value="'+escapeHtml(i.variantId)+'">'+escapeHtml(i.productName+' / '+i.size+' (disp: '+i.available+')')+'</option>').join('');
+  if (sel)
+    sel.innerHTML =
+      '<option value="">Selecione...</option>' +
+      items
+        .map(
+          (i) =>
+            '<option value="' +
+            escapeHtml(i.variantId) +
+            '">' +
+            escapeHtml(i.productName + ' / ' + i.size + ' (disp: ' + i.available + ')') +
+            '</option>',
+        )
+        .join('');
   if (sel && prev) sel.value = prev;
-  for(const i of items){
-    const tr=document.createElement('tr');
+  for (const i of items) {
+    const tr = document.createElement('tr');
     const low = i.lowStock ? ' style="color:#b42318;font-weight:600;"' : '';
-    tr.innerHTML='<td>'+escapeHtml(i.productName)+'</td><td>'+escapeHtml(i.size)+'</td><td>'+i.quantityOnHand+'</td><td>'+i.quantityReserved+'</td><td'+low+'>'+i.available+'</td><td>'+i.minStock+'</td><td style="font-size:11px">'+escapeHtml(i.variantId)+'</td>';
+    tr.innerHTML =
+      '<td>' +
+      escapeHtml(i.productName) +
+      '</td><td>' +
+      escapeHtml(i.size) +
+      '</td><td>' +
+      i.quantityOnHand +
+      '</td><td>' +
+      i.quantityReserved +
+      '</td><td' +
+      low +
+      '>' +
+      i.available +
+      '</td><td>' +
+      i.minStock +
+      '</td><td style="font-size:11px">' +
+      escapeHtml(i.variantId) +
+      '</td>';
     tbody.appendChild(tr);
   }
-  wrap.style.display='block';
+  wrap.style.display = 'block';
 }
 
 async function loadMovements() {
-  const loading=document.getElementById('moves-loading'); const wrap=document.getElementById('moves-table-wrap'); const tbody=document.getElementById('moves-tbody');
-  if(!loading) return;
-  loading.style.display='block'; wrap.style.display='none'; tbody.innerHTML='';
-  const {res,data}=await api('/api/v1/admin/stock/movements?limit=30');
-  loading.style.display='none';
-  if(!res.ok||!data?.success){ return; }
-  const items=data.data.items||[];
-  for(const m of items){
-    const tr=document.createElement('tr');
-    const prod=(m.variant?.product?.name||'â€”')+' / '+(m.variant?.size?.label||'');
-    tr.innerHTML='<td>'+escapeHtml(formatDate(m.createdAt))+'</td><td>'+escapeHtml(prod)+'</td><td>'+escapeHtml(m.type)+'</td><td>'+m.quantity+'</td><td>'+escapeHtml(m.reason||'')+'</td><td>'+escapeHtml(m.createdByAdmin?.name||'â€”')+'</td>';
+  const loading = document.getElementById('moves-loading');
+  const wrap = document.getElementById('moves-table-wrap');
+  const tbody = document.getElementById('moves-tbody');
+  if (!loading) return;
+  loading.style.display = 'block';
+  wrap.style.display = 'none';
+  tbody.innerHTML = '';
+  const { res, data } = await api('/api/v1/admin/stock/movements?limit=30');
+  loading.style.display = 'none';
+  if (!res.ok || !data?.success) {
+    return;
+  }
+  const items = data.data.items || [];
+  for (const m of items) {
+    const tr = document.createElement('tr');
+    const prod = (m.variant?.product?.name || 'â€”') + ' / ' + (m.variant?.size?.label || '');
+    tr.innerHTML =
+      '<td>' +
+      escapeHtml(formatDate(m.createdAt)) +
+      '</td><td>' +
+      escapeHtml(prod) +
+      '</td><td>' +
+      escapeHtml(m.type) +
+      '</td><td>' +
+      m.quantity +
+      '</td><td>' +
+      escapeHtml(m.reason || '') +
+      '</td><td>' +
+      escapeHtml(m.createdByAdmin?.name || 'â€”') +
+      '</td>';
     tbody.appendChild(tr);
   }
-  wrap.style.display='block';
+  wrap.style.display = 'block';
 }
 
 function setupVariantForm() {
@@ -378,34 +604,383 @@ function setupVariantForm() {
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const msg = document.getElementById('variant-form-msg');
-    msg.style.display='none';
-    if (!_selectedProductId) { msg.className='notice warn'; msg.textContent='Selecione um produto para editar antes de adicionar variante.'; msg.style.display='block'; return; }
+    msg.style.display = 'none';
+    if (!_selectedProductId) {
+      msg.className = 'notice warn';
+      msg.textContent = 'Selecione um produto para editar antes de adicionar variante.';
+      msg.style.display = 'block';
+      return;
+    }
     const body = {
       sizeId: document.getElementById('variant-size').value,
       minStock: Number(document.getElementById('variant-min-stock').value || 0),
       initialQuantityOnHand: Number(document.getElementById('variant-initial-qty').value || 0),
     };
-    if (!body.sizeId) { msg.className='notice warn'; msg.textContent='Selecione um tamanho.'; msg.style.display='block'; return; }
-    const {res,data} = await api('/api/v1/admin/products/' + encodeURIComponent(_selectedProductId) + '/variants', { method:'POST', body: JSON.stringify(body) });
-    if(!res.ok||!data?.success){ msg.className='notice warn'; msg.textContent=data?.error?.message||'Falha ao criar variante.'; msg.style.display='block'; return; }
-    msg.className='notice ok'; msg.textContent='Variante criada.'; msg.style.display='block';
-    form.reset(); document.getElementById('variant-min-stock').value='0'; document.getElementById('variant-initial-qty').value='0';
+    if (!body.sizeId) {
+      msg.className = 'notice warn';
+      msg.textContent = 'Selecione um tamanho.';
+      msg.style.display = 'block';
+      return;
+    }
+    const { res, data } = await api(
+      '/api/v1/admin/products/' + encodeURIComponent(_selectedProductId) + '/variants',
+      { method: 'POST', body: JSON.stringify(body) },
+    );
+    if (!res.ok || !data?.success) {
+      msg.className = 'notice warn';
+      msg.textContent = data?.error?.message || 'Falha ao criar variante.';
+      msg.style.display = 'block';
+      return;
+    }
+    msg.className = 'notice ok';
+    msg.textContent = 'Variante criada.';
+    msg.style.display = 'block';
+    form.reset();
+    document.getElementById('variant-min-stock').value = '0';
+    document.getElementById('variant-initial-qty').value = '0';
     await Promise.all([loadProducts(), loadSummary()]);
     renderVariantsForSelectedProduct();
   });
 }
 
-function setupStockForm(){
-  const form=document.getElementById('stock-move-form'); if(!form) return;
-  form.addEventListener('submit', async (e)=>{
+function setupStockForm() {
+  const form = document.getElementById('stock-move-form');
+  if (!form) return;
+  form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const msg=document.getElementById('stock-move-msg'); msg.style.display='none';
-    const body={ variantId:document.getElementById('move-variant-id').value.trim(), type:document.getElementById('move-type').value, quantity:Number(document.getElementById('move-qty').value), reason:document.getElementById('move-reason').value.trim() };
-    const {res,data}=await api('/api/v1/admin/stock/movements',{method:'POST', body:JSON.stringify(body)});
-    if(!res.ok||!data?.success){ msg.className='notice warn'; msg.textContent=data?.error?.message||'Falha ao registrar movimentaÃ§Ã£o.'; msg.style.display='block'; return; }
-    msg.className='notice'; msg.textContent='MovimentaÃ§Ã£o registrada.'; msg.style.display='block';
-    form.reset(); document.getElementById('move-qty').value='1';
+    const msg = document.getElementById('stock-move-msg');
+    msg.style.display = 'none';
+    const body = {
+      variantId: document.getElementById('move-variant-id').value.trim(),
+      type: document.getElementById('move-type').value,
+      quantity: Number(document.getElementById('move-qty').value),
+      reason: document.getElementById('move-reason').value.trim(),
+    };
+    const { res, data } = await api('/api/v1/admin/stock/movements', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+    if (!res.ok || !data?.success) {
+      msg.className = 'notice warn';
+      msg.textContent = data?.error?.message || 'Falha ao registrar movimentaÃ§Ã£o.';
+      msg.style.display = 'block';
+      return;
+    }
+    msg.className = 'notice';
+    msg.textContent = 'MovimentaÃ§Ã£o registrada.';
+    msg.style.display = 'block';
+    form.reset();
+    document.getElementById('move-qty').value = '1';
     await Promise.all([loadStock(), loadMovements(), loadSummary()]);
+  });
+}
+
+async function loadAdminOrders() {
+  const loading = document.getElementById('orders-admin-loading');
+  const wrap = document.getElementById('orders-admin-table-wrap');
+  const tbody = document.getElementById('orders-admin-tbody');
+  const meta = document.getElementById('orders-admin-meta');
+  if (!loading) return;
+  loading.style.display = 'block';
+  wrap.style.display = 'none';
+  tbody.innerHTML = '';
+  const q = (document.getElementById('orders-q')?.value || '').trim();
+  const status = (document.getElementById('orders-status-filter')?.value || '').trim();
+  const params = new URLSearchParams();
+  if (q) params.set('q', q);
+  if (status) params.set('status', status);
+  const { res, data } = await api(
+    '/api/v1/admin/orders' + (params.toString() ? '?' + params.toString() : ''),
+  );
+  loading.style.display = 'none';
+  if (!res.ok || !data?.success) {
+    showNotice(data?.error?.message || 'Erro ao carregar pedidos.', 'warn');
+    return;
+  }
+  const items = data.data.items || [];
+  meta.textContent = items.length + ' pedido(s)';
+  for (const o of items) {
+    const tr = document.createElement('tr');
+    tr.innerHTML =
+      '<td>' +
+      escapeHtml(o.code) +
+      '</td><td>' +
+      escapeHtml(o.customerNameSnapshot || '-') +
+      '<div class="muted">' +
+      escapeHtml(o.customerEmailSnapshot || '') +
+      '</div></td><td><span class="status ' +
+      statusClass(o.status) +
+      '">' +
+      escapeHtml(o.status) +
+      '</span></td><td><span class="status ' +
+      statusClass(o.paymentStatus) +
+      '">' +
+      escapeHtml(o.paymentStatus) +
+      '</span></td><td>' +
+      escapeHtml(formatMoney(o.totalCents, 'BRL')) +
+      '</td><td>' +
+      escapeHtml(formatDate(o.createdAt)) +
+      '</td><td><button class="nav-item" data-order-detail="' +
+      escapeHtml(o.id) +
+      '">Ver</button></td>';
+    tbody.appendChild(tr);
+  }
+  tbody
+    .querySelectorAll('[data-order-detail]')
+    .forEach((btn) =>
+      btn.addEventListener('click', () => loadOrderDetail(btn.getAttribute('data-order-detail'))),
+    );
+  wrap.style.display = 'block';
+}
+
+async function loadOrderDetail(id) {
+  if (!id) return;
+  const box = document.getElementById('order-detail');
+  box.style.display = 'block';
+  box.innerHTML = '<div class="loading-state">Carregando pedido...</div>';
+  const { res, data } = await api('/api/v1/admin/orders/' + encodeURIComponent(id));
+  if (!res.ok || !data?.success) {
+    box.innerHTML = '<div class="notice warn">Erro ao carregar pedido.</div>';
+    return;
+  }
+  const o = data.data.order;
+  const items = (o.items || [])
+    .map(
+      (i) =>
+        '<li>' +
+        escapeHtml(i.productNameSnapshot) +
+        ' / ' +
+        escapeHtml(i.sizeSnapshot) +
+        ' x' +
+        i.quantity +
+        ' - ' +
+        escapeHtml(formatMoney(i.lineTotalCents, 'BRL')) +
+        '</li>',
+    )
+    .join('');
+  box.innerHTML =
+    '<div class="panel-head"><h2>Pedido ' +
+    escapeHtml(o.code) +
+    '</h2><span class="muted">' +
+    escapeHtml(o.status) +
+    ' / ' +
+    escapeHtml(o.paymentStatus) +
+    '</span></div>' +
+    '<p class="muted">Cliente: ' +
+    escapeHtml(o.customerNameSnapshot || '-') +
+    ' (' +
+    escapeHtml(o.customerEmailSnapshot || '-') +
+    ') ' +
+    escapeHtml(o.customerPhoneSnapshot || '') +
+    '</p>' +
+    '<p class="muted">Endereço: ' +
+    escapeHtml(
+      [
+        o.shippingStreet,
+        o.shippingNumber,
+        o.shippingDistrict,
+        o.shippingCity,
+        o.shippingState,
+        o.shippingCep,
+      ]
+        .filter(Boolean)
+        .join(', '),
+    ) +
+    '</p>' +
+    '<ul style="margin:10px 0 10px 18px;">' +
+    items +
+    '</ul>' +
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end;">' +
+    '<label>Status<select id="od-status">' +
+    [
+      'DRAFT',
+      'AWAITING_SHIPPING',
+      'PENDING',
+      'CONFIRMED',
+      'PAID',
+      'PICKING',
+      'SHIPPED',
+      'DELIVERED',
+      'CANCELED',
+      'PAYMENT_REVIEW',
+    ]
+      .map(
+        (s) =>
+          '<option value="' + s + '"' + (s === o.status ? ' selected' : '') + '>' + s + '</option>',
+      )
+      .join('') +
+    '</select></label>' +
+    '<label>Rastreio<input id="od-track" value="' +
+    escapeHtml(o.trackingCode || '') +
+    '" /></label>' +
+    '<label>Transportadora/serviço<input id="od-shipservice" value="' +
+    escapeHtml(o.shippingServiceName || '') +
+    '" /></label>' +
+    '<label>Nota admin<input id="od-note" value="' +
+    escapeHtml(o.adminNote || '') +
+    '" /></label>' +
+    '<button class="nav-item active" id="od-save" type="button">Salvar</button>' +
+    '</div><div id="od-msg" class="notice" style="display:none;margin-top:10px;"></div>';
+  document.getElementById('od-save').addEventListener('click', async () => {
+    const body = {
+      status: document.getElementById('od-status').value,
+      trackingCode: document.getElementById('od-track').value,
+      shippingServiceName: document.getElementById('od-shipservice').value,
+      adminNote: document.getElementById('od-note').value,
+    };
+    const r = await api('/api/v1/admin/orders/' + encodeURIComponent(o.id) + '/status', {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    });
+    const msg = document.getElementById('od-msg');
+    msg.style.display = 'block';
+    if (!r.res.ok || !r.data?.success) {
+      msg.className = 'notice warn';
+      msg.textContent = r.data?.error?.message || 'Falha ao salvar.';
+      return;
+    }
+    msg.className = 'notice ok';
+    msg.textContent = 'Pedido atualizado.';
+    await loadAdminOrders();
+    await loadSummary();
+  });
+}
+
+async function loadCustomers() {
+  const loading = document.getElementById('customers-loading');
+  const wrap = document.getElementById('customers-table-wrap');
+  const tbody = document.getElementById('customers-tbody');
+  const meta = document.getElementById('customers-meta');
+  if (!loading) return;
+  loading.style.display = 'block';
+  wrap.style.display = 'none';
+  tbody.innerHTML = '';
+  const q = (document.getElementById('customers-q')?.value || '').trim();
+  const { res, data } = await api(
+    '/api/v1/admin/customers' + (q ? '?q=' + encodeURIComponent(q) : ''),
+  );
+  loading.style.display = 'none';
+  if (!res.ok || !data?.success) {
+    showNotice(data?.error?.message || 'Erro ao carregar clientes.', 'warn');
+    return;
+  }
+  const items = data.data.items || [];
+  meta.textContent = items.length + ' cliente(s)';
+  for (const c of items) {
+    const tr = document.createElement('tr');
+    tr.innerHTML =
+      '<td>' +
+      escapeHtml(c.fullName || '-') +
+      '</td><td>' +
+      escapeHtml(c.email) +
+      '</td><td>' +
+      escapeHtml(c.phone || '-') +
+      '</td><td>' +
+      (c.hasPassword ? 'Sim' : 'Pendente') +
+      '</td><td>' +
+      (c.ordersCount ?? 0) +
+      '</td><td>' +
+      escapeHtml(formatDate(c.createdAt)) +
+      '</td>';
+    tbody.appendChild(tr);
+  }
+  wrap.style.display = 'block';
+}
+
+async function loadPaymentSettings() {
+  const box = document.getElementById('settings-current');
+  const msg = document.getElementById('settings-msg');
+  if (!box) return;
+  box.textContent = 'Carregando...';
+  if (msg) msg.style.display = 'none';
+  const { res, data } = await api('/api/v1/admin/settings/payments/mercadopago');
+  if (!res.ok || !data?.success) {
+    box.textContent = data?.error?.message || 'Não foi possível carregar configurações.';
+    return;
+  }
+  const c = data.data.config || {};
+  box.innerHTML =
+    '<strong>Status:</strong> ' +
+    (c.configured ? 'Configurado' : 'Não configurado') +
+    ' | <strong>Ambiente:</strong> ' +
+    escapeHtml(c.environment || '-') +
+    ' | <strong>Public Key:</strong> ' +
+    escapeHtml(c.publicKey || '-') +
+    ' | <strong>Access Token:</strong> ' +
+    escapeHtml(c.accessTokenMasked || 'não informado') +
+    ' | <strong>Webhook Secret:</strong> ' +
+    escapeHtml(c.webhookSecretMasked || 'não informado') +
+    ' | <strong>Ativa:</strong> ' +
+    (c.isActive ? 'Sim' : 'Não');
+  if (c.environment) document.getElementById('mp-env').value = c.environment;
+  if (c.publicKey) document.getElementById('mp-public-key').value = c.publicKey;
+  document.getElementById('mp-active').value = String(!!c.isActive);
+}
+function setupPaymentSettingsForm() {
+  const form = document.getElementById('mp-settings-form');
+  if (!form) return;
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const msg = document.getElementById('settings-msg');
+    msg.style.display = 'none';
+    const body = {
+      environment: document.getElementById('mp-env').value,
+      publicKey: document.getElementById('mp-public-key').value.trim(),
+      accessToken: document.getElementById('mp-access-token').value.trim(),
+      webhookSecret: document.getElementById('mp-webhook-secret').value.trim(),
+      isActive: document.getElementById('mp-active').value === 'true',
+    };
+    const { res, data } = await api('/api/v1/admin/settings/payments/mercadopago', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+    msg.style.display = 'block';
+    if (!res.ok || !data?.success) {
+      msg.className = 'notice warn';
+      msg.textContent = data?.error?.message || 'Falha ao salvar.';
+      return;
+    }
+    msg.className = 'notice ok';
+    msg.textContent = 'Configuração salva. Segredos mascarados.';
+    document.getElementById('mp-access-token').value = '';
+    document.getElementById('mp-webhook-secret').value = '';
+    await loadPaymentSettings();
+  });
+  document.getElementById('mp-validate-btn')?.addEventListener('click', async () => {
+    const msg = document.getElementById('settings-msg');
+    msg.style.display = 'block';
+    msg.className = 'notice';
+    msg.textContent = 'Validando conexão...';
+    const { res, data } = await api('/api/v1/admin/settings/payments/mercadopago/validate', {
+      method: 'POST',
+    });
+    if (!res.ok || !data?.success) {
+      msg.className = 'notice warn';
+      msg.textContent = data?.error?.message || 'Falha na validação.';
+      return;
+    }
+    msg.className = 'notice ok';
+    msg.textContent =
+      'Conexão validada (sandbox). Conta: ' +
+      (data.data?.account?.id ?? '-') +
+      ' / ' +
+      (data.data?.account?.site_id ?? '-');
+  });
+  document.getElementById('mp-delete-btn')?.addEventListener('click', async () => {
+    if (!confirm('Remover credenciais salvas do Mercado Pago?')) return;
+    const msg = document.getElementById('settings-msg');
+    const { res, data } = await api('/api/v1/admin/settings/payments/mercadopago', {
+      method: 'DELETE',
+    });
+    msg.style.display = 'block';
+    if (!res.ok || !data?.success) {
+      msg.className = 'notice warn';
+      msg.textContent = data?.error?.message || 'Falha ao remover.';
+      return;
+    }
+    msg.className = 'notice ok';
+    msg.textContent = 'Credenciais removidas.';
+    await loadPaymentSettings();
   });
 }
 function setupNav() {
@@ -417,7 +992,13 @@ function setupNav() {
   const inventory = document.getElementById('view-inventory');
   const futureTitle = document.getElementById('future-title');
   const pageTitle = document.getElementById('page-title');
-  const labels = { overview: 'VisÃ£o geral', shipping: 'Frete', products: 'Produtos', orders: 'Pedidos', inventory: 'Estoque' };
+  const labels = {
+    overview: 'VisÃ£o geral',
+    shipping: 'Frete',
+    products: 'Produtos',
+    orders: 'Pedidos',
+    inventory: 'Estoque',
+  };
 
   buttons.forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -429,12 +1010,19 @@ function setupNav() {
       if (shipping) shipping.style.display = view === 'shipping' ? 'block' : 'none';
       if (products) products.style.display = view === 'products' ? 'block' : 'none';
       if (inventory) inventory.style.display = view === 'inventory' ? 'block' : 'none';
-      if (future) future.style.display = (view === 'orders') ? 'block' : 'none';
+      if (future) future.style.display = view === 'orders' ? 'block' : 'none';
       pageTitle.textContent = labels[view] || 'MÃ³dulo';
       if (view === 'shipping') await loadShippingOrders();
-      if (view === 'products') { await Promise.all([loadCategories(), loadSizes()]); await loadProducts(); }
-      if (view === 'inventory') { await Promise.all([loadStock(), loadMovements(), loadSummary()]); }
-      if (view === 'orders') { futureTitle.textContent = 'Pedidos'; }
+      if (view === 'products') {
+        await Promise.all([loadCategories(), loadSizes()]);
+        await loadProducts();
+      }
+      if (view === 'inventory') {
+        await Promise.all([loadStock(), loadMovements(), loadSummary()]);
+      }
+      if (view === 'orders') {
+        futureTitle.textContent = 'Pedidos';
+      }
       sidebar.classList.remove('open');
       mobileMenuBtn.setAttribute('aria-expanded', 'false');
     });
@@ -459,6 +1047,7 @@ setupNav();
 setupStockForm();
 setupProductForm();
 setupVariantForm();
+setupPaymentSettingsForm();
 
 (async function init() {
   const admin = await requireSession();

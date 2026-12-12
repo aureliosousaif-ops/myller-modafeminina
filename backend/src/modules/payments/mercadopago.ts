@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { MercadoPagoConfig, Payment } from 'mercadopago';
-import { assertMercadoPagoSandboxReady } from '../../config/env.js';
+import { resolveMercadoPagoReady } from './mp-config.js';
 
 export type MpPaymentCreateInput = {
   amountCents: number;
@@ -28,14 +28,14 @@ export type MpPaymentResult = {
   raw: unknown;
 };
 
-export function getMpPaymentClient() {
-  const cfg = assertMercadoPagoSandboxReady();
+export async function getMpPaymentClient() {
+  const cfg = await resolveMercadoPagoReady();
   const client = new MercadoPagoConfig({ accessToken: cfg.accessToken, options: { timeout: 10000 } });
   return { payment: new Payment(client), cfg };
 }
 
 export async function createMercadoPagoPayment(input: MpPaymentCreateInput): Promise<MpPaymentResult> {
-  const { payment, cfg } = getMpPaymentClient();
+  const { payment } = await getMpPaymentClient();
   const transactionAmount = Number((input.amountCents / 100).toFixed(2));
 
   const body: any = {
@@ -77,7 +77,7 @@ export async function createMercadoPagoPayment(input: MpPaymentCreateInput): Pro
 }
 
 export async function getMercadoPagoPayment(externalId: string): Promise<any> {
-  const { payment } = getMpPaymentClient();
+  const { payment } = await getMpPaymentClient();
   return await (payment as any).get({ id: externalId });
 }
 

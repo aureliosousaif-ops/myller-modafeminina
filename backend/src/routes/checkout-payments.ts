@@ -5,6 +5,7 @@ import { getCronSecret } from '../config/env.js';
 import { getPrisma } from '../database/prisma.js';
 import { isTrustedOrigin } from '../shared/security/session.js';
 import { createMercadoPagoPayment, getMercadoPagoPayment, verifyMercadoPagoWebhookSignature } from '../modules/payments/mercadopago.js';
+import { resolveMercadoPagoWebhookSecret } from '../modules/payments/mp-config.js';
 import { createRateLimit } from '../middlewares/rate-limit-public.js';
 import { inspectOptionalCustomer } from '../middlewares/require-customer.js';
 import { createHash } from 'node:crypto';
@@ -420,7 +421,7 @@ checkoutPaymentsRouter.post('/payments/webhooks/mercadopago', async (req, res) =
     const xSignature = req.header('x-signature');
     const xRequestId = req.header('x-request-id');
     const dataId = String((req.query['data.id'] as string) || req.body?.data?.id || '');
-    const secret = process.env.MP_WEBHOOK_SECRET?.trim() || undefined;
+    const secret = await resolveMercadoPagoWebhookSecret();
     const valid = verifyMercadoPagoWebhookSignature({ xSignature, xRequestId, dataId: dataId || undefined, secret });
     if (!valid) {
       res.status(401).json({ success: false, error: { code: 'INVALID_SIGNATURE', message: 'Invalid webhook signature.' } });

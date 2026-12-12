@@ -1,22 +1,49 @@
 const CART_KEY = 'myller_cart_v1';
 const API = '';
 
-function $(id) { return document.getElementById(id); }
-function esc(v) { return String(v ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;"); }
-function money(cents) { return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format((Number(cents)||0)/100); }
+function $(id) {
+  return document.getElementById(id);
+}
+function esc(v) {
+  return String(v ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+function money(cents) {
+  return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(
+    (Number(cents) || 0) / 100,
+  );
+}
 
 function readCart() {
   try {
     const raw = localStorage.getItem(CART_KEY);
     const items = raw ? JSON.parse(raw) : [];
     if (!Array.isArray(items)) return [];
-    return items.filter((i) => i && typeof i.id === 'string' && typeof i.size === 'string' && Number.isInteger(i.qty) && i.qty > 0)
+    return items
+      .filter(
+        (i) =>
+          i &&
+          typeof i.id === 'string' &&
+          typeof i.size === 'string' &&
+          Number.isInteger(i.qty) &&
+          i.qty > 0,
+      )
       .map((i) => ({ id: i.id, size: i.size, qty: Math.min(99, i.qty) }));
-  } catch { return []; }
+  } catch {
+    return [];
+  }
 }
 
 function clearCart() {
-  try { localStorage.removeItem(CART_KEY); } catch { /* ignore */ }
+  try {
+    localStorage.removeItem(CART_KEY);
+  } catch {
+    /* ignore */
+  }
 }
 
 function cartToOrderItems(cart) {
@@ -33,7 +60,7 @@ async function api(path, options = {}) {
   return { res, data };
 }
 
-function showNotice(msg, type='') {
+function showNotice(msg, type = '') {
   const el = $('checkout-notice');
   el.className = 'checkout-notice ' + (type || '');
   el.textContent = msg;
@@ -56,7 +83,9 @@ function getFormData() {
       complement: String(fd.get('complement') || '').trim(),
       district: String(fd.get('district') || '').trim(),
       city: String(fd.get('city') || '').trim(),
-      state: String(fd.get('state') || '').trim().toUpperCase(),
+      state: String(fd.get('state') || '')
+        .trim()
+        .toUpperCase(),
     },
     paymentMethodPreference: String(fd.get('paymentMethodPreference') || 'PIX'),
   };
@@ -67,15 +96,20 @@ function renderCart() {
   const summary = $('cart-summary');
   const aside = $('aside-summary');
   if (!cart.length) {
-    summary.innerHTML = '<p class="checkout-muted">Sua sacola está vazia. <a href="/">Voltar para a loja</a>.</p>';
+    summary.innerHTML =
+      '<p class="checkout-muted">Sua sacola está vazia. <a href="/">Voltar para a loja</a>.</p>';
     aside.innerHTML = '<p class="checkout-muted">Nenhum item.</p>';
     return cart;
   }
-  summary.innerHTML = cart.map((i) => `
+  summary.innerHTML = cart
+    .map(
+      (i) => `
     <div class="cart-line">
       <div><strong>${esc(i.id)}</strong><small>Tamanho: ${esc(i.size)} • Qtd: ${i.qty}</small></div>
       <div></div>
-    </div>`).join('');
+    </div>`,
+    )
+    .join('');
   aside.innerHTML = `<p class="checkout-muted">${cart.length} item(ns) na sacola. Os valores finais são calculados pelo servidor no momento do pedido/pagamento.</p>`;
   return cart;
 }
@@ -90,14 +124,23 @@ let brickRendered = false;
 function saveOrderAccessToken(orderId, token) {
   if (!orderId || !token) return;
   currentOrderAccessToken = token;
-  try { globalThis.sessionStorage.setItem('myller_order_token_' + orderId, token); } catch { /* ignore */ }
+  try {
+    globalThis.sessionStorage.setItem('myller_order_token_' + orderId, token);
+  } catch {
+    /* ignore */
+  }
 }
 function loadOrderAccessToken(orderId) {
   if (currentOrderAccessToken) return currentOrderAccessToken;
   try {
     const t = globalThis.sessionStorage.getItem('myller_order_token_' + orderId);
-    if (t) { currentOrderAccessToken = t; return t; }
-  } catch { /* ignore */ }
+    if (t) {
+      currentOrderAccessToken = t;
+      return t;
+    }
+  } catch {
+    /* ignore */
+  }
   return null;
 }
 function orderHeaders(orderId) {
@@ -107,7 +150,8 @@ function orderHeaders(orderId) {
 
 function makeIdempotencyKey(prefix) {
   const c = globalThis.crypto;
-  const rand = (c && c.randomUUID) ? c.randomUUID() : (Date.now() + '-' + Math.random().toString(16).slice(2));
+  const rand =
+    c && c.randomUUID ? c.randomUUID() : Date.now() + '-' + Math.random().toString(16).slice(2);
   return `${prefix}-${rand}`;
 }
 
@@ -130,7 +174,9 @@ function showOrderStatus(order) {
 async function pollOrderUntilPayable(orderId) {
   if (orderPollTimer) clearInterval(orderPollTimer);
   const tick = async () => {
-    const { res, data } = await api(`/api/v1/checkout/orders/${encodeURIComponent(orderId)}`, { headers: orderHeaders(orderId) });
+    const { res, data } = await api(`/api/v1/checkout/orders/${encodeURIComponent(orderId)}`, {
+      headers: orderHeaders(orderId),
+    });
     if (!res.ok || !data?.success) return;
     currentOrder = data.data.order;
     showOrderStatus(currentOrder);
@@ -146,11 +192,15 @@ async function pollOrderUntilPayable(orderId) {
 
 async function createOrder() {
   const cart = readCart();
-  if (!cart.length) { showNotice('Sua sacola está vazia.', 'error'); return; }
+  if (!cart.length) {
+    showNotice('Sua sacola está vazia.', 'error');
+    return;
+  }
   const form = $('checkout-form');
   if (!form.reportValidity()) return;
   const payload = getFormData();
-  const idempotencyKey = globalThis.sessionStorage.getItem('myller_checkout_order_idem') || makeIdempotencyKey('order');
+  const idempotencyKey =
+    globalThis.sessionStorage.getItem('myller_checkout_order_idem') || makeIdempotencyKey('order');
   globalThis.sessionStorage.setItem('myller_checkout_order_idem', idempotencyKey);
 
   showNotice('Criando pedido...', '');
@@ -161,20 +211,29 @@ async function createOrder() {
   });
   $('create-order-btn').disabled = false;
   if (!res.ok || !data?.success) {
-    showNotice((data && data.error && data.error.message) || 'Não foi possível criar o pedido.', 'error');
+    showNotice(
+      (data && data.error && data.error.message) || 'Não foi possível criar o pedido.',
+      'error',
+    );
     return;
   }
   currentOrder = data.data.order;
   if (data.data.orderAccessToken) saveOrderAccessToken(currentOrder.id, data.data.orderAccessToken);
   // Use a new order idempotency key next time only after successful completion/reset.
   showNotice('Pedido criado. ' + (data.data.message || ''), 'success');
-  showOrderStatus({ ...currentOrder, canPay: currentOrder.status !== 'AWAITING_SHIPPING' && currentOrder.totalCents !== null });
+  showOrderStatus({
+    ...currentOrder,
+    canPay: currentOrder.status !== 'AWAITING_SHIPPING' && currentOrder.totalCents !== null,
+  });
   await pollOrderUntilPayable(currentOrder.id);
 }
 
 async function preparePayment() {
   if (!currentOrder) return;
-  const { res, data } = await api(`/api/v1/checkout/orders/${encodeURIComponent(currentOrder.id)}/payment-options`, { headers: orderHeaders(currentOrder.id) });
+  const { res, data } = await api(
+    `/api/v1/checkout/orders/${encodeURIComponent(currentOrder.id)}/payment-options`,
+    { headers: orderHeaders(currentOrder.id) },
+  );
   if (!res.ok || !data?.success) {
     // likely awaiting shipping
     return;
@@ -185,7 +244,10 @@ async function preparePayment() {
   if (!chosen || !chosen.available) {
     const other = pref === 'CARD' ? options.pix : options.card;
     if (other && other.available) {
-      showNotice(`Método selecionado indisponível. Motivo: ${chosen?.reason || 'indisponível'}. Você pode criar um novo pedido com outro método.`, 'error');
+      showNotice(
+        `Método selecionado indisponível. Motivo: ${chosen?.reason || 'indisponível'}. Você pode criar um novo pedido com outro método.`,
+        'error',
+      );
     } else {
       showNotice(`Nenhum método disponível no momento. ${chosen?.reason || ''}`, 'error');
     }
@@ -193,10 +255,16 @@ async function preparePayment() {
   }
 
   $('payment-panel').style.display = 'block';
-  const cardReason = !options.card?.available ? (options.card?.reason || 'Preço de cartão não cadastrado para um ou mais itens.') : '';
-  const note = (!options.card?.available) ? ` Cartão indisponível: ${cardReason}` : '';
-  $('payment-amount-label').textContent = `Total a pagar (${pref}): ${money(chosen.totalCents)} (subtotal ${money(chosen.subtotalCents)} + frete ${money(data.data.shippingCents)}).${note}`;
-  await renderBrick(chosen.totalCents, { pix: !!options.pix?.available, card: !!options.card?.available });
+  const cardReason = !options.card?.available
+    ? options.card?.reason || 'Preço de cartão não cadastrado para um ou mais itens.'
+    : '';
+  const note = !options.card?.available ? ` Cartão indisponível: ${cardReason}` : '';
+  $('payment-amount-label').textContent =
+    `Total a pagar (${pref}): ${money(chosen.totalCents)} (subtotal ${money(chosen.subtotalCents)} + frete ${money(data.data.shippingCents)}).${note}`;
+  await renderBrick(chosen.totalCents, {
+    pix: !!options.pix?.available,
+    card: !!options.card?.available,
+  });
 }
 
 async function renderBrick(amountCents, optionsAvailable) {
@@ -204,7 +272,10 @@ async function renderBrick(amountCents, optionsAvailable) {
   const cfgRes = await api('/api/v1/checkout/config');
   const cfg = cfgRes.data?.data;
   if (!cfgRes.res.ok || !cfg?.publicKey || !cfg?.enabled) {
-    showNotice('Pagamento indisponível: configure as credenciais de Sandbox do Mercado Pago (MP_PUBLIC_KEY/MP_ACCESS_TOKEN/MP_ENVIRONMENT).', 'error');
+    showNotice(
+      'Pagamento indisponível: configure as credenciais de Sandbox do Mercado Pago (MP_PUBLIC_KEY/MP_ACCESS_TOKEN/MP_ENVIRONMENT).',
+      'error',
+    );
     return;
   }
   if (typeof window.MercadoPago === 'undefined') {
@@ -218,8 +289,13 @@ async function renderBrick(amountCents, optionsAvailable) {
 
   const paymentMethods = { maxInstallments: 12 };
   if (optionsAvailable?.pix) paymentMethods.bankTransfer = 'all';
-  if (optionsAvailable?.card) { paymentMethods.creditCard = 'all'; paymentMethods.debitCard = 'all'; }
-  if (!optionsAvailable?.pix && !optionsAvailable?.card) { paymentMethods.bankTransfer = 'all'; }
+  if (optionsAvailable?.card) {
+    paymentMethods.creditCard = 'all';
+    paymentMethods.debitCard = 'all';
+  }
+  if (!optionsAvailable?.pix && !optionsAvailable?.card) {
+    paymentMethods.bankTransfer = 'all';
+  }
   const settings = {
     initialization: {
       amount,
@@ -233,10 +309,18 @@ async function renderBrick(amountCents, optionsAvailable) {
       onReady: () => {},
       onSubmit: async ({ selectedPaymentMethod, formData }) => {
         try {
-          const method = selectedPaymentMethod === 'bank_transfer' || selectedPaymentMethod === 'pix' || formData?.payment_method_id === 'pix' ? 'PIX' : 'CARD';
+          const method =
+            selectedPaymentMethod === 'bank_transfer' ||
+            selectedPaymentMethod === 'pix' ||
+            formData?.payment_method_id === 'pix'
+              ? 'PIX'
+              : 'CARD';
           // Enforce method matches order pricing method
           if (currentOrder && currentOrder.paymentMethod && method !== currentOrder.paymentMethod) {
-            showNotice(`Este pedido foi criado para ${currentOrder.paymentMethod}. Gere um novo pedido para pagar com ${method}.`, 'error');
+            showNotice(
+              `Este pedido foi criado para ${currentOrder.paymentMethod}. Gere um novo pedido para pagar com ${method}.`,
+              'error',
+            );
             return;
           }
           const idempotencyKey = makeIdempotencyKey('pay');
@@ -251,19 +335,28 @@ async function renderBrick(amountCents, optionsAvailable) {
             issuerId: formData?.issuer_id,
             payerIdentification: formData?.payer?.identification,
           };
-          const { res, data } = await api(`/api/v1/checkout/orders/${encodeURIComponent(currentOrder.id)}/payments`, {
-            method: 'POST',
-            headers: orderHeaders(currentOrder.id),
-            body: JSON.stringify(body),
-          });
+          const { res, data } = await api(
+            `/api/v1/checkout/orders/${encodeURIComponent(currentOrder.id)}/payments`,
+            {
+              method: 'POST',
+              headers: orderHeaders(currentOrder.id),
+              body: JSON.stringify(body),
+            },
+          );
           if (!res.ok || !data?.success) {
-            showNotice((data && data.error && data.error.message) || 'Não foi possível criar o pagamento.', 'error');
+            showNotice(
+              (data && data.error && data.error.message) || 'Não foi possível criar o pagamento.',
+              'error',
+            );
             return;
           }
           currentPayment = data.data.payment;
           handlePaymentCreated(currentPayment, method);
         } catch {
-          showNotice('Erro ao processar pagamento. Verifique o status antes de tentar novamente.', 'error');
+          showNotice(
+            'Erro ao processar pagamento. Verifique o status antes de tentar novamente.',
+            'error',
+          );
         }
       },
       onError: () => {
@@ -281,7 +374,10 @@ function handlePaymentCreated(payment, method) {
     showPixResult(payment);
   } else {
     $('pix-result').style.display = 'none';
-    showNotice(`Pagamento enviado. Status atual: ${payment.status}. A confirmação final será atualizada pelo servidor.`, payment.status === 'PAID' ? 'success' : '');
+    showNotice(
+      `Pagamento enviado. Status atual: ${payment.status}. A confirmação final será atualizada pelo servidor.`,
+      payment.status === 'PAID' ? 'success' : '',
+    );
   }
   startPaymentPolling(payment.id);
 }
@@ -306,14 +402,21 @@ function showPixResult(payment) {
 
 function updatePixTimer(expiresAt) {
   const el = $('pix-timer');
-  if (!expiresAt) { el.textContent = ''; return; }
+  if (!expiresAt) {
+    el.textContent = '';
+    return;
+  }
   const end = new Date(expiresAt).getTime();
   const tick = () => {
     const ms = end - Date.now();
-    if (ms <= 0) { el.textContent = 'Reserva interna expirada (10 minutos). Se o Pix ainda for pago, o pedido poderá ir para revisão.'; return; }
+    if (ms <= 0) {
+      el.textContent =
+        'Reserva interna expirada (10 minutos). Se o Pix ainda for pago, o pedido poderá ir para revisão.';
+      return;
+    }
     const s = Math.floor(ms / 1000);
-    const mm = String(Math.floor(s / 60)).padStart(2,'0');
-    const ss = String(s % 60).padStart(2,'0');
+    const mm = String(Math.floor(s / 60)).padStart(2, '0');
+    const ss = String(s % 60).padStart(2, '0');
     el.textContent = `Reserva interna expira em ${mm}:${ss}`;
   };
   tick();
@@ -323,21 +426,26 @@ function updatePixTimer(expiresAt) {
 async function startPaymentPolling(paymentId) {
   if (pollTimer) clearInterval(pollTimer);
   const tick = async () => {
-    const { res, data } = await api(`/api/v1/checkout/payments/${encodeURIComponent(paymentId)}/status`, { headers: orderHeaders(currentOrder?.id) });
+    const { res, data } = await api(
+      `/api/v1/checkout/payments/${encodeURIComponent(paymentId)}/status`,
+      { headers: orderHeaders(currentOrder?.id) },
+    );
     if (!res.ok || !data?.success) return;
     const p = data.data.payment;
     currentPayment = p;
     const statusEl = $('pix-status');
     if (statusEl) statusEl.textContent = `Status: ${p.status}`;
     if (p.status === 'PAID') {
-      clearInterval(pollTimer); pollTimer = null;
+      clearInterval(pollTimer);
+      pollTimer = null;
       showNotice('Pagamento confirmado pelo servidor. Pedido aprovado.', 'success');
       // Clear cart only after backend-confirmed paid status.
       clearCart();
       globalThis.sessionStorage.removeItem('myller_checkout_order_idem');
     }
-    if (['FAILED','CANCELED','EXPIRED','REFUNDED'].includes(p.status)) {
-      clearInterval(pollTimer); pollTimer = null;
+    if (['FAILED', 'CANCELED', 'EXPIRED', 'REFUNDED'].includes(p.status)) {
+      clearInterval(pollTimer);
+      pollTimer = null;
       showNotice(`Pagamento não concluído (${p.status}). Seu carrinho foi mantido.`, 'error');
     }
   };
@@ -349,8 +457,14 @@ function setupCopy() {
   $('copy-pix-btn').addEventListener('click', async () => {
     const text = $('pix-copy').value;
     if (!text) return;
-    try { await globalThis.navigator.clipboard.writeText(text); showNotice('Código Pix copiado.', 'success'); }
-    catch { $('pix-copy').select(); document.execCommand('copy'); showNotice('Código Pix copiado.', 'success'); }
+    try {
+      await globalThis.navigator.clipboard.writeText(text);
+      showNotice('Código Pix copiado.', 'success');
+    } catch {
+      $('pix-copy').select();
+      document.execCommand('copy');
+      showNotice('Código Pix copiado.', 'success');
+    }
   });
 }
 

@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Entrar | MYLLER</title>
+    <link rel="icon" href="../assets/brand/myller-mark-transparent.png" type="image/png" />
+    <link rel="stylesheet" href="../css/fonts.css" />
+    <link rel="stylesheet" href="../css/tokens.css" />
+    <link rel="stylesheet" href="../css/base.css" />
+    <link rel="stylesheet" href="../css/components.css" />
+    <link rel="stylesheet" href="../css/themes.css" />
+    <style>
+      body {
+        background: #f7f9fb;
+        color: #0b1017;
+      }
+      .account-wrap {
+        max-width: 980px;
+        margin: 32px auto;
+        padding: 0 16px;
+      }
+      .topbar {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 20px;
+        flex-wrap: wrap;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        text-decoration: none;
+        color: inherit;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+      }
+      .brand img {
+        width: 34px;
+        height: 34px;
+        object-fit: contain;
+      }
+      .card {
+        background: #fff;
+        border: 1px solid rgba(11, 16, 23, 0.08);
+        border-radius: 18px;
+        padding: 28px;
+        box-shadow: 0 10px 28px rgba(11, 16, 23, 0.05);
+        max-width: 520px;
+        margin: 0 auto;
+      }
+      .eyebrow {
+        display: inline-block;
+        font-size: 0.78rem;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: #285c80;
+        font-weight: 700;
+        margin-bottom: 10px;
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 1.9rem;
+        line-height: 1.1;
+      }
+      .muted {
+        color: #5f6b76;
+        font-size: 0.95rem;
+        line-height: 1.5;
+        margin: 0 0 18px;
+      }
+      label {
+        display: block;
+        font-size: 0.9rem;
+        margin: 12px 0 6px;
+        font-weight: 600;
+      }
+      input {
+        width: 100%;
+        padding: 13px 14px;
+        border-radius: 12px;
+        border: 1px solid #cfd8df;
+        background: #fff;
+        font: inherit;
+      }
+      input:focus {
+        outline: 2px solid rgba(40, 92, 128, 0.18);
+        border-color: #285c80;
+      }
+      .field-row {
+        position: relative;
+      }
+      .toggle-pass {
+        position: absolute;
+        right: 10px;
+        top: 50%;
+        transform: translateY(-50%);
+        background: none;
+        border: 0;
+        color: #285c80;
+        font: inherit;
+        font-size: 0.82rem;
+        font-weight: 600;
+        cursor: pointer;
+        padding: 6px;
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 13px 18px;
+        border-radius: 999px;
+        border: 0;
+        cursor: pointer;
+        background: #285c80;
+        color: #fff;
+        font-weight: 700;
+        font: inherit;
+        min-width: 160px;
+      }
+      .btn[disabled] {
+        opacity: 0.7;
+        cursor: wait;
+      }
+      .btn.ghost {
+        background: transparent;
+        color: #285c80;
+        border: 1px solid #285c80;
+        min-width: auto;
+        text-decoration: none;
+      }
+      .row {
+        display: flex;
+        gap: 12px;
+        flex-wrap: wrap;
+        align-items: center;
+        margin-top: 18px;
+      }
+      .msg {
+        margin-top: 12px;
+        font-size: 0.92rem;
+        min-height: 1.2em;
+      }
+      .msg.err {
+        color: #b42318;
+      }
+      .msg.ok {
+        color: #0f7a45;
+      }
+      .alt {
+        margin-top: 18px;
+        font-size: 0.94rem;
+        color: #5f6b76;
+      }
+      .alt a {
+        color: #285c80;
+        font-weight: 700;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="account-wrap">
+      <div class="topbar">
+        <a class="brand" href="../"
+          ><img src="../assets/brand/myller-mark-transparent.png" alt="MYLLER" /><span
+            >MYLLER</span
+          ></a
+        >
+        <a class="btn ghost" href="../">Voltar à loja</a>
+      </div>
+
+      <section class="card" aria-labelledby="login-title">
+        <span class="eyebrow">Área do cliente</span>
+        <h1 id="login-title">Entrar</h1>
+        <p class="muted">Acesse sua conta para acompanhar seus dados e pedidos.</p>
+
+        <form id="loginForm" novalidate>
+          <label for="email">E-mail</label>
+          <input id="email" name="email" type="email" autocomplete="email" required />
+
+          <label for="password">Senha</label>
+          <div class="field-row">
+            <input
+              id="password"
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              required
+            />
+            <button
+              type="button"
+              class="toggle-pass"
+              id="togglePassword"
+              aria-controls="password"
+              aria-pressed="false"
+            >
+              Mostrar
+            </button>
+          </div>
+
+          <div class="row">
+            <button class="btn" id="submitBtn" type="submit">Entrar</button>
+          </div>
+          <div id="msg" class="msg" aria-live="polite"></div>
+        </form>
+
+        <p class="alt">
+          Ainda não tem uma conta? <a id="goRegister" href="./cadastro.html">Cadastre-se</a>
+        </p>
+        <p class="alt"><a href="./esqueci-senha.html">Esqueci minha senha</a></p>
+        <p class="alt">
+          Conta antiga sem senha definida? <a href="./recuperar.html">Ativar acesso</a>
+        </p>
+      </section>
+    </div>
+    <script type="module" src="./login.js"></script>
+  </body>
+</html>

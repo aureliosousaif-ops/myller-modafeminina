@@ -27,8 +27,8 @@ const quoteSchema = z.object({ shippingCents: z.number().int().min(0).max(100000
 
 adminShippingRouter.patch('/orders/:id/shipping', async (req: any, res, next) => {
   try {
-    if (req.admin?.role !== 'ADMIN') {
-      return void res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Only ADMIN can quote shipping.' } });
+    if (!['OWNER','ADMIN','MANAGER'].includes(req.admin?.role)) {
+      return void res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Sem permissão para cotar frete.' } });
     }
     const parsed = quoteSchema.safeParse(req.body);
     if (!parsed.success) return void res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'Invalid shipping amount.' } });

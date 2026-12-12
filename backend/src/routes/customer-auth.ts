@@ -317,6 +317,104 @@ customerAuthRouter.post('/auth/claim/confirm', claimConfirmLimiter, async (req, 
   }
 });
 
+const addressSchema = z.object({
+  label: z.string().trim().max(40).optional().or(z.literal('')),
+  recipientName: z.string().trim().max(120).optional().or(z.literal('')),
+  phone: z.string().trim().max(30).optional().or(z.literal('')),
+  cep: z.string().trim().min(8).max(12),
+  street: z.string().trim().min(2).max(120),
+  number: z.string().trim().min(1).max(20),
+  complement: z.string().trim().max(80).optional().or(z.literal('')),
+  district: z.string().trim().min(2).max(80),
+  city: z.string().trim().min(2).max(80),
+  state: z.string().trim().min(2).max(2),
+  isDefault: z.boolean().optional(),
+});
+
+const passwordResetRequestSchema = z.object({ email: z.string().trim().email().max(160) });
+const passwordResetConfirmSchema = z.object({
+  email: z.string().trim().email().max(160),
+  token: z.string().min(16).max(256),
+  password: z.string().min(8).max(128),
+  confirmPassword: z.string().min(8).max(128),
+});
+
+function hashToken(raw: string) { return createHash('sha256').update(raw).digest('hex'); }
+function looksLikePasswordHash(value: string | null | undefined) { return typeof value === 'string' && /^scrypt\$/.test(value); }
+function getClientIp(req: any): string {
+  const xf = req.headers['x-forwarded-for'];
+  if (typeof xf === 'string' && xf.trim()) return xf.split(',')[0]!.trim();
+  return req.ip || req.socket?.remoteAddress || 'unknown';
+}
+
+const passwordResetRequestLimiter = createRateLimit({ windowMs: 60_000, max: 5, keyPrefix: 'customer-password-reset-request' });
+const passwordResetConfirmLimiter = createRateLimit({ windowMs: 60_000, max: 10, keyPrefix: 'customer-password-reset-confirm' });
+
+customerAuthRouter.post('/auth/password-reset/request', passwordResetRequestLimiter, async (req, res, next) => {
+  try {
+    if (!ensureTrustedOrigin(req, res)) return;
+    const parsed = passwordResetRequestSchema.safeParse(req.body);
+    // Generic response to avoid account enumeration.
+    const generic = { success: true, data: { message: 'Se a conta existir, enviaremos instruções para redefinição de senha.' } };
+    if (!parsed.success) { res.status(200).json(generic); return; }
+    const email = normalizeEmail(parsed.data.email);
+    const prisma = getPrisma();
+    const customer = await prisma.customer.findUnique({ where: { email }, select: { id: true, isActive: true, passwordHash: true } });
+    if (!customer || !customer.isActive || !looksLikePasswordHash(customer.passwordHash)) { res.status(200).json(generic); return; }
+
+    const rawToken = randomBytes(32).toString('base64url');
+    const tokenHash = hashToken(rawToken);
+    const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
+    await prisma.$transaction(async (tx) => {
+      await tx.passwordResetToken.updateMany({ where: { customerId: customer.id, usedAt: null, expiresAt: { gt: new Date() } }, data: { usedAt: new Date() } });
+      await tx.passwordResetToken.create({ data: { customerId: customer.id, tokenHash, expiresAt } });
+    });
+
+    // No real e-mail provider configured in this codebase stage. Do not claim delivery.
+    // For automated local tests only, expose debug token when NODE_ENV=test.
+    const payload: any = { ...generic };
+    if (process.env.NODE_ENV === 'test') payload.data.debugResetToken = rawToken;
+    res.status(200).json(payload);
+  } catch (err) { next(err); }
+});
+
+customerAuthRouter.post('/auth/password-reset/confirm', passwordResetConfirmLimiter, async (req, res, next) => {
+  try {
+    if (!ensureTrustedOrigin(req, res)) return;
+    const parsed = passwordResetConfirmSchema.safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'Dados inválidos.' } }); return; }
+    const { password, confirmPassword } = parsed.data;
+    if (password !== confirmPassword) { res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'A confirmação de senha não confere.' } }); return; }
+    const passwordIssue = validatePasswordStrength(password);
+    if (passwordIssue) { res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: passwordIssue } }); return; }
+
+    const email = normalizeEmail(parsed.data.email);
+    const tokenHash = hashToken(parsed.data.token);
+    const prisma = getPrisma();
+    const now = new Date();
+    const customer = await prisma.customer.findUnique({ where: { email }, select: { id: true, isActive: true } });
+    // generic-ish invalid response (do not reveal whether email exists)
+    const invalid = () => res.status(400).json({ success: false, error: { code: 'INVALID_TOKEN', message: 'Token inválido, expirado ou já utilizado.' } });
+    if (!customer || !customer.isActive) { invalid(); return; }
+
+    const token = await prisma.passwordResetToken.findUnique({ where: { tokenHash }, select: { id: true, customerId: true, expiresAt: true, usedAt: true } });
+    if (!token || token.customerId !== customer.id || token.usedAt || token.expiresAt <= now) { invalid(); return; }
+
+    const passwordHash = hashPassword(password);
+    await prisma.$transaction(async (tx) => {
+      const claimed = await tx.passwordResetToken.updateMany({ where: { id: token.id, usedAt: null, expiresAt: { gt: now } }, data: { usedAt: now } });
+      if (claimed.count !== 1) throw new Error('INVALID_TOKEN');
+      await tx.customer.update({ where: { id: customer.id }, data: { passwordHash, sessionVersion: { increment: 1 } } });
+      await tx.passwordResetToken.updateMany({ where: { customerId: customer.id, usedAt: null, id: { not: token.id } }, data: { usedAt: now } });
+    });
+    clearCustomerSessionCookie(res);
+    res.status(200).json({ success: true, data: { message: 'Senha redefinida com sucesso. Faça login novamente.' } });
+  } catch (err) {
+    if (err instanceof Error && err.message === 'INVALID_TOKEN') { res.status(400).json({ success: false, error: { code: 'INVALID_TOKEN', message: 'Token inválido, expirado ou já utilizado.' } }); return; }
+    next(err);
+  }
+});
+
 customerAuthRouter.get('/orders', requireCustomer, async (req, res, next) => {
   try {
     const prisma = getPrisma();
@@ -330,5 +428,75 @@ customerAuthRouter.get('/orders', requireCustomer, async (req, res, next) => {
       success: true,
       data: { items: orders.map((o) => ({ ...o, itemsCount: o._count.items, _count: undefined })) },
     });
+  } catch (err) { next(err); }
+});
+
+customerAuthRouter.get('/orders/:id', requireCustomer, async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const prisma = getPrisma();
+    const order = await prisma.order.findFirst({
+      where: { id, customerId: req.customer!.id },
+      select: {
+        id: true, code: true, status: true, paymentStatus: true, totalCents: true, subtotalCents: true, shippingCents: true, discountCents: true, currency: true, createdAt: true, paymentMethod: true,
+        shippingRecipientName: true, shippingPhone: true, shippingCep: true, shippingStreet: true, shippingNumber: true, shippingComplement: true, shippingDistrict: true, shippingCity: true, shippingState: true,
+        items: { select: { id: true, productNameSnapshot: true, sizeSnapshot: true, quantity: true, unitPriceCents: true, lineTotalCents: true } },
+      },
+    });
+    if (!order) { res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Pedido não encontrado.' } }); return; }
+    res.status(200).json({ success: true, data: { order } });
+  } catch (err) { next(err); }
+});
+
+customerAuthRouter.get('/addresses', requireCustomer, async (req, res, next) => {
+  try {
+    const prisma = getPrisma();
+    const items = await prisma.address.findMany({ where: { customerId: req.customer!.id }, orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }] });
+    res.status(200).json({ success: true, data: { items } });
+  } catch (err) { next(err); }
+});
+
+customerAuthRouter.post('/addresses', requireCustomer, async (req, res, next) => {
+  try {
+    if (!ensureTrustedOrigin(req, res)) return;
+    const parsed = addressSchema.safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'Dados de endereço inválidos.' } }); return; }
+    const prisma = getPrisma();
+    const data = parsed.data;
+    const created = await prisma.$transaction(async (tx) => {
+      if (data.isDefault) await tx.address.updateMany({ where: { customerId: req.customer!.id, isDefault: true }, data: { isDefault: false } });
+      return tx.address.create({ data: { customerId: req.customer!.id, label: data.label || null, recipientName: data.recipientName || null, phone: data.phone || null, cep: data.cep, street: data.street, number: data.number, complement: data.complement || null, district: data.district, city: data.city, state: data.state.toUpperCase(), country: 'BR', isDefault: !!data.isDefault } });
+    });
+    res.status(201).json({ success: true, data: { address: created } });
+  } catch (err) { next(err); }
+});
+
+customerAuthRouter.put('/addresses/:id', requireCustomer, async (req, res, next) => {
+  try {
+    if (!ensureTrustedOrigin(req, res)) return;
+    const parsed = addressSchema.safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'Dados de endereço inválidos.' } }); return; }
+    const id = String(req.params.id);
+    const prisma = getPrisma();
+    const existing = await prisma.address.findFirst({ where: { id, customerId: req.customer!.id }, select: { id: true } });
+    if (!existing) { res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Endereço não encontrado.' } }); return; }
+    const data = parsed.data;
+    const updated = await prisma.$transaction(async (tx) => {
+      if (data.isDefault) await tx.address.updateMany({ where: { customerId: req.customer!.id, isDefault: true, NOT: { id } }, data: { isDefault: false } });
+      return tx.address.update({ where: { id }, data: { label: data.label || null, recipientName: data.recipientName || null, phone: data.phone || null, cep: data.cep, street: data.street, number: data.number, complement: data.complement || null, district: data.district, city: data.city, state: data.state.toUpperCase(), isDefault: !!data.isDefault } });
+    });
+    res.status(200).json({ success: true, data: { address: updated } });
+  } catch (err) { next(err); }
+});
+
+customerAuthRouter.delete('/addresses/:id', requireCustomer, async (req, res, next) => {
+  try {
+    if (!ensureTrustedOrigin(req, res)) return;
+    const id = String(req.params.id);
+    const prisma = getPrisma();
+    const existing = await prisma.address.findFirst({ where: { id, customerId: req.customer!.id }, select: { id: true } });
+    if (!existing) { res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Endereço não encontrado.' } }); return; }
+    await prisma.address.delete({ where: { id } });
+    res.status(200).json({ success: true, data: { deleted: true } });
   } catch (err) { next(err); }
 });

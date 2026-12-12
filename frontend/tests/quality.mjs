@@ -55,9 +55,11 @@ assert.match(
 );
 assert.match(
   main,
-  /import\s+\{\s*FILTERS,\s*PRODUCTS\s*\}\s+from\s+'\.\/data\/products\.js'/,
-  'catálogo deve ser importado',
+  /import\s+\{\s*FILTERS as LOCAL_FILTERS,\s*PRODUCTS as LOCAL_PRODUCTS\s*\}\s+from\s+'\.\/data\/products\.js'/,
+  'catálogo local deve ser importado como fallback',
 );
+assert.match(main, /loadCatalogFromApi/, 'catálogo deve tentar carregar da API');
+assert.match(main, /\/api\/v1\/catalog\/products/, 'catálogo deve consultar endpoint público');
 assert.match(
   main,
   /import\s+\{\s*store\s*\}\s+from\s+'\.\/modules\/storage\.js'/,

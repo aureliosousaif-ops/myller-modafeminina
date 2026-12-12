@@ -1,5 +1,5 @@
 import { CONFIG } from './config.js';
-import { FILTERS, PRODUCTS } from './data/products.js';
+import { FILTERS as LOCAL_FILTERS, PRODUCTS as LOCAL_PRODUCTS } from './data/products.js';
 import { store } from './modules/storage.js';
 import { waLink } from './modules/whatsapp.js';
 import { createProductView } from './modules/product-view.js';
@@ -27,10 +27,12 @@ import { createOverlayController } from './modules/overlays.js';
       /[&<>"']/g,
       (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
     );
+  let PRODUCTS = [...LOCAL_PRODUCTS];
+  let FILTERS = [...LOCAL_FILTERS];
   const byId = (id) => PRODUCTS.find((p) => p.id === id);
   const isReduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const productView = createProductView({ formatCurrency: BRL, escape: esc });
-  const catalog = createCatalog({ products: PRODUCTS, filters: FILTERS });
+  let catalog = createCatalog({ products: PRODUCTS, filters: FILTERS });
 
   /* Toast */
   let toastTimer;
@@ -479,6 +481,38 @@ import { createOverlayController } from './modules/overlays.js';
     a.href = waLink(CONFIG.policyMsg);
   });
 
+  async function loadCatalogFromApi() {
+    try {
+      const res = await fetch('/api/v1/catalog/products', {
+        headers: { Accept: 'application/json' },
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success || !Array.isArray(data?.data?.items)) return false;
+      const items = data.data.items;
+      if (!items.length) return false;
+      const mapped = items.map((p) => ({
+        id: p.id,
+        name: p.name,
+        category: p.category || 'Outros',
+        priceNormal: p.priceNormal ?? null,
+        pricePix: Number(p.pricePix ?? 0),
+        section: p.section === 'drop' ? 'drop' : 'colecao',
+        sizes: Array.isArray(p.sizes) && p.sizes.length ? p.sizes : ['P', 'M', 'G'],
+        image: p.image || '',
+        localImage: p.localImage || p.image || '',
+        srcset: p.srcset || '',
+        description: p.description || '',
+      }));
+      PRODUCTS.splice(0, PRODUCTS.length, ...mapped);
+      const cats = ['Todos', ...Array.from(new Set(mapped.map((p) => p.category).filter(Boolean)))];
+      FILTERS.splice(0, FILTERS.length, ...cats);
+      catalog = createCatalog({ products: PRODUCTS, filters: FILTERS });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /* ---------- 13. INIT ---------- */
   buildFilters();
   renderDrop();
@@ -489,5 +523,13 @@ import { createOverlayController } from './modules/overlays.js';
   initScrollspy();
   observeReveals(document);
   onScroll();
+  loadCatalogFromApi().then((ok) => {
+    if (!ok) return;
+    buildFilters();
+    renderDrop();
+    renderCollection();
+    renderGrid();
+    renderCart();
+  });
   window.__myllerReady = true;
 })();

@@ -19,7 +19,9 @@
     "prisma:migrate": "echo \"Bloqueado: migrations somente quando autorizado (Etapa 2+)\" && exit 1",
     "prisma:seed": "echo \"Bloqueado: seed somente quando autorizado (Etapa 5)\" && exit 1",
     "admin:create": "tsx --env-file=.env src/scripts/create-admin.ts",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate",
+    "owner:bootstrap": "tsx src/scripts/bootstrap-owner.ts",
+    "owner:bootstrap:env": "tsx --env-file=.env src/scripts/bootstrap-owner.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.0.0",

@@ -1,7 +1,7 @@
 ﻿import { Router } from 'express';
 import { randomBytes, createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { getMercadoPagoPublicConfig } from '../config/env.js';
+import { resolveMercadoPagoPublicConfig } from '../modules/payments/mp-config.js';
 import { getPrisma } from '../database/prisma.js';
 import { isTrustedOrigin } from '../shared/security/session.js';
 import { createRateLimit } from '../middlewares/rate-limit-public.js';
@@ -83,8 +83,8 @@ const createOrderSchema = z.object({
   idempotencyKey: z.string().trim().min(8).max(120),
 });
 
-checkoutRouter.get('/checkout/config', (_req, res) => {
-  const mp = getMercadoPagoPublicConfig();
+checkoutRouter.get('/checkout/config', async (_req, res) => {
+  const mp = await resolveMercadoPagoPublicConfig();
   res.status(200).json({
     success: true,
     data: {

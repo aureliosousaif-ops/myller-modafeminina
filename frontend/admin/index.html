@@ -12,7 +12,15 @@
   <body>
     <div class="mobile-bar">
       <p class="admin-brand">MYLLER</p>
-      <button class="menu-btn" id="mobile-menu-btn" type="button" aria-controls="sidebar" aria-expanded="false">Menu</button>
+      <button
+        class="menu-btn"
+        id="mobile-menu-btn"
+        type="button"
+        aria-controls="sidebar"
+        aria-expanded="false"
+      >
+        Menu
+      </button>
     </div>
     <div class="app">
       <aside class="sidebar" id="sidebar">
@@ -23,6 +31,10 @@
           <button class="nav-item" data-view="products" type="button">Produtos</button>
           <button class="nav-item" data-view="orders" type="button">Pedidos</button>
           <button class="nav-item" data-view="inventory" type="button">Estoque</button>
+          <button class="nav-item" data-view="customers" type="button">Clientes</button>
+          <button class="nav-item" data-view="settings" type="button" id="nav-settings">
+            Configurações
+          </button>
         </nav>
         <div class="sidebar-foot">
           <div class="sidebar-user">
@@ -43,16 +55,35 @@
         </header>
 
         <div class="content">
-          <div id="global-notice" class="notice" style="display:none;"></div>
+          <div id="global-notice" class="notice" style="display: none"></div>
 
           <section id="view-overview">
             <div class="cards" id="summary-cards">
-              <article class="card"><div class="card-label">Total de produtos</div><div class="card-value" id="metric-total-products">â€”</div></article>
-              <article class="card"><div class="card-label">Produtos ativos</div><div class="card-value" id="metric-active-products">â€”</div></article>
-              <article class="card"><div class="card-label">Total de pedidos</div><div class="card-value" id="metric-total-orders">â€”</div></article>
-              <article class="card"><div class="card-label">Aguardando pagamento</div><div class="card-value" id="metric-pending-payment">â€”</div></article>
-              <article class="card"><div class="card-label">Receita (pedidos pagos)</div><div class="card-value" id="metric-paid-revenue">â€”</div><div class="card-meta">Soma de pedidos pagos (sem duplicar pagamentos)</div></article>
-              <article class="card"><div class="card-label">Pedidos recentes (7 dias)</div><div class="card-value" id="metric-recent-count">â€”</div></article>
+              <article class="card">
+                <div class="card-label">Total de produtos</div>
+                <div class="card-value" id="metric-total-products">â€”</div>
+              </article>
+              <article class="card">
+                <div class="card-label">Produtos ativos</div>
+                <div class="card-value" id="metric-active-products">â€”</div>
+              </article>
+              <article class="card">
+                <div class="card-label">Total de pedidos</div>
+                <div class="card-value" id="metric-total-orders">â€”</div>
+              </article>
+              <article class="card">
+                <div class="card-label">Aguardando pagamento</div>
+                <div class="card-value" id="metric-pending-payment">â€”</div>
+              </article>
+              <article class="card">
+                <div class="card-label">Receita (pedidos pagos)</div>
+                <div class="card-value" id="metric-paid-revenue">â€”</div>
+                <div class="card-meta">Soma de pedidos pagos (sem duplicar pagamentos)</div>
+              </article>
+              <article class="card">
+                <div class="card-label">Pedidos recentes (7 dias)</div>
+                <div class="card-value" id="metric-recent-count">â€”</div>
+              </article>
             </div>
 
             <section class="panel">
@@ -61,8 +92,10 @@
                 <span class="muted" id="orders-meta"></span>
               </div>
               <div id="orders-loading" class="loading-state">Carregando pedidos...</div>
-              <div id="orders-empty" class="empty-state" style="display:none;">Nenhum pedido encontrado.</div>
-              <div class="table-wrap" id="orders-table-wrap" style="display:none;">
+              <div id="orders-empty" class="empty-state" style="display: none">
+                Nenhum pedido encontrado.
+              </div>
+              <div class="table-wrap" id="orders-table-wrap" style="display: none">
                 <table>
                   <thead>
                     <tr>
@@ -81,15 +114,17 @@
             </section>
           </section>
 
-          <section id="view-shipping" style="display:none;">
+          <section id="view-shipping" style="display: none">
             <div class="panel">
               <div class="panel-head">
                 <h2>Pedidos aguardando cotaÃ§Ã£o de frete</h2>
                 <span class="muted" id="shipping-meta"></span>
               </div>
               <div id="shipping-loading" class="loading-state">Carregando pedidos...</div>
-              <div id="shipping-empty" class="empty-state" style="display:none;">Nenhum pedido aguardando frete.</div>
-              <div class="table-wrap" id="shipping-table-wrap" style="display:none;">
+              <div id="shipping-empty" class="empty-state" style="display: none">
+                Nenhum pedido aguardando frete.
+              </div>
+              <div class="table-wrap" id="shipping-table-wrap" style="display: none">
                 <table>
                   <thead>
                     <tr>
@@ -104,76 +139,445 @@
                   <tbody id="shipping-tbody"></tbody>
                 </table>
               </div>
-              <p class="muted" style="margin-top:12px;font-size:12px;">CotaÃ§Ã£o manual. Ao salvar, o pedido passa para PENDING e o pagamento Ã© liberado no checkout.</p>
+              <p class="muted" style="margin-top: 12px; font-size: 12px">
+                CotaÃ§Ã£o manual. Ao salvar, o pedido passa para PENDING e o pagamento Ã© liberado
+                no checkout.
+              </p>
             </div>
           </section>
 
-          <section id="view-products" style="display:none;">
-            <div class="panel" style="margin-bottom:16px;">
-              <div class="panel-head"><h2 id="product-form-title">Novo produto</h2><button class="nav-item" id="product-form-reset" type="button">Limpar</button></div>
-              <form id="product-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;align-items:end;">
+          <section id="view-products" style="display: none">
+            <div class="panel" style="margin-bottom: 16px">
+              <div class="panel-head">
+                <h2 id="product-form-title">Novo produto</h2>
+                <button class="nav-item" id="product-form-reset" type="button">Limpar</button>
+              </div>
+              <form
+                id="product-form"
+                style="
+                  display: grid;
+                  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+                  gap: 10px;
+                  align-items: end;
+                "
+              >
                 <input type="hidden" id="product-id" />
                 <label>Nome<input id="product-name" required maxlength="160" /></label>
                 <label>Slug<input id="product-slug" required maxlength="160" /></label>
-                <label>External key<input id="product-external-key" required maxlength="120" /></label>
+                <label
+                  >External key<input id="product-external-key" required maxlength="120"
+                /></label>
                 <label>Categoria<select id="product-category" required></select></label>
-                <label>Seção<select id="product-section"><option value="COLECAO">COLECAO</option><option value="DROP">DROP</option></select></label>
-                <label>Preço Pix (centavos)<input id="product-price-pix" type="number" min="0" step="1" required /></label>
-                <label>Preço normal (centavos)<input id="product-price-normal" type="number" min="0" step="1" /></label>
-                <label>Status<select id="product-active"><option value="true">Ativo</option><option value="false">Inativo</option></select></label>
-                <label style="grid-column:1/-1;">Descrição<textarea id="product-description" rows="3" maxlength="2000" style="width:100%;"></textarea></label>
-                <label style="grid-column:1/-1;">Imagens (1 URL por linha; opcional " | alt")<textarea id="product-images" rows="3" style="width:100%;" placeholder="https://.../foto.webp | Frente"></textarea></label>
-                <div style="grid-column:1/-1;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-                  <button class="nav-item active" type="submit" id="product-save-btn">Salvar produto</button>
-                  <span class="muted">Variantes/SKU existentes são exibidas na listagem; criação de variantes exige fluxo de tamanhos/inventário (não inventado nesta etapa).</span>
+                <label
+                  >Seção<select id="product-section">
+                    <option value="COLECAO">COLECAO</option>
+                    <option value="DROP">DROP</option>
+                  </select></label
+                >
+                <label
+                  >Preço Pix (centavos)<input
+                    id="product-price-pix"
+                    type="number"
+                    min="0"
+                    step="1"
+                    required
+                /></label>
+                <label
+                  >Preço normal (centavos)<input
+                    id="product-price-normal"
+                    type="number"
+                    min="0"
+                    step="1"
+                /></label>
+                <label
+                  >Status<select id="product-active">
+                    <option value="true">Ativo</option>
+                    <option value="false">Inativo</option>
+                  </select></label
+                >
+                <label style="grid-column: 1/-1"
+                  >Descrição<textarea
+                    id="product-description"
+                    rows="3"
+                    maxlength="2000"
+                    style="width: 100%"
+                  ></textarea>
+                </label>
+                <label style="grid-column: 1/-1"
+                  >Imagens (1 URL por linha; opcional " | alt")<textarea
+                    id="product-images"
+                    rows="3"
+                    style="width: 100%"
+                    placeholder="https://.../foto.webp | Frente"
+                  ></textarea>
+                </label>
+                <div
+                  style="
+                    grid-column: 1/-1;
+                    display: flex;
+                    gap: 10px;
+                    align-items: center;
+                    flex-wrap: wrap;
+                  "
+                >
+                  <button class="nav-item active" type="submit" id="product-save-btn">
+                    Salvar produto
+                  </button>
+                  <span class="muted"
+                    >Variantes/SKU existentes são exibidas na listagem; criação de variantes exige
+                    fluxo de tamanhos/inventário (não inventado nesta etapa).</span
+                  >
                 </div>
               </form>
-              <div id="product-form-msg" class="notice" style="display:none;margin-top:10px;"></div>
+              <div
+                id="product-form-msg"
+                class="notice"
+                style="display: none; margin-top: 10px"
+              ></div>
             </div>
-            <div class="panel" style="margin-bottom:16px;">
-              <div class="panel-head"><h2>Variantes / tamanhos (produto selecionado)</h2><span class="muted" id="variants-meta">Selecione um produto para editar.</span></div>
-              <form id="variant-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end;">
+            <div class="panel" style="margin-bottom: 16px">
+              <div class="panel-head">
+                <h2>Variantes / tamanhos (produto selecionado)</h2>
+                <span class="muted" id="variants-meta">Selecione um produto para editar.</span>
+              </div>
+              <form
+                id="variant-form"
+                style="
+                  display: grid;
+                  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+                  gap: 10px;
+                  align-items: end;
+                "
+              >
                 <label>Tamanho<select id="variant-size"></select></label>
-                <label>Estoque mínimo<input id="variant-min-stock" type="number" min="0" value="0" /></label>
-                <label>Qtd. inicial (opcional)<input id="variant-initial-qty" type="number" min="0" value="0" /></label>
+                <label
+                  >Estoque mínimo<input id="variant-min-stock" type="number" min="0" value="0"
+                /></label>
+                <label
+                  >Qtd. inicial (opcional)<input
+                    id="variant-initial-qty"
+                    type="number"
+                    min="0"
+                    value="0"
+                /></label>
                 <button class="nav-item active" type="submit">Adicionar variante</button>
               </form>
-              <div id="variant-form-msg" class="notice" style="display:none;margin-top:10px;"></div>
-              <div class="table-wrap" id="variants-table-wrap" style="display:none;margin-top:10px;"><table><thead><tr><th>Tamanho</th><th>Ativa</th><th>Em mãos</th><th>Reservado</th><th>Mín.</th><th>Ação</th></tr></thead><tbody id="variants-tbody"></tbody></table></div>
-              <p class="muted" style="margin-top:8px;">SKU não existe como campo no schema atual; identificação usa variante/tamanho + IDs internos. Movimentações de estoque devem ser feitas na aba Estoque.</p>
+              <div
+                id="variant-form-msg"
+                class="notice"
+                style="display: none; margin-top: 10px"
+              ></div>
+              <div
+                class="table-wrap"
+                id="variants-table-wrap"
+                style="display: none; margin-top: 10px"
+              >
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Tamanho</th>
+                      <th>Ativa</th>
+                      <th>Em mãos</th>
+                      <th>Reservado</th>
+                      <th>Mín.</th>
+                      <th>Ação</th>
+                    </tr>
+                  </thead>
+                  <tbody id="variants-tbody"></tbody>
+                </table>
+              </div>
+              <p class="muted" style="margin-top: 8px">
+                SKU não existe como campo no schema atual; identificação usa variante/tamanho + IDs
+                internos. Movimentações de estoque devem ser feitas na aba Estoque.
+              </p>
             </div>
-            <div class="panel"><div class="panel-head"><h2>Produtos cadastrados</h2><span class="muted" id="products-meta"></span></div>
-            <div id="products-loading" class="loading-state">Carregando produtos...</div>
-            <div id="products-empty" class="empty-state" style="display:none;">Nenhum produto encontrado.</div>
-            <div class="table-wrap" id="products-table-wrap" style="display:none;"><table><thead><tr><th>Produto</th><th>Categoria</th><th>Preço Pix</th><th>Ativo</th><th>Variantes/Estoque</th><th>Ações</th></tr></thead><tbody id="products-tbody"></tbody></table></div></div>
+            <div class="panel">
+              <div class="panel-head">
+                <h2>Produtos cadastrados</h2>
+                <span class="muted" id="products-meta"></span>
+              </div>
+              <div id="products-loading" class="loading-state">Carregando produtos...</div>
+              <div id="products-empty" class="empty-state" style="display: none">
+                Nenhum produto encontrado.
+              </div>
+              <div class="table-wrap" id="products-table-wrap" style="display: none">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Produto</th>
+                      <th>Categoria</th>
+                      <th>Preço Pix</th>
+                      <th>Ativo</th>
+                      <th>Variantes/Estoque</th>
+                      <th>Ações</th>
+                    </tr>
+                  </thead>
+                  <tbody id="products-tbody"></tbody>
+                </table>
+              </div>
+            </div>
           </section>
-          <section id="view-inventory" style="display:none;">
-            <div class="cards" style="margin-bottom:16px;">
-              <article class="card"><div class="card-label">Estoque baixo</div><div class="card-value" id="metric-low-stock">—</div></article>
-              <article class="card"><div class="card-label">Sem estoque</div><div class="card-value" id="metric-out-stock">—</div></article>
-              <article class="card"><div class="card-label">Movimentações (7 dias)</div><div class="card-value" id="metric-movements-7d">—</div></article>
-              <article class="card"><div class="card-label">Entradas/Saídas (7 dias)</div><div class="card-value" id="metric-move-inout">—</div></article>
+          <section id="view-inventory" style="display: none">
+            <div class="cards" style="margin-bottom: 16px">
+              <article class="card">
+                <div class="card-label">Estoque baixo</div>
+                <div class="card-value" id="metric-low-stock">—</div>
+              </article>
+              <article class="card">
+                <div class="card-label">Sem estoque</div>
+                <div class="card-value" id="metric-out-stock">—</div>
+              </article>
+              <article class="card">
+                <div class="card-label">Movimentações (7 dias)</div>
+                <div class="card-value" id="metric-movements-7d">—</div>
+              </article>
+              <article class="card">
+                <div class="card-label">Entradas/Saídas (7 dias)</div>
+                <div class="card-value" id="metric-move-inout">—</div>
+              </article>
             </div>
-            <div class="panel" style="margin-bottom:16px;"><div class="panel-head"><h2>Nova movimentação</h2></div>
-            <form id="stock-move-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end;">
-              <label>Variante<select id="move-variant-id" required><option value="">Selecione...</option></select></label>
-              <label>Tipo<select id="move-type"><option value="IN">Entrada</option><option value="OUT">Saída</option><option value="ADJUSTMENT_IN">Ajuste (+)</option><option value="ADJUSTMENT_OUT">Ajuste (-)</option></select></label>
-              <label>Quantidade<input id="move-qty" type="number" min="1" value="1" required /></label>
-              <label>Motivo<input id="move-reason" required placeholder="Motivo" /></label>
-              <button class="nav-item active" type="submit" style="justify-self:start;">Registrar</button>
-            </form><div id="stock-move-msg" class="notice" style="display:none;margin-top:10px;"></div></div>
-            <div class="panel" style="margin-bottom:16px;"><div class="panel-head"><h2>Estoque por variante</h2><span class="muted" id="stock-meta"></span></div>
-            <div id="stock-loading" class="loading-state">Carregando estoque...</div>
-            <div class="table-wrap" id="stock-table-wrap" style="display:none;"><table><thead><tr><th>Produto</th><th>Tamanho</th><th>Em mãos</th><th>Reservado</th><th>Disponível</th><th>Mín.</th><th>Variant ID</th></tr></thead><tbody id="stock-tbody"></tbody></table></div></div>
-            <div class="panel"><div class="panel-head"><h2>Movimentações recentes</h2></div>
-            <div id="moves-loading" class="loading-state">Carregando movimentações...</div>
-            <div class="table-wrap" id="moves-table-wrap" style="display:none;"><table><thead><tr><th>Data</th><th>Produto</th><th>Tipo</th><th>Qtd</th><th>Motivo</th><th>Admin</th></tr></thead><tbody id="moves-tbody"></tbody></table></div></div>
+            <div class="panel" style="margin-bottom: 16px">
+              <div class="panel-head"><h2>Nova movimentação</h2></div>
+              <form
+                id="stock-move-form"
+                style="
+                  display: grid;
+                  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+                  gap: 10px;
+                  align-items: end;
+                "
+              >
+                <label
+                  >Variante<select id="move-variant-id" required>
+                    <option value="">Selecione...</option>
+                  </select></label
+                >
+                <label
+                  >Tipo<select id="move-type">
+                    <option value="IN">Entrada</option>
+                    <option value="OUT">Saída</option>
+                    <option value="ADJUSTMENT_IN">Ajuste (+)</option>
+                    <option value="ADJUSTMENT_OUT">Ajuste (-)</option>
+                  </select></label
+                >
+                <label
+                  >Quantidade<input id="move-qty" type="number" min="1" value="1" required
+                /></label>
+                <label>Motivo<input id="move-reason" required placeholder="Motivo" /></label>
+                <button class="nav-item active" type="submit" style="justify-self: start">
+                  Registrar
+                </button>
+              </form>
+              <div id="stock-move-msg" class="notice" style="display: none; margin-top: 10px"></div>
+            </div>
+            <div class="panel" style="margin-bottom: 16px">
+              <div class="panel-head">
+                <h2>Estoque por variante</h2>
+                <span class="muted" id="stock-meta"></span>
+              </div>
+              <div id="stock-loading" class="loading-state">Carregando estoque...</div>
+              <div class="table-wrap" id="stock-table-wrap" style="display: none">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Produto</th>
+                      <th>Tamanho</th>
+                      <th>Em mãos</th>
+                      <th>Reservado</th>
+                      <th>Disponível</th>
+                      <th>Mín.</th>
+                      <th>Variant ID</th>
+                    </tr>
+                  </thead>
+                  <tbody id="stock-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="panel">
+              <div class="panel-head"><h2>Movimentações recentes</h2></div>
+              <div id="moves-loading" class="loading-state">Carregando movimentações...</div>
+              <div class="table-wrap" id="moves-table-wrap" style="display: none">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Data</th>
+                      <th>Produto</th>
+                      <th>Tipo</th>
+                      <th>Qtd</th>
+                      <th>Motivo</th>
+                      <th>Admin</th>
+                    </tr>
+                  </thead>
+                  <tbody id="moves-tbody"></tbody>
+                </table>
+              </div>
+            </div>
           </section>
 
-          <section id="view-future" style="display:none;">
+          <section id="view-orders" style="display: none">
+            <div class="panel">
+              <div class="panel-head">
+                <h2>Pedidos</h2>
+                <span class="muted" id="orders-admin-meta"></span>
+              </div>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px">
+                <input
+                  id="orders-q"
+                  placeholder="Buscar código/nome/email"
+                  style="
+                    padding: 10px;
+                    border-radius: 10px;
+                    border: 1px solid #cfd8df;
+                    min-width: 220px;
+                  "
+                />
+                <select
+                  id="orders-status-filter"
+                  style="padding: 10px; border-radius: 10px; border: 1px solid #cfd8df"
+                >
+                  <option value="">Todos status</option>
+                  <option>AWAITING_SHIPPING</option>
+                  <option>PENDING</option>
+                  <option>PAID</option>
+                  <option>PICKING</option>
+                  <option>SHIPPED</option>
+                  <option>DELIVERED</option>
+                  <option>CANCELED</option>
+                  <option>PAYMENT_REVIEW</option>
+                </select>
+                <button class="nav-item" id="orders-refresh-btn" type="button">Atualizar</button>
+              </div>
+              <div id="orders-admin-loading" class="loading-state">Carregando pedidos...</div>
+              <div class="table-wrap" id="orders-admin-table-wrap" style="display: none">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Código</th>
+                      <th>Cliente</th>
+                      <th>Status</th>
+                      <th>Pagamento</th>
+                      <th>Total</th>
+                      <th>Data</th>
+                      <th>Ação</th>
+                    </tr>
+                  </thead>
+                  <tbody id="orders-admin-tbody"></tbody>
+                </table>
+              </div>
+              <div id="order-detail" class="panel" style="display: none; margin-top: 16px"></div>
+            </div>
+          </section>
+
+          <section id="view-customers" style="display: none">
+            <div class="panel">
+              <div class="panel-head">
+                <h2>Clientes</h2>
+                <span class="muted" id="customers-meta"></span>
+              </div>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px">
+                <input
+                  id="customers-q"
+                  placeholder="Buscar nome/email/telefone"
+                  style="
+                    padding: 10px;
+                    border-radius: 10px;
+                    border: 1px solid #cfd8df;
+                    min-width: 220px;
+                  "
+                /><button class="nav-item" id="customers-refresh-btn" type="button">
+                  Atualizar
+                </button>
+              </div>
+              <div id="customers-loading" class="loading-state">Carregando clientes...</div>
+              <div class="table-wrap" id="customers-table-wrap" style="display: none">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Nome</th>
+                      <th>Email</th>
+                      <th>Telefone</th>
+                      <th>Senha</th>
+                      <th>Pedidos</th>
+                      <th>Cadastro</th>
+                    </tr>
+                  </thead>
+                  <tbody id="customers-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <section id="view-settings" style="display: none">
+            <div class="panel">
+              <div class="panel-head">
+                <h2>Checkout e pagamentos (Mercado Pago)</h2>
+                <span class="muted">Somente OWNER. Segredos nunca são exibidos.</span>
+              </div>
+              <div id="settings-msg" class="notice" style="display: none"></div>
+              <div id="settings-current" class="muted" style="margin-bottom: 12px">
+                Carregando...
+              </div>
+              <form
+                id="mp-settings-form"
+                style="
+                  display: grid;
+                  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+                  gap: 10px;
+                  align-items: end;
+                "
+              >
+                <label>Provedor<input value="Mercado Pago" disabled /></label>
+                <label
+                  >Ambiente<select id="mp-env">
+                    <option value="sandbox">Sandbox</option>
+                    <option value="production">Produção</option>
+                  </select></label
+                >
+                <label
+                  >Public Key<input id="mp-public-key" maxlength="300" placeholder="APP_USR-..."
+                /></label>
+                <label
+                  >Access Token (novo/substituir)<input
+                    id="mp-access-token"
+                    maxlength="500"
+                    placeholder="Cole para salvar/substituir"
+                /></label>
+                <label
+                  >Webhook Secret (novo/substituir)<input
+                    id="mp-webhook-secret"
+                    maxlength="500"
+                    placeholder="Opcional"
+                /></label>
+                <label
+                  >Status<select id="mp-active">
+                    <option value="true">Ativa</option>
+                    <option value="false">Inativa</option>
+                  </select></label
+                >
+                <div style="grid-column: 1/-1; display: flex; gap: 10px; flex-wrap: wrap">
+                  <button class="nav-item active" type="submit">Salvar configuração</button>
+                  <button class="nav-item" type="button" id="mp-validate-btn">
+                    Testar conexão
+                  </button>
+                  <button class="nav-item" type="button" id="mp-delete-btn">
+                    Remover credenciais
+                  </button>
+                </div>
+              </form>
+              <p class="muted" style="margin-top: 10px; font-size: 12px">
+                O Access Token é criptografado no backend (AES-256-GCM) e nunca retorna pela API. A
+                validação usa endpoint seguro do Mercado Pago e não cria pagamentos.
+              </p>
+            </div>
+          </section>
+
+          <section id="view-future" style="display: none">
             <div class="panel">
               <div class="panel-head"><h2 id="future-title">MÃ³dulo</h2></div>
-              <div class="empty-state">Este mÃ³dulo estarÃ¡ disponÃ­vel em uma etapa futura. Nenhuma aÃ§Ã£o operacional foi habilitada nesta versÃ£o.</div>
+              <div class="empty-state">
+                Este mÃ³dulo estarÃ¡ disponÃ­vel em uma etapa futura. Nenhuma aÃ§Ã£o operacional foi
+                habilitada nesta versÃ£o.
+              </div>
             </div>
           </section>
         </div>

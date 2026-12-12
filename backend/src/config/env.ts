@@ -121,4 +121,11 @@ export function getCronSecret(): string {
   return secret;
 }
 
+
+export function getPaymentCredentialsEncryptionKey(): string {
+  const secret = readEnv('PAYMENT_CREDENTIALS_ENCRYPTION_KEY');
+  if (!secret) throw new Error('PAYMENT_CREDENTIALS_ENCRYPTION_KEY is required for payment credential management.');
+  return secret;
+}
+
 export type Env = typeof env;
