@@ -7,7 +7,11 @@
       "root": "backend/",
       "framework": "express",
       "entrypoint": "src/app.ts",
-      "includeFiles": "package.json"
+      "functions": {
+        "src/app.ts": {
+          "includeFiles": "package.json"
+        }
+      }
     }
   },
   "rewrites": [
