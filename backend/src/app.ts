@@ -1,4 +1,4 @@
-import cors from 'cors';
+﻿import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
 import { env } from './config/env.js';
@@ -7,6 +7,9 @@ import { notFoundHandler } from './middlewares/not-found.js';
 import { adminAuthRouter } from './routes/admin-auth.js';
 import { adminDashboardRouter } from './routes/admin-dashboard.js';
 import { adminShippingRouter } from './routes/admin-shipping.js';
+import { adminProductsRouter } from './routes/admin-products.js';
+import { adminStockRouter } from './routes/admin-stock.js';
+import { customerAuthRouter } from './routes/customer-auth.js';
 import { checkoutRouter } from './routes/checkout.js';
 import { checkoutPaymentsRouter } from './routes/checkout-payments.js';
 import { healthRouter } from './routes/health.js';
@@ -21,7 +24,7 @@ app.use(
   cors({
     origin: env.corsOrigins,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Order-Access-Token'],
     credentials: true,
   }),
 );
@@ -40,9 +43,12 @@ app.get('/', (_req, res) => {
 app.use('/api/v1', healthRouter);
 app.use('/api/v1', checkoutRouter);
 app.use('/api/v1', checkoutPaymentsRouter);
+app.use('/api/v1/customer', customerAuthRouter);
 app.use('/api/v1/admin', adminAuthRouter);
 app.use('/api/v1/admin', adminDashboardRouter);
 app.use('/api/v1/admin', adminShippingRouter);
+app.use('/api/v1/admin', adminProductsRouter);
+app.use('/api/v1/admin', adminStockRouter);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

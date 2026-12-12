@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="pt-BR">
   <head>
     <meta charset="utf-8" />
@@ -18,16 +18,16 @@
       <aside class="sidebar" id="sidebar">
         <p class="admin-brand">MYLLER</p>
         <nav class="nav" aria-label="Menu administrativo">
-          <button class="nav-item active" data-view="overview" type="button">Visão geral</button>
+          <button class="nav-item active" data-view="overview" type="button">VisÃ£o geral</button>
           <button class="nav-item" data-view="shipping" type="button">Frete</button>
-          <button class="nav-item" data-view="products" type="button" disabled>Produtos <span class="nav-badge">Em breve</span></button>
-          <button class="nav-item" data-view="orders" type="button" disabled>Pedidos <span class="nav-badge">Em breve</span></button>
-          <button class="nav-item" data-view="inventory" type="button" disabled>Estoque <span class="nav-badge">Em breve</span></button>
+          <button class="nav-item" data-view="products" type="button">Produtos</button>
+          <button class="nav-item" data-view="orders" type="button">Pedidos</button>
+          <button class="nav-item" data-view="inventory" type="button">Estoque</button>
         </nav>
         <div class="sidebar-foot">
           <div class="sidebar-user">
             <strong id="admin-name">Carregando...</strong>
-            <span id="admin-role">—</span>
+            <span id="admin-role">â€”</span>
           </div>
           <button class="nav-item" id="logout-btn" type="button">Sair</button>
         </div>
@@ -36,7 +36,7 @@
       <main class="main">
         <header class="topbar">
           <div>
-            <h1 id="page-title">Visão geral</h1>
+            <h1 id="page-title">VisÃ£o geral</h1>
             <p id="page-subtitle">Painel administrativo da MYLLER.</p>
           </div>
           <div class="muted" id="admin-email"></div>
@@ -47,12 +47,12 @@
 
           <section id="view-overview">
             <div class="cards" id="summary-cards">
-              <article class="card"><div class="card-label">Total de produtos</div><div class="card-value" id="metric-total-products">—</div></article>
-              <article class="card"><div class="card-label">Produtos ativos</div><div class="card-value" id="metric-active-products">—</div></article>
-              <article class="card"><div class="card-label">Total de pedidos</div><div class="card-value" id="metric-total-orders">—</div></article>
-              <article class="card"><div class="card-label">Aguardando pagamento</div><div class="card-value" id="metric-pending-payment">—</div></article>
-              <article class="card"><div class="card-label">Receita (pedidos pagos)</div><div class="card-value" id="metric-paid-revenue">—</div><div class="card-meta">Soma de pedidos pagos (sem duplicar pagamentos)</div></article>
-              <article class="card"><div class="card-label">Pedidos recentes (7 dias)</div><div class="card-value" id="metric-recent-count">—</div></article>
+              <article class="card"><div class="card-label">Total de produtos</div><div class="card-value" id="metric-total-products">â€”</div></article>
+              <article class="card"><div class="card-label">Produtos ativos</div><div class="card-value" id="metric-active-products">â€”</div></article>
+              <article class="card"><div class="card-label">Total de pedidos</div><div class="card-value" id="metric-total-orders">â€”</div></article>
+              <article class="card"><div class="card-label">Aguardando pagamento</div><div class="card-value" id="metric-pending-payment">â€”</div></article>
+              <article class="card"><div class="card-label">Receita (pedidos pagos)</div><div class="card-value" id="metric-paid-revenue">â€”</div><div class="card-meta">Soma de pedidos pagos (sem duplicar pagamentos)</div></article>
+              <article class="card"><div class="card-label">Pedidos recentes (7 dias)</div><div class="card-value" id="metric-recent-count">â€”</div></article>
             </div>
 
             <section class="panel">
@@ -66,7 +66,7 @@
                 <table>
                   <thead>
                     <tr>
-                      <th>Código</th>
+                      <th>CÃ³digo</th>
                       <th>Data</th>
                       <th>Canal</th>
                       <th>Status</th>
@@ -84,7 +84,7 @@
           <section id="view-shipping" style="display:none;">
             <div class="panel">
               <div class="panel-head">
-                <h2>Pedidos aguardando cotação de frete</h2>
+                <h2>Pedidos aguardando cotaÃ§Ã£o de frete</h2>
                 <span class="muted" id="shipping-meta"></span>
               </div>
               <div id="shipping-loading" class="loading-state">Carregando pedidos...</div>
@@ -93,25 +93,87 @@
                 <table>
                   <thead>
                     <tr>
-                      <th>Código</th>
+                      <th>CÃ³digo</th>
                       <th>Data</th>
                       <th>Destino</th>
                       <th>Subtotal</th>
                       <th>Frete (R$)</th>
-                      <th>Ação</th>
+                      <th>AÃ§Ã£o</th>
                     </tr>
                   </thead>
                   <tbody id="shipping-tbody"></tbody>
                 </table>
               </div>
-              <p class="muted" style="margin-top:12px;font-size:12px;">Cotação manual. Ao salvar, o pedido passa para PENDING e o pagamento é liberado no checkout.</p>
+              <p class="muted" style="margin-top:12px;font-size:12px;">CotaÃ§Ã£o manual. Ao salvar, o pedido passa para PENDING e o pagamento Ã© liberado no checkout.</p>
             </div>
+          </section>
+
+          <section id="view-products" style="display:none;">
+            <div class="panel" style="margin-bottom:16px;">
+              <div class="panel-head"><h2 id="product-form-title">Novo produto</h2><button class="nav-item" id="product-form-reset" type="button">Limpar</button></div>
+              <form id="product-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;align-items:end;">
+                <input type="hidden" id="product-id" />
+                <label>Nome<input id="product-name" required maxlength="160" /></label>
+                <label>Slug<input id="product-slug" required maxlength="160" /></label>
+                <label>External key<input id="product-external-key" required maxlength="120" /></label>
+                <label>Categoria<select id="product-category" required></select></label>
+                <label>Seção<select id="product-section"><option value="COLECAO">COLECAO</option><option value="DROP">DROP</option></select></label>
+                <label>Preço Pix (centavos)<input id="product-price-pix" type="number" min="0" step="1" required /></label>
+                <label>Preço normal (centavos)<input id="product-price-normal" type="number" min="0" step="1" /></label>
+                <label>Status<select id="product-active"><option value="true">Ativo</option><option value="false">Inativo</option></select></label>
+                <label style="grid-column:1/-1;">Descrição<textarea id="product-description" rows="3" maxlength="2000" style="width:100%;"></textarea></label>
+                <label style="grid-column:1/-1;">Imagens (1 URL por linha; opcional " | alt")<textarea id="product-images" rows="3" style="width:100%;" placeholder="https://.../foto.webp | Frente"></textarea></label>
+                <div style="grid-column:1/-1;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+                  <button class="nav-item active" type="submit" id="product-save-btn">Salvar produto</button>
+                  <span class="muted">Variantes/SKU existentes são exibidas na listagem; criação de variantes exige fluxo de tamanhos/inventário (não inventado nesta etapa).</span>
+                </div>
+              </form>
+              <div id="product-form-msg" class="notice" style="display:none;margin-top:10px;"></div>
+            </div>
+            <div class="panel" style="margin-bottom:16px;">
+              <div class="panel-head"><h2>Variantes / tamanhos (produto selecionado)</h2><span class="muted" id="variants-meta">Selecione um produto para editar.</span></div>
+              <form id="variant-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end;">
+                <label>Tamanho<select id="variant-size"></select></label>
+                <label>Estoque mínimo<input id="variant-min-stock" type="number" min="0" value="0" /></label>
+                <label>Qtd. inicial (opcional)<input id="variant-initial-qty" type="number" min="0" value="0" /></label>
+                <button class="nav-item active" type="submit">Adicionar variante</button>
+              </form>
+              <div id="variant-form-msg" class="notice" style="display:none;margin-top:10px;"></div>
+              <div class="table-wrap" id="variants-table-wrap" style="display:none;margin-top:10px;"><table><thead><tr><th>Tamanho</th><th>Ativa</th><th>Em mãos</th><th>Reservado</th><th>Mín.</th><th>Ação</th></tr></thead><tbody id="variants-tbody"></tbody></table></div>
+              <p class="muted" style="margin-top:8px;">SKU não existe como campo no schema atual; identificação usa variante/tamanho + IDs internos. Movimentações de estoque devem ser feitas na aba Estoque.</p>
+            </div>
+            <div class="panel"><div class="panel-head"><h2>Produtos cadastrados</h2><span class="muted" id="products-meta"></span></div>
+            <div id="products-loading" class="loading-state">Carregando produtos...</div>
+            <div id="products-empty" class="empty-state" style="display:none;">Nenhum produto encontrado.</div>
+            <div class="table-wrap" id="products-table-wrap" style="display:none;"><table><thead><tr><th>Produto</th><th>Categoria</th><th>Preço Pix</th><th>Ativo</th><th>Variantes/Estoque</th><th>Ações</th></tr></thead><tbody id="products-tbody"></tbody></table></div></div>
+          </section>
+          <section id="view-inventory" style="display:none;">
+            <div class="cards" style="margin-bottom:16px;">
+              <article class="card"><div class="card-label">Estoque baixo</div><div class="card-value" id="metric-low-stock">—</div></article>
+              <article class="card"><div class="card-label">Sem estoque</div><div class="card-value" id="metric-out-stock">—</div></article>
+              <article class="card"><div class="card-label">Movimentações (7 dias)</div><div class="card-value" id="metric-movements-7d">—</div></article>
+              <article class="card"><div class="card-label">Entradas/Saídas (7 dias)</div><div class="card-value" id="metric-move-inout">—</div></article>
+            </div>
+            <div class="panel" style="margin-bottom:16px;"><div class="panel-head"><h2>Nova movimentação</h2></div>
+            <form id="stock-move-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end;">
+              <label>Variante<select id="move-variant-id" required><option value="">Selecione...</option></select></label>
+              <label>Tipo<select id="move-type"><option value="IN">Entrada</option><option value="OUT">Saída</option><option value="ADJUSTMENT_IN">Ajuste (+)</option><option value="ADJUSTMENT_OUT">Ajuste (-)</option></select></label>
+              <label>Quantidade<input id="move-qty" type="number" min="1" value="1" required /></label>
+              <label>Motivo<input id="move-reason" required placeholder="Motivo" /></label>
+              <button class="nav-item active" type="submit" style="justify-self:start;">Registrar</button>
+            </form><div id="stock-move-msg" class="notice" style="display:none;margin-top:10px;"></div></div>
+            <div class="panel" style="margin-bottom:16px;"><div class="panel-head"><h2>Estoque por variante</h2><span class="muted" id="stock-meta"></span></div>
+            <div id="stock-loading" class="loading-state">Carregando estoque...</div>
+            <div class="table-wrap" id="stock-table-wrap" style="display:none;"><table><thead><tr><th>Produto</th><th>Tamanho</th><th>Em mãos</th><th>Reservado</th><th>Disponível</th><th>Mín.</th><th>Variant ID</th></tr></thead><tbody id="stock-tbody"></tbody></table></div></div>
+            <div class="panel"><div class="panel-head"><h2>Movimentações recentes</h2></div>
+            <div id="moves-loading" class="loading-state">Carregando movimentações...</div>
+            <div class="table-wrap" id="moves-table-wrap" style="display:none;"><table><thead><tr><th>Data</th><th>Produto</th><th>Tipo</th><th>Qtd</th><th>Motivo</th><th>Admin</th></tr></thead><tbody id="moves-tbody"></tbody></table></div></div>
           </section>
 
           <section id="view-future" style="display:none;">
             <div class="panel">
-              <div class="panel-head"><h2 id="future-title">Módulo</h2></div>
-              <div class="empty-state">Este módulo estará disponível em uma etapa futura. Nenhuma ação operacional foi habilitada nesta versão.</div>
+              <div class="panel-head"><h2 id="future-title">MÃ³dulo</h2></div>
+              <div class="empty-state">Este mÃ³dulo estarÃ¡ disponÃ­vel em uma etapa futura. Nenhuma aÃ§Ã£o operacional foi habilitada nesta versÃ£o.</div>
             </div>
           </section>
         </div>

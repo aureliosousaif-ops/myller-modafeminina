@@ -12,17 +12,19 @@ describe('password/security utils', () => {
   });
 
   it('validates password strength', () => {
-    expect(validatePasswordStrength('Short1')).toContain('12');
-    expect(validatePasswordStrength('somenteletrasMINUSCULAS')).toContain('uppercase');
-    expect(validatePasswordStrength('Senha12345678')).toBeNull();
+    expect(validatePasswordStrength('Short1!Aa')).toContain('12');
+    // Missing symbol/number/upper etc should fail
+    expect(validatePasswordStrength('somenteletrasminusculas')).toBeTruthy();
+    // Meets policy: 12+ chars, upper, lower, number, symbol
+    expect(validatePasswordStrength('Senha@123456')).toBeNull();
   });
 
   it('hashes and verifies password', () => {
-    const hash = hashPassword('Senha12345678');
+    const hash = hashPassword('Senha@123456');
     expect(hash).toMatch(/^scrypt\$/);
-    expect(hash).not.toContain('Senha12345678');
-    expect(verifyPassword('Senha12345678', hash)).toBe(true);
-    expect(verifyPassword('SenhaErrada999', hash)).toBe(false);
+    expect(hash).not.toContain('Senha@123456');
+    expect(verifyPassword('Senha@123456', hash)).toBe(true);
+    expect(verifyPassword('SenhaErrada@999', hash)).toBe(false);
   });
 });
 

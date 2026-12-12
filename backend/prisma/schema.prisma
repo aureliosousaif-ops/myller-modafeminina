@@ -13,6 +13,7 @@ enum ProductSection {
 }
 
 enum AdminRole {
+  OWNER
   ADMIN
   MANAGER
   OPERATOR
@@ -163,15 +164,16 @@ model Inventory {
 }
 
 model AdminUser {
-  id           String    @id @default(uuid()) @db.Uuid
-  name         String
-  email        String    @unique
-  passwordHash String    @map("password_hash")
-  role         AdminRole @default(ADMIN)
-  isActive     Boolean   @default(true) @map("is_active")
-  lastLoginAt  DateTime? @map("last_login_at")
-  createdAt    DateTime  @default(now()) @map("created_at")
-  updatedAt    DateTime  @updatedAt @map("updated_at")
+  id             String    @id @default(uuid()) @db.Uuid
+  name           String
+  email          String    @unique
+  passwordHash   String    @map("password_hash")
+  role           AdminRole @default(ADMIN)
+  isActive       Boolean   @default(true) @map("is_active")
+  lastLoginAt    DateTime? @map("last_login_at")
+  sessionVersion Int       @default(0) @map("session_version")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
 
   inventoryMovements InventoryMovement[]
 
@@ -181,16 +183,21 @@ model AdminUser {
 }
 
 model Customer {
-  id        String    @id @default(uuid()) @db.Uuid
-  fullName  String    @map("full_name")
-  email     String?   @unique
-  phone     String?
-  isActive  Boolean   @default(true) @map("is_active")
-  createdAt DateTime  @default(now()) @map("created_at")
-  updatedAt DateTime  @updatedAt @map("updated_at")
+  id             String    @id @default(uuid()) @db.Uuid
+  fullName       String    @map("full_name")
+  email          String?   @unique
+  phone          String?
+  /// Null para clientes legados/criados por checkout sem conta.
+  passwordHash   String?   @map("password_hash")
+  isActive       Boolean   @default(true) @map("is_active")
+  lastLoginAt    DateTime? @map("last_login_at")
+  sessionVersion Int       @default(0) @map("session_version")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
 
   addresses Address[]
   orders    Order[]
+  accountClaimTokens AccountClaimToken[]
 
   @@index([phone])
   @@map("customers")
@@ -240,6 +247,8 @@ model Order {
   customerNote         String?        @map("customer_note")
   adminNote            String?        @map("admin_note")
   idempotencyKey       String?        @unique @map("idempotency_key")
+  /// Hash do token de acesso do pedido (checkout visitante). Nunca armazenar token puro.
+  accessTokenHash      String?        @map("access_token_hash")
 
   /// Snapshot imutável de entrega (não atualizado se o endereço cadastrado mudar).
   shippingAddressId    String?  @map("shipping_address_id") @db.Uuid
@@ -351,4 +360,19 @@ model InventoryMovement {
   @@index([type])
   @@index([createdAt])
   @@map("inventory_movements")
+}
+
+model AccountClaimToken {
+  id         String    @id @default(uuid()) @db.Uuid
+  customerId String    @map("customer_id") @db.Uuid
+  tokenHash  String    @unique @map("token_hash")
+  expiresAt  DateTime  @map("expires_at")
+  usedAt     DateTime? @map("used_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+  @@index([expiresAt])
+  @@map("account_claim_tokens")
 }

@@ -1,10 +1,11 @@
-import { Router } from 'express';
-import { randomUUID } from 'node:crypto';
+﻿import { Router } from 'express';
+import { randomBytes, createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { getMercadoPagoPublicConfig } from '../config/env.js';
 import { getPrisma } from '../database/prisma.js';
 import { isTrustedOrigin } from '../shared/security/session.js';
 import { createRateLimit } from '../middlewares/rate-limit-public.js';
+import { inspectOptionalCustomer } from '../middlewares/require-customer.js';
 
 export const checkoutRouter = Router();
 const checkoutCreateLimiter = createRateLimit({ windowMs: 60_000, max: 30, keyPrefix: 'checkout-create' });
@@ -23,6 +24,39 @@ function moneyCents(value: number): number {
 
 function makeOrderCode(): string {
   return `MYL-${randomUUID().slice(0, 8).toUpperCase()}`;
+}
+
+function createOrderAccessToken(): string {
+  return randomBytes(32).toString('base64url');
+}
+function hashOrderAccessToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+function safeEqualHex(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let out = 0;
+  for (let i = 0; i < a.length; i++) out |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return out === 0;
+}
+function getOrderAccessTokenFromReq(req: any): string | null {
+  const header = req.header?.('x-order-access-token');
+  if (typeof header === 'string' && header.trim()) return header.trim();
+  // A1 hardening: do not accept tokens via query string (?t=) to avoid URL/log/referrer leakage.
+  return null;
+}
+
+async function canAccessOrder(req: any, order: { id: string; customerId: string | null; accessTokenHash: string | null }): Promise<boolean> {
+  // A1: do not rely on UUID alone. Allow authenticated owner session OR valid order access token.
+  const auth = await inspectOptionalCustomer(req);
+  if (auth.state === 'infra_error') throw Object.assign(new Error('CUSTOMER_SESSION_INFRA_ERROR'), { code: 'CUSTOMER_SESSION_INFRA_ERROR' });
+  if (auth.state === 'authenticated' && order.customerId && auth.customer.id === order.customerId) return true;
+
+  const token = getOrderAccessTokenFromReq(req);
+  if (token && order.accessTokenHash) {
+    return safeEqualHex(hashOrderAccessToken(token), order.accessTokenHash);
+  }
+  // Legacy orders with no accessTokenHash: deny public UUID-only access (safe default).
+  return false;
 }
 
 const createOrderSchema = z.object({
@@ -88,9 +122,21 @@ checkoutRouter.post('/checkout/orders', checkoutCreateLimiter, async (req, res, 
         res.status(409).json({ success: false, error: { code: 'IDEMPOTENCY_CONFLICT', message: 'Idempotency key already used with different payload.' } });
         return;
       }
-      res.status(200).json({ success: true, data: { order: { id: existing.id, code: existing.code, status: existing.status, paymentStatus: existing.paymentStatus, totalCents: existing.totalCents, shippingCents: existing.shippingCents }, idempotent: true } });
+      // Rotate/issue access token for idempotent replay so frontend can recover it.
+      const orderAccessToken = createOrderAccessToken();
+      await prisma.order.update({ where: { id: existing.id }, data: { accessTokenHash: hashOrderAccessToken(orderAccessToken) } });
+      res.status(200).json({ success: true, data: { order: { id: existing.id, code: existing.code, status: existing.status, paymentStatus: existing.paymentStatus, totalCents: existing.totalCents, shippingCents: existing.shippingCents }, orderAccessToken, idempotent: true } });
       return;
     }
+
+    // Optional authenticated customer link (never trust customerId from payload).
+    // A2: distinguish no-cookie/invalid session (guest) from infra failure (do not silently lose linkage).
+    const authResult = await inspectOptionalCustomer(req);
+    if (authResult.state === 'infra_error') {
+      res.status(503).json({ success: false, error: { code: 'SERVICE_UNAVAILABLE', message: 'Não foi possível validar a sessão do cliente. Tente novamente.' } });
+      return;
+    }
+    const authCustomer = authResult.state === 'authenticated' ? authResult.customer : null;
 
     // Resolve items from DB (backend is authority)
     const resolvedItems = [] as Array<any>;
@@ -131,10 +177,13 @@ checkoutRouter.post('/checkout/orders', checkoutCreateLimiter, async (req, res, 
 
     // Shipping not calculated in this stage: create order awaiting shipping.
     let order;
+    const orderAccessToken = createOrderAccessToken();
+    const accessTokenHash = hashOrderAccessToken(orderAccessToken);
     try {
       order = await prisma.order.create({
       data: {
         code: makeOrderCode(),
+        customerId: authCustomer?.id ?? null,
         status: 'AWAITING_SHIPPING',
         channel: 'WEB',
         currency: 'BRL',
@@ -145,6 +194,7 @@ checkoutRouter.post('/checkout/orders', checkoutCreateLimiter, async (req, res, 
         paymentMethod: method === 'CARD' ? 'CARD' : 'PIX',
         paymentStatus: 'PENDING',
         idempotencyKey: input.idempotencyKey,
+        accessTokenHash,
         customerNote: null,
         adminNote: null,
         shippingRecipientName: input.customer.fullName,
@@ -176,9 +226,31 @@ checkoutRouter.post('/checkout/orders', checkoutCreateLimiter, async (req, res, 
       });
     } catch (err: any) {
       if (err?.code === 'P2002') {
-        const conflicted = await prisma.order.findUnique({ where: { idempotencyKey: input.idempotencyKey }, select: { id: true, code: true, status: true, paymentStatus: true, totalCents: true, shippingCents: true, subtotalCents: true } });
+        const conflicted = await prisma.order.findUnique({
+          where: { idempotencyKey: input.idempotencyKey },
+          include: { items: true },
+        });
         if (conflicted) {
-          res.status(200).json({ success: true, data: { order: conflicted, idempotent: true } });
+          const sameShape = conflicted.items.length === input.items.length &&
+            conflicted.shippingRecipientName === input.customer.fullName &&
+            conflicted.shippingCep === input.shippingAddress.cep &&
+            conflicted.shippingStreet === input.shippingAddress.street &&
+            conflicted.shippingNumber === input.shippingAddress.number &&
+            conflicted.shippingCity === input.shippingAddress.city &&
+            conflicted.shippingState === input.shippingAddress.state.toUpperCase();
+          if (!sameShape) {
+            res.status(409).json({ success: false, error: { code: 'IDEMPOTENCY_CONFLICT', message: 'Idempotency key already used with different payload.' } });
+            return;
+          }
+          await prisma.order.update({ where: { id: conflicted.id }, data: { accessTokenHash } });
+          res.status(200).json({
+            success: true,
+            data: {
+              order: { id: conflicted.id, code: conflicted.code, status: conflicted.status, paymentStatus: conflicted.paymentStatus, totalCents: conflicted.totalCents, shippingCents: conflicted.shippingCents, subtotalCents: conflicted.subtotalCents },
+              orderAccessToken,
+              idempotent: true,
+            },
+          });
           return;
         }
       }
@@ -189,6 +261,7 @@ checkoutRouter.post('/checkout/orders', checkoutCreateLimiter, async (req, res, 
       success: true,
       data: {
         order,
+        orderAccessToken,
         nextStep: 'AWAITING_SHIPPING_QUOTE',
         message: 'Order created. Shipping quote is required before payment.',
       },
@@ -209,15 +282,36 @@ checkoutRouter.get('/checkout/orders/:id', checkoutReadLimiter, async (req, res,
     const prisma = getPrisma();
     const order = await prisma.order.findUnique({
       where: { id },
-      select: { id: true, code: true, status: true, paymentStatus: true, shippingCents: true, totalCents: true, subtotalCents: true, currency: true, paymentMethod: true, createdAt: true },
+      select: { id: true, code: true, status: true, paymentStatus: true, shippingCents: true, totalCents: true, subtotalCents: true, currency: true, paymentMethod: true, createdAt: true, customerId: true, accessTokenHash: true },
     });
     if (!order) {
       res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Order not found.' } });
       return;
     }
-    res.status(200).json({ success: true, data: { order: { ...order, canPay: order.status !== 'AWAITING_SHIPPING' && order.totalCents !== null } } });
+    const allowed = await canAccessOrder(req, order);
+    if (!allowed) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Order not found.' } });
+      return;
+    }
+    const safeOrder = {
+      id: order.id,
+      code: order.code,
+      status: order.status,
+      paymentStatus: order.paymentStatus,
+      shippingCents: order.shippingCents,
+      totalCents: order.totalCents,
+      subtotalCents: order.subtotalCents,
+      currency: order.currency,
+      paymentMethod: order.paymentMethod,
+      createdAt: order.createdAt,
+    };
+    res.status(200).json({ success: true, data: { order: { ...safeOrder, canPay: safeOrder.status !== 'AWAITING_SHIPPING' && safeOrder.totalCents !== null } } });
   } catch (err) {
     const message = err instanceof Error ? err.message : '';
+    if ((err as any)?.code === 'CUSTOMER_SESSION_INFRA_ERROR' || message.includes('ADMIN_SESSION_SECRET')) {
+      res.status(503).json({ success: false, error: { code: 'SERVICE_UNAVAILABLE', message: 'Serviço temporariamente indisponível.' } });
+      return;
+    }
     if (message.includes('DATABASE_URL')) {
       res.status(503).json({ success: false, error: { code: 'SERVICE_UNAVAILABLE', message: 'Database unavailable.' } });
       return;
@@ -235,6 +329,11 @@ checkoutRouter.get('/checkout/orders/:id/payment-options', checkoutReadLimiter, 
       include: { items: { include: { product: true } } },
     });
     if (!order) {
+      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Order not found.' } });
+      return;
+    }
+    const allowed = await canAccessOrder(req, order);
+    if (!allowed) {
       res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Order not found.' } });
       return;
     }
@@ -264,5 +363,12 @@ checkoutRouter.get('/checkout/orders/:id/payment-options', checkoutReadLimiter, 
         },
       },
     });
-  } catch (err) { next(err); }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : '';
+    if ((err as any)?.code === 'CUSTOMER_SESSION_INFRA_ERROR' || message.includes('ADMIN_SESSION_SECRET')) {
+      res.status(503).json({ success: false, error: { code: 'SERVICE_UNAVAILABLE', message: 'Serviço temporariamente indisponível.' } });
+      return;
+    }
+    next(err);
+  }
 });

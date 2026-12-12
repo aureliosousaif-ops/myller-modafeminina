@@ -1,10 +1,11 @@
-import { Router } from 'express';
+﻿import { Router } from 'express';
 import { z } from 'zod';
 import { getPrisma } from '../database/prisma.js';
 import { requireAdmin } from '../middlewares/require-admin.js';
+import { ADMIN_PANEL_ROLES, requireAdminRoles } from '../middlewares/require-admin-role.js';
 
 export const adminShippingRouter = Router();
-adminShippingRouter.use(requireAdmin);
+adminShippingRouter.use(requireAdmin, requireAdminRoles(...ADMIN_PANEL_ROLES));
 
 adminShippingRouter.get('/orders/awaiting-shipping', async (_req, res, next) => {
   try {

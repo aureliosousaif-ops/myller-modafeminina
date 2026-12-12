@@ -48,7 +48,7 @@ adminAuthRouter.post('/auth/login', loginRateLimit, async (req, res, next) => {
     const prisma = getPrisma();
     const admin = await prisma.adminUser.findUnique({
       where: { email },
-      select: { id: true, name: true, email: true, role: true, isActive: true, passwordHash: true },
+      select: { id: true, name: true, email: true, role: true, isActive: true, passwordHash: true, sessionVersion: true },
     });
 
     // Always perform password verification work to reduce timing differences.
@@ -60,7 +60,7 @@ adminAuthRouter.post('/auth/login', loginRateLimit, async (req, res, next) => {
       return;
     }
 
-    const token = await createAdminSessionToken({ sub: admin.id, email: admin.email, role: admin.role, name: admin.name });
+    const token = await createAdminSessionToken({ sub: admin.id, email: admin.email, role: admin.role, name: admin.name, sv: admin.sessionVersion ?? 0 });
     setAdminSessionCookie(res, token);
 
     // Best-effort update of last login (do not fail login if this fails after auth).

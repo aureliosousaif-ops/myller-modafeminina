@@ -9,6 +9,9 @@ const { prismaMock, getPrismaMock } = vi.hoisted(() => {
     adminUser: { findUnique: vi.fn(), update: vi.fn() },
     product: { count: vi.fn() },
     order: { count: vi.fn(), aggregate: vi.fn(), findMany: vi.fn() },
+    inventory: { aggregate: vi.fn() },
+    inventoryMovement: { count: vi.fn(), aggregate: vi.fn() },
+    $queryRaw: vi.fn(),
   };
   return { prismaMock, getPrismaMock: vi.fn(() => prismaMock) };
 });
@@ -60,6 +63,12 @@ describe('Admin dashboard', () => {
     prismaMock.product.count.mockResolvedValueOnce(6).mockResolvedValueOnce(5);
     prismaMock.order.count.mockResolvedValueOnce(10).mockResolvedValueOnce(3).mockResolvedValueOnce(2);
     prismaMock.order.aggregate.mockResolvedValue({ _sum: { totalCents: 159900 } });
+    prismaMock.inventory.aggregate.mockResolvedValue({ _sum: { quantityOnHand: 20, quantityReserved: 3 } });
+    prismaMock.$queryRaw.mockResolvedValueOnce([{ count: 2n }]).mockResolvedValueOnce([{ count: 1n }]);
+    prismaMock.inventoryMovement.count.mockResolvedValue(4);
+    prismaMock.inventoryMovement.aggregate
+      .mockResolvedValueOnce({ _sum: { quantity: 7 } })
+      .mockResolvedValueOnce({ _sum: { quantity: 5 } });
 
     const res = await request(app).get('/api/v1/admin/dashboard/summary').set('Cookie', cookie);
     expect(res.status).toBe(200);
@@ -71,6 +80,11 @@ describe('Admin dashboard', () => {
       pendingPaymentOrders: 3,
       paidRevenueCents: 159900,
       recentOrdersCount: 2,
+      lowStockCount: 2,
+      outOfStockCount: 1,
+      recentMovementsCount: 4,
+      movementsInLast7d: 7,
+      movementsOutLast7d: 5,
     });
   });
 

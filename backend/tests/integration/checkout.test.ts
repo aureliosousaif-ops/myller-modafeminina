@@ -37,6 +37,10 @@ vi.mock('../../src/modules/payments/mercadopago.js', () => ({
 }));
 
 import { app } from '../../src/app.js';
+import { createHash } from 'node:crypto';
+
+const ORDER_TOKEN = 'test-order-access-token-1234567890';
+const ORDER_TOKEN_HASH = createHash('sha256').update(ORDER_TOKEN).digest('hex');
 
 const product = {
   id: 'p1', externalKey: 'vestido-lua', name: 'Vestido Lua', isActive: true,
@@ -48,6 +52,7 @@ const baseOrder = {
   id: 'o1', code: 'MYL-AAAA1111', status: 'PENDING', paymentStatus: 'PENDING',
   subtotalCents: 10000, discountCents: 0, shippingCents: 2000, totalCents: 12000,
   paymentMethod: 'PIX', currency: 'BRL', createdAt: new Date().toISOString(),
+  customerId: null, accessTokenHash: ORDER_TOKEN_HASH,
   items: [{ id: 'oi1', quantity: 1, unitPriceCents: 10000, variantId: 'v1', product, variant: { id: 'v1', inventory: { quantityOnHand: 5, quantityReserved: 1 } } }],
 };
 
@@ -98,6 +103,33 @@ describe('Checkout', () => {
     expect(createArg.data.items.create[0].lineTotalCents).toBe(10000);
   });
 
+  it('returns 409 on P2002 fallback when idempotency key payload shape differs (no token rotation)', async () => {
+    prismaMock.order.findUnique
+      .mockResolvedValueOnce(null) // idempotency pre-check
+      .mockResolvedValueOnce({ // conflicted order fetched in P2002 catch
+        id: 'o-conflict', code: 'MYL-OTHER', status: 'AWAITING_SHIPPING', paymentStatus: 'PENDING', totalCents: 10000, shippingCents: null, subtotalCents: 10000,
+        shippingRecipientName: 'Outra Pessoa', shippingCep: '99999-999', shippingStreet: 'Outra', shippingNumber: '99', shippingCity: 'RJ', shippingState: 'RJ',
+        items: [{ id: 'i1' }],
+      });
+    prismaMock.product.findUnique.mockResolvedValueOnce(product);
+    prismaMock.order.create.mockRejectedValueOnce({ code: 'P2002' });
+
+    const res = await request(app)
+      .post('/api/v1/checkout/orders')
+      .set('Origin', 'http://localhost:4173')
+      .send({
+        customer: { fullName: 'Cliente Teste', email: 'c@t.com', phone: '11999999999' },
+        shippingAddress: { cep: '01001-000', street: 'Rua A', number: '10', complement: '', district: 'Centro', city: 'SP', state: 'SP' },
+        items: [{ externalKey: 'vestido-lua', size: 'M', quantity: 1 }],
+        paymentMethodPreference: 'PIX',
+        idempotencyKey: 'order-conflict-0001',
+      });
+
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('IDEMPOTENCY_CONFLICT');
+    expect(prismaMock.order.update).not.toHaveBeenCalled();
+  });
+
   it('blocks card when product has no normal card price', async () => {
     prismaMock.order.findUnique.mockResolvedValueOnce(null);
     prismaMock.product.findUnique.mockResolvedValueOnce({ ...product, priceNormalCents: null });
@@ -126,6 +158,7 @@ describe('Checkout', () => {
     const res = await request(app)
       .post('/api/v1/checkout/orders/o1/payments')
       .set('Origin', 'http://localhost:4173')
+      .set('x-order-access-token', ORDER_TOKEN)
       .send({ method: 'PIX', idempotencyKey: 'payment-0001', payerEmail: 'c@t.com' });
 
     expect(res.status).toBe(201);
@@ -139,9 +172,31 @@ describe('Checkout', () => {
     const res = await request(app)
       .post('/api/v1/checkout/orders/o1/payments')
       .set('Origin', 'http://localhost:4173')
+      .set('x-order-access-token', ORDER_TOKEN)
       .send({ method: 'PIX', idempotencyKey: 'payment-0002', payerEmail: 'c@t.com' });
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('SHIPPING_REQUIRED');
+  });
+
+  it('denies payment creation without order access token (A1)', async () => {
+    prismaMock.payment.findUnique.mockResolvedValueOnce(null);
+    prismaMock.order.findUnique.mockResolvedValueOnce({ ...baseOrder });
+    const res = await request(app)
+      .post('/api/v1/checkout/orders/o1/payments')
+      .set('Origin', 'http://localhost:4173')
+      .send({ method: 'PIX', idempotencyKey: 'payment-no-token', payerEmail: 'c@t.com' });
+    expect(res.status).toBe(404);
+  });
+
+  it('denies payment creation with invalid order access token (A1)', async () => {
+    prismaMock.payment.findUnique.mockResolvedValueOnce(null);
+    prismaMock.order.findUnique.mockResolvedValueOnce({ ...baseOrder });
+    const res = await request(app)
+      .post('/api/v1/checkout/orders/o1/payments')
+      .set('Origin', 'http://localhost:4173')
+      .set('x-order-access-token', 'wrong-token')
+      .send({ method: 'PIX', idempotencyKey: 'payment-bad-token', payerEmail: 'c@t.com' });
+    expect(res.status).toBe(404);
   });
 
   it('rejects webhook with invalid signature', async () => {
@@ -209,6 +264,7 @@ describe('Checkout', () => {
     const res = await request(app)
       .post('/api/v1/checkout/orders/o1/payments')
       .set('Origin', 'http://localhost:4173')
+      .set('x-order-access-token', ORDER_TOKEN)
       .send({ method: 'PIX', idempotencyKey: 'payment-0003', payerEmail: 'c@t.com' });
 
     expect(res.status).toBe(409);

@@ -82,9 +82,28 @@ function renderCart() {
 
 let currentOrder = null;
 let currentPayment = null;
+let currentOrderAccessToken = null;
 let pollTimer = null;
 let orderPollTimer = null;
 let brickRendered = false;
+
+function saveOrderAccessToken(orderId, token) {
+  if (!orderId || !token) return;
+  currentOrderAccessToken = token;
+  try { globalThis.sessionStorage.setItem('myller_order_token_' + orderId, token); } catch { /* ignore */ }
+}
+function loadOrderAccessToken(orderId) {
+  if (currentOrderAccessToken) return currentOrderAccessToken;
+  try {
+    const t = globalThis.sessionStorage.getItem('myller_order_token_' + orderId);
+    if (t) { currentOrderAccessToken = t; return t; }
+  } catch { /* ignore */ }
+  return null;
+}
+function orderHeaders(orderId) {
+  const token = loadOrderAccessToken(orderId);
+  return token ? { 'x-order-access-token': token } : {};
+}
 
 function makeIdempotencyKey(prefix) {
   const c = globalThis.crypto;
@@ -111,7 +130,7 @@ function showOrderStatus(order) {
 async function pollOrderUntilPayable(orderId) {
   if (orderPollTimer) clearInterval(orderPollTimer);
   const tick = async () => {
-    const { res, data } = await api(`/api/v1/checkout/orders/${encodeURIComponent(orderId)}`);
+    const { res, data } = await api(`/api/v1/checkout/orders/${encodeURIComponent(orderId)}`, { headers: orderHeaders(orderId) });
     if (!res.ok || !data?.success) return;
     currentOrder = data.data.order;
     showOrderStatus(currentOrder);
@@ -146,6 +165,7 @@ async function createOrder() {
     return;
   }
   currentOrder = data.data.order;
+  if (data.data.orderAccessToken) saveOrderAccessToken(currentOrder.id, data.data.orderAccessToken);
   // Use a new order idempotency key next time only after successful completion/reset.
   showNotice('Pedido criado. ' + (data.data.message || ''), 'success');
   showOrderStatus({ ...currentOrder, canPay: currentOrder.status !== 'AWAITING_SHIPPING' && currentOrder.totalCents !== null });
@@ -154,7 +174,7 @@ async function createOrder() {
 
 async function preparePayment() {
   if (!currentOrder) return;
-  const { res, data } = await api(`/api/v1/checkout/orders/${encodeURIComponent(currentOrder.id)}/payment-options`);
+  const { res, data } = await api(`/api/v1/checkout/orders/${encodeURIComponent(currentOrder.id)}/payment-options`, { headers: orderHeaders(currentOrder.id) });
   if (!res.ok || !data?.success) {
     // likely awaiting shipping
     return;
@@ -233,6 +253,7 @@ async function renderBrick(amountCents, optionsAvailable) {
           };
           const { res, data } = await api(`/api/v1/checkout/orders/${encodeURIComponent(currentOrder.id)}/payments`, {
             method: 'POST',
+            headers: orderHeaders(currentOrder.id),
             body: JSON.stringify(body),
           });
           if (!res.ok || !data?.success) {
@@ -302,7 +323,7 @@ function updatePixTimer(expiresAt) {
 async function startPaymentPolling(paymentId) {
   if (pollTimer) clearInterval(pollTimer);
   const tick = async () => {
-    const { res, data } = await api(`/api/v1/checkout/payments/${encodeURIComponent(paymentId)}/status`);
+    const { res, data } = await api(`/api/v1/checkout/payments/${encodeURIComponent(paymentId)}/status`, { headers: orderHeaders(currentOrder?.id) });
     if (!res.ok || !data?.success) return;
     const p = data.data.payment;
     currentPayment = p;

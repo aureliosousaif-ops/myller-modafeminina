@@ -1,14 +1,16 @@
 ﻿import { Router } from 'express';
 import { getPrisma } from '../database/prisma.js';
 import { requireAdmin } from '../middlewares/require-admin.js';
+import { ADMIN_PANEL_ROLES, requireAdminRoles } from '../middlewares/require-admin-role.js';
 
 export const adminDashboardRouter = Router();
 
-adminDashboardRouter.use(requireAdmin);
+adminDashboardRouter.use(requireAdmin, requireAdminRoles(...ADMIN_PANEL_ROLES));
 
 adminDashboardRouter.get('/dashboard/summary', async (_req, res, next) => {
   try {
     const prisma = getPrisma();
+    const since7d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
     const [
       totalProducts,
       activeProducts,
@@ -16,19 +18,29 @@ adminDashboardRouter.get('/dashboard/summary', async (_req, res, next) => {
       pendingPaymentOrders,
       paidAgg,
       recentOrdersCount,
+      inventoryAgg,
+      lowStockRows,
+      outOfStockRows,
+      recentMovementsCount,
+      movementInAgg,
+      movementOutAgg,
     ] = await Promise.all([
       prisma.product.count(),
       prisma.product.count({ where: { isActive: true } }),
       prisma.order.count(),
       prisma.order.count({ where: { paymentStatus: 'PENDING' } }),
-      prisma.order.aggregate({
-        where: { paymentStatus: 'PAID', totalCents: { not: null } },
-        _sum: { totalCents: true },
-      }),
-      prisma.order.count({
-        where: { createdAt: { gte: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) } },
-      }),
+      prisma.order.aggregate({ where: { paymentStatus: 'PAID', totalCents: { not: null } }, _sum: { totalCents: true } }),
+      prisma.order.count({ where: { createdAt: { gte: since7d } } }),
+      prisma.inventory.aggregate({ _sum: { quantityOnHand: true, quantityReserved: true } }),
+      prisma.$queryRaw<Array<{ count: bigint }>>`SELECT COUNT(*)::bigint as count FROM inventory WHERE (quantity_on_hand - quantity_reserved) <= min_stock AND (quantity_on_hand - quantity_reserved) > 0`,
+      prisma.$queryRaw<Array<{ count: bigint }>>`SELECT COUNT(*)::bigint as count FROM inventory WHERE (quantity_on_hand - quantity_reserved) <= 0`,
+      prisma.inventoryMovement.count({ where: { createdAt: { gte: since7d } } }),
+      prisma.inventoryMovement.aggregate({ where: { createdAt: { gte: since7d }, type: { in: ['IN', 'ADJUSTMENT_IN', 'RELEASE'] } }, _sum: { quantity: true } }),
+      prisma.inventoryMovement.aggregate({ where: { createdAt: { gte: since7d }, type: { in: ['OUT', 'ADJUSTMENT_OUT', 'RESERVE'] } }, _sum: { quantity: true } }),
     ]);
+
+    const lowStockCount = Number(lowStockRows[0]?.count ?? 0);
+    const outOfStockCount = Number(outOfStockRows[0]?.count ?? 0);
 
     res.status(200).json({
       success: true,
@@ -39,6 +51,14 @@ adminDashboardRouter.get('/dashboard/summary', async (_req, res, next) => {
         pendingPaymentOrders,
         paidRevenueCents: paidAgg._sum.totalCents ?? 0,
         recentOrdersCount,
+        availableProducts: activeProducts,
+        lowStockCount,
+        outOfStockCount,
+        totalOnHand: inventoryAgg._sum.quantityOnHand ?? 0,
+        totalReserved: inventoryAgg._sum.quantityReserved ?? 0,
+        recentMovementsCount,
+        movementsInLast7d: movementInAgg._sum.quantity ?? 0,
+        movementsOutLast7d: movementOutAgg._sum.quantity ?? 0,
       },
     });
   } catch (err) {

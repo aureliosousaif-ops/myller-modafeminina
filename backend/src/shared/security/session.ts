@@ -8,16 +8,17 @@ const SESSION_TTL_SECONDS = 8 * 60 * 60; // 8 hours
 export type AdminSessionPayload = {
   sub: string; // admin user id
   email: string;
-  role: 'ADMIN' | 'MANAGER' | 'OPERATOR';
+  role: 'OWNER' | 'ADMIN' | 'MANAGER' | 'OPERATOR';
   name: string;
+  sv: number; // sessionVersion
 };
 
 function getSecretKey(): Uint8Array {
   return new TextEncoder().encode(getAdminSessionSecret());
 }
 
-export async function createAdminSessionToken(payload: AdminSessionPayload): Promise<string> {
-  return new SignJWT({ email: payload.email, role: payload.role, name: payload.name })
+export async function createAdminSessionToken(payload: Omit<AdminSessionPayload, 'sv'> & { sv?: number }): Promise<string> {
+  return new SignJWT({ email: payload.email, role: payload.role, name: payload.name, sv: payload.sv ?? 0 })
     .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
     .setSubject(payload.sub)
     .setIssuedAt()
@@ -30,12 +31,14 @@ export async function verifyAdminSessionToken(token: string): Promise<AdminSessi
     const { payload } = await jwtVerify(token, getSecretKey(), { algorithms: ['HS256'] });
     if (typeof payload.sub !== 'string' || !payload.sub) return null;
     if (typeof payload.email !== 'string' || typeof payload.role !== 'string' || typeof payload.name !== 'string') return null;
-    if (!['ADMIN', 'MANAGER', 'OPERATOR'].includes(payload.role)) return null;
+    if (!['OWNER', 'ADMIN', 'MANAGER', 'OPERATOR'].includes(payload.role)) return null;
+    const sv = typeof payload.sv === 'number' && Number.isInteger(payload.sv) && payload.sv >= 0 ? payload.sv : 0;
     return {
       sub: payload.sub,
       email: payload.email,
       role: payload.role as AdminSessionPayload['role'],
       name: payload.name,
+      sv,
     };
   } catch {
     return null;

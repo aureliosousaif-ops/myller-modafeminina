@@ -193,6 +193,20 @@ describe('Admin auth', () => {
     expect(cookieStr).toContain('myller_admin_session=');
     expect(cookieStr).toContain('Max-Age=0');
   });
+
+  it('rejects old admin session when sessionVersion changed (A5)', async () => {
+    const login = await request(app)
+      .post('/api/v1/admin/auth/login')
+      .set('Origin', 'http://localhost:4173')
+      .send(loginBody());
+    const cookie = cookieHeader(login);
+
+    prismaMock.adminUser.findUnique.mockResolvedValue({
+      id: mockAdmin.id, name: mockAdmin.name, email: mockAdmin.email, role: mockAdmin.role, isActive: true, sessionVersion: 1,
+    });
+    const res = await request(app).get('/api/v1/admin/auth/me').set('Cookie', cookie);
+    expect(res.status).toBe(401);
+  });
 });
 
 

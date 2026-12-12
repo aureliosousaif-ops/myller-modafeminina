@@ -11,10 +11,10 @@ export function isValidEmail(email: string): boolean {
 }
 
 export function validatePasswordStrength(password: string): string | null {
-  if (password.length < 12) return 'Password must be at least 12 characters long.';
-  if (password.length > 128) return 'Password must be at most 128 characters long.';
-  if (!/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/[0-9]/.test(password)) {
-    return 'Password must contain uppercase, lowercase letters and at least one number.';
+  if (password.length < 12) return 'A senha deve ter pelo menos 12 caracteres.';
+  if (password.length > 128) return 'A senha deve ter no máximo 128 caracteres.';
+  if (!/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/[0-9]/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
+    return 'A senha deve conter letra maiúscula, minúscula, número e símbolo.';
   }
   return null;
 }

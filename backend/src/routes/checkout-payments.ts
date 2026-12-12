@@ -6,6 +6,8 @@ import { getPrisma } from '../database/prisma.js';
 import { isTrustedOrigin } from '../shared/security/session.js';
 import { createMercadoPagoPayment, getMercadoPagoPayment, verifyMercadoPagoWebhookSignature } from '../modules/payments/mercadopago.js';
 import { createRateLimit } from '../middlewares/rate-limit-public.js';
+import { inspectOptionalCustomer } from '../middlewares/require-customer.js';
+import { createHash } from 'node:crypto';
 
 export const checkoutPaymentsRouter = Router();
 const paymentCreateLimiter = createRateLimit({ windowMs: 60_000, max: 30, keyPrefix: 'payment-create' });
@@ -153,6 +155,30 @@ async function expirePaymentById(prisma: any, paymentId: string) {
   await prisma.order.updateMany({ where: { id: payment.orderId, paymentStatus: { not: 'PAID' } }, data: { paymentStatus: 'EXPIRED' } }).catch(() => undefined);
 }
 
+function hashOrderAccessToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+function safeEqualHex(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let out = 0;
+  for (let i = 0; i < a.length; i++) out |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return out === 0;
+}
+function getOrderAccessTokenFromReq(req: any): string | null {
+  const header = req.header?.('x-order-access-token');
+  if (typeof header === 'string' && header.trim()) return header.trim();
+  // A1 hardening: do not accept tokens via query string (?t=) to avoid URL/log/referrer leakage.
+  return null;
+}
+async function canAccessOrderById(req: any, order: { id: string; customerId: string | null; accessTokenHash: string | null }): Promise<boolean> {
+  const auth = await inspectOptionalCustomer(req);
+  if (auth.state === 'infra_error') throw Object.assign(new Error('CUSTOMER_SESSION_INFRA_ERROR'), { code: 'CUSTOMER_SESSION_INFRA_ERROR' });
+  if (auth.state === 'authenticated' && order.customerId && auth.customer.id === order.customerId) return true;
+  const token = getOrderAccessTokenFromReq(req);
+  if (token && order.accessTokenHash) return safeEqualHex(hashOrderAccessToken(token), order.accessTokenHash);
+  return false;
+}
+
 function publicPayment(p: any) {
   const meta: any = p?.metadata || {};
   return {
@@ -196,6 +222,8 @@ checkoutPaymentsRouter.post('/checkout/orders/:id/payments', paymentCreateLimite
 
     const order = await prisma.order.findUnique({ where: { id: orderId }, include: { items: { include: { product: true, variant: { include: { inventory: true } } } } } });
     if (!order) return void res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Order not found.' } });
+    const allowed = await canAccessOrderById(req, order as any);
+    if (!allowed) return void res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Order not found.' } });
     if (order.status === 'AWAITING_SHIPPING' || order.totalCents === null || order.shippingCents === null) {
       return void res.status(409).json({ success: false, error: { code: 'SHIPPING_REQUIRED', message: 'Shipping quote required before payment.' } });
     }
@@ -365,8 +393,10 @@ checkoutPaymentsRouter.get('/checkout/payments/:id/status', paymentStatusLimiter
   try {
     const id = String(req.params.id);
     const prisma = getPrisma();
-    const payment = await prisma.payment.findUnique({ where: { id }, include: { order: { select: { code: true, status: true, paymentStatus: true, totalCents: true } } } });
+    const payment = await prisma.payment.findUnique({ where: { id }, include: { order: { select: { id: true, code: true, status: true, paymentStatus: true, totalCents: true, customerId: true, accessTokenHash: true } } } });
     if (!payment) return void res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Payment not found.' } });
+    const allowed = await canAccessOrderById(req, payment.order);
+    if (!allowed) return void res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Payment not found.' } });
     // Lazy expiration handling
     if (payment.status === 'PENDING' && payment.expiresAt < new Date()) {
       await expirePaymentById(prisma, payment.id);
@@ -374,7 +404,14 @@ checkoutPaymentsRouter.get('/checkout/payments/:id/status', paymentStatusLimiter
       return void res.status(200).json({ success: true, data: { payment: publicPayment(refreshed) } });
     }
     res.status(200).json({ success: true, data: { payment: publicPayment(payment) } });
-  } catch (err) { next(err); }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : '';
+    if ((err as any)?.code === 'CUSTOMER_SESSION_INFRA_ERROR' || message.includes('ADMIN_SESSION_SECRET')) {
+      res.status(503).json({ success: false, error: { code: 'SERVICE_UNAVAILABLE', message: 'Serviço temporariamente indisponível.' } });
+      return;
+    }
+    next(err);
+  }
 });
 
 // Webhook (Mercado Pago)

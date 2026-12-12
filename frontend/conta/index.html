@@ -1,0 +1,116 @@
+﻿<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Minha conta | MYLLER</title>
+  <link rel="icon" href="../assets/brand/myller-mark-transparent.png" type="image/png" />
+  <link rel="stylesheet" href="../css/fonts.css" />
+  <link rel="stylesheet" href="../css/tokens.css" />
+  <link rel="stylesheet" href="../css/base.css" />
+  <link rel="stylesheet" href="../css/components.css" />
+  <link rel="stylesheet" href="../css/themes.css" />
+  <link rel="stylesheet" href="../admin/admin.css" />
+  <style>
+    .account-wrap{max-width:980px;margin:32px auto;padding:0 16px;}
+    .account-grid{display:grid;grid-template-columns:1fr;gap:16px;}
+    @media(min-width:900px){.account-grid{grid-template-columns:1fr 1fr;}}
+    .card{background:var(--surface,#fff);border:1px solid rgba(0,0,0,.08);border-radius:16px;padding:20px;box-shadow:0 8px 24px rgba(0,0,0,.04);}
+    .card h2{margin:0 0 12px;font-size:1.1rem;}
+    label{display:block;font-size:.9rem;margin:10px 0 6px;}
+    input{width:100%;padding:12px 14px;border-radius:10px;border:1px solid #cfd8df;background:#fff;}
+    .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;}
+    .btn{display:inline-flex;align-items:center;justify-content:center;padding:12px 16px;border-radius:999px;border:0;cursor:pointer;background:#285C80;color:#fff;font-weight:600;}
+    .btn.ghost{background:transparent;color:#285C80;border:1px solid #285C80;}
+    .muted{color:#5f6b76;font-size:.92rem;}
+    .msg{margin-top:10px;font-size:.92rem;}
+    .msg.err{color:#b42318;} .msg.ok{color:#0f7a45;}
+    .hidden{display:none !important;}
+    .topbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;}
+    .pill{display:inline-block;padding:6px 10px;border-radius:999px;background:#eef6fb;color:#285C80;font-size:.82rem;font-weight:600;}
+    table{width:100%;border-collapse:collapse;font-size:.92rem;} th,td{padding:10px 8px;border-bottom:1px solid #e8ecef;text-align:left;vertical-align:top;}
+    .brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:inherit;font-weight:700;}
+    .brand img{width:34px;height:34px;object-fit:contain;}
+  </style>
+</head>
+<body>
+  <div class="account-wrap">
+    <div class="topbar">
+      <a class="brand" href="../"><img src="../assets/brand/myller-mark-transparent.png" alt="MYLLER"><span>MYLLER</span></a>
+      <div class="row">
+        <a class="btn ghost" href="../">Voltar à loja</a>
+        <button class="btn ghost hidden" id="logoutBtn" type="button">Sair</button>
+      </div>
+    </div>
+
+    <div id="authView" class="account-grid">
+      <section class="card">
+        <h2>Entrar</h2>
+        <p class="muted">Acesse sua conta para ver seus dados e pedidos.</p>
+        <form id="loginForm">
+          <label for="loginEmail">E-mail</label>
+          <input id="loginEmail" type="email" autocomplete="email" required />
+          <label for="loginPassword">Senha</label>
+          <input id="loginPassword" type="password" autocomplete="current-password" required />
+          <div class="row" style="margin-top:14px;"><button class="btn" type="submit">Entrar</button></div>
+          <div id="loginMsg" class="msg" aria-live="polite"></div>
+        </form>
+      </section>
+      <section class="card">
+        <h2>Criar conta</h2>
+        <p class="muted">Cadastro exclusivo para clientes.</p>
+        <form id="registerForm">
+          <label for="regName">Nome completo</label>
+          <input id="regName" type="text" autocomplete="name" required />
+          <label for="regEmail">E-mail</label>
+          <input id="regEmail" type="email" autocomplete="email" required />
+          <label for="regPhone">Telefone</label>
+          <input id="regPhone" type="tel" autocomplete="tel" required />
+          <label for="regPassword">Senha</label>
+          <input id="regPassword" type="password" autocomplete="new-password" required />
+          <label for="regPassword2">Confirmar senha</label>
+          <input id="regPassword2" type="password" autocomplete="new-password" required />
+          <div class="row" style="margin-top:14px;"><button class="btn" type="submit">Criar conta</button></div>
+          <div id="registerMsg" class="msg" aria-live="polite"></div>
+        </form>
+      </section>
+    </div>
+
+    <div id="profileView" class="hidden">
+      <div class="account-grid">
+        <section class="card">
+          <h2>Meu perfil <span class="pill">CLIENTE</span></h2>
+          <p class="muted" id="profileEmail"></p>
+          <form id="profileForm">
+            <label for="profileName">Nome completo</label>
+            <input id="profileName" type="text" required />
+            <label for="profilePhone">Telefone</label>
+            <input id="profilePhone" type="tel" required />
+            <div class="row" style="margin-top:14px;"><button class="btn" type="submit">Salvar dados</button></div>
+            <div id="profileMsg" class="msg" aria-live="polite"></div>
+          </form>
+        </section>
+        <section class="card">
+          <h2>Alterar senha</h2>
+          <form id="passwordForm">
+            <label for="curPass">Senha atual</label>
+            <input id="curPass" type="password" autocomplete="current-password" required />
+            <label for="newPass">Nova senha</label>
+            <input id="newPass" type="password" autocomplete="new-password" required />
+            <label for="newPass2">Confirmar nova senha</label>
+            <input id="newPass2" type="password" autocomplete="new-password" required />
+            <div class="row" style="margin-top:14px;"><button class="btn" type="submit">Atualizar senha</button></div>
+            <div id="passwordMsg" class="msg" aria-live="polite"></div>
+          </form>
+        </section>
+      </div>
+      <section class="card" style="margin-top:16px;">
+        <h2>Meus pedidos</h2>
+        <p class="muted">Apenas pedidos vinculados à sua conta.</p>
+        <div id="ordersWrap" class="muted">Carregando...</div>
+      </section>
+    </div>
+  </div>
+  <script type="module" src="./account.js"></script>
+</body>
+</html>
