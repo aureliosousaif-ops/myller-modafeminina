@@ -6,6 +6,9 @@ import { errorHandler } from './middlewares/error-handler.js';
 import { notFoundHandler } from './middlewares/not-found.js';
 import { adminAuthRouter } from './routes/admin-auth.js';
 import { adminDashboardRouter } from './routes/admin-dashboard.js';
+import { adminShippingRouter } from './routes/admin-shipping.js';
+import { checkoutRouter } from './routes/checkout.js';
+import { checkoutPaymentsRouter } from './routes/checkout-payments.js';
 import { healthRouter } from './routes/health.js';
 
 export const app = express();
@@ -35,8 +38,11 @@ app.get('/', (_req, res) => {
 });
 
 app.use('/api/v1', healthRouter);
+app.use('/api/v1', checkoutRouter);
+app.use('/api/v1', checkoutPaymentsRouter);
 app.use('/api/v1/admin', adminAuthRouter);
 app.use('/api/v1/admin', adminDashboardRouter);
+app.use('/api/v1/admin', adminShippingRouter);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

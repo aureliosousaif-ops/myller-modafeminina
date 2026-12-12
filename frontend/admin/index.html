@@ -19,6 +19,7 @@
         <p class="admin-brand">MYLLER</p>
         <nav class="nav" aria-label="Menu administrativo">
           <button class="nav-item active" data-view="overview" type="button">Visão geral</button>
+          <button class="nav-item" data-view="shipping" type="button">Frete</button>
           <button class="nav-item" data-view="products" type="button" disabled>Produtos <span class="nav-badge">Em breve</span></button>
           <button class="nav-item" data-view="orders" type="button" disabled>Pedidos <span class="nav-badge">Em breve</span></button>
           <button class="nav-item" data-view="inventory" type="button" disabled>Estoque <span class="nav-badge">Em breve</span></button>
@@ -78,6 +79,33 @@
                 </table>
               </div>
             </section>
+          </section>
+
+          <section id="view-shipping" style="display:none;">
+            <div class="panel">
+              <div class="panel-head">
+                <h2>Pedidos aguardando cotação de frete</h2>
+                <span class="muted" id="shipping-meta"></span>
+              </div>
+              <div id="shipping-loading" class="loading-state">Carregando pedidos...</div>
+              <div id="shipping-empty" class="empty-state" style="display:none;">Nenhum pedido aguardando frete.</div>
+              <div class="table-wrap" id="shipping-table-wrap" style="display:none;">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Código</th>
+                      <th>Data</th>
+                      <th>Destino</th>
+                      <th>Subtotal</th>
+                      <th>Frete (R$)</th>
+                      <th>Ação</th>
+                    </tr>
+                  </thead>
+                  <tbody id="shipping-tbody"></tbody>
+                </table>
+              </div>
+              <p class="muted" style="margin-top:12px;font-size:12px;">Cotação manual. Ao salvar, o pedido passa para PENDING e o pagamento é liberado no checkout.</p>
+            </div>
           </section>
 
           <section id="view-future" style="display:none;">
