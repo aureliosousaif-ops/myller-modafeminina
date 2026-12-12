@@ -7,7 +7,7 @@
       "root": "backend/",
       "framework": "express",
       "entrypoint": "src/app.ts",
-      "installCommand": "pwd; ls -la; for d in . .. ../.. ../../.. /vercel/path0; do echo ===$d; ls -la \"$d\" 2>&1; done; find . .. -maxdepth 4 \\( -name package-lock.json -o -name package.json \\) -print 2>/dev/null; exit 1",
+      "installCommand": "if [ -f ../package-lock.json ]; then cd ..; elif [ -f backend/package-lock.json ]; then cd backend; fi; npm ci --include=dev",
       "functions": {
         "src/app.ts": {
           "includeFiles": "package.json"
