@@ -6,10 +6,10 @@
     "backend": {
       "root": "backend/",
       "framework": "express",
-      "entrypoint": "src/app.ts",
+      "entrypoint": "src/app.cts",
       "installCommand": "if [ -f ../package-lock.json ]; then cd ..; elif [ -f backend/package-lock.json ]; then cd backend; fi; npm ci --include=dev",
       "functions": {
-        "src/app.ts": {
+        "src/app.cts": {
           "includeFiles": "package.json"
         }
       }

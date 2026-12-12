@@ -6,6 +6,6 @@
     "noEmit": false,
     "declaration": false
   },
-  "include": ["src/**/*.ts"],
+  "include": ["src/**/*.ts", "src/**/*.cts"],
   "exclude": ["node_modules", "dist", "tests", "api", "prisma"]
 }
