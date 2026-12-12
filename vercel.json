@@ -7,7 +7,7 @@
       "root": "backend/",
       "framework": "express",
       "entrypoint": "src/app.ts",
-      "installCommand": "npm ci --include=dev",
+      "installCommand": "if [ -f package-lock.json ]; then npm ci --include=dev; elif [ -f backend/package-lock.json ]; then cd backend && npm ci --include=dev; else echo 'No package-lock.json found' && exit 1; fi",
       "functions": {
         "src/app.ts": {
           "includeFiles": "package.json"
