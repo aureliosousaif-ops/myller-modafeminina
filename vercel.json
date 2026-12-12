@@ -7,7 +7,7 @@
       "root": "backend/",
       "framework": "express",
       "entrypoint": "src/app.ts",
-      "installCommand": "npm ci --include=dev",
+      "installCommand": "cd backend && npm ci --include=dev",
       "functions": {
         "src/app.ts": {
           "includeFiles": "package.json"
