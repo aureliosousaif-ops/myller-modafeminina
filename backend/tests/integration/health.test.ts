@@ -1,6 +1,6 @@
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
-import { app } from '../../src/app.js';
+import { app } from '../../src/app.mjs';
 
 describe('GET /api/v1/health', () => {
   it('returns 200 with service status', async () => {
