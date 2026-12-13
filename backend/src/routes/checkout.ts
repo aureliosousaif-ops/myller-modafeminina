@@ -184,6 +184,8 @@ checkoutRouter.post('/checkout/orders', checkoutCreateLimiter, async (req, res, 
       data: {
         code: makeOrderCode(),
         customerId: authCustomer?.id ?? null,
+        customerNameSnapshot: input.customer.fullName,
+        customerEmailSnapshot: input.customer.email,
         status: 'AWAITING_SHIPPING',
         channel: 'WEB',
         currency: 'BRL',

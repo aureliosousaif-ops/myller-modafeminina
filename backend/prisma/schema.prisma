@@ -236,6 +236,8 @@ model Order {
   id                   String         @id @default(uuid()) @db.Uuid
   code                 String         @unique
   customerId           String?        @map("customer_id") @db.Uuid
+  customerNameSnapshot  String?        @map("customer_name_snapshot")
+  customerEmailSnapshot String?        @map("customer_email_snapshot")
   status               OrderStatus    @default(PENDING)
   channel              OrderChannel   @default(WHATSAPP)
   currency             String         @default("BRL")
@@ -256,6 +258,8 @@ model Order {
   /// Snapshot imutável de entrega (não atualizado se o endereço cadastrado mudar).
   shippingAddressId    String?  @map("shipping_address_id") @db.Uuid
   shippingRecipientName String? @map("shipping_recipient_name")
+  trackingCode         String?  @map("tracking_code")
+  shippingServiceName  String?  @map("shipping_service_name")
   shippingPhone        String?  @map("shipping_phone")
   shippingCep          String?  @map("shipping_cep")
   shippingStreet       String?  @map("shipping_street")

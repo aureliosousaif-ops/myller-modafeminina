@@ -89,7 +89,7 @@ describe('Checkout', () => {
       .post('/api/v1/checkout/orders')
       .set('Origin', 'http://localhost:4173')
       .send({
-        customer: { fullName: 'Cliente Teste', email: 'c@t.com', phone: '11999999999' },
+        customer: { fullName: '  Cliente Teste  ', email: ' c@t.com ', phone: '11999999999' },
         shippingAddress: { cep: '01001-000', street: 'Rua A', number: '10', complement: '', district: 'Centro', city: 'SP', state: 'SP' },
         items: [{ externalKey: 'vestido-lua', size: 'M', quantity: 1, unitPriceCents: 1, totalCents: 1 }], // tampered
         paymentMethodPreference: 'PIX',
@@ -99,6 +99,9 @@ describe('Checkout', () => {
     expect(res.status).toBe(201);
     expect(res.body.data.order.subtotalCents).toBe(10000);
     const createArg: any = (prismaMock.order.create.mock.calls as any[])[0][0];
+    expect(createArg.data.customerNameSnapshot).toBe('Cliente Teste');
+    expect(createArg.data.customerEmailSnapshot).toBe('c@t.com');
+    expect(createArg.data.shippingRecipientName).toBe('Cliente Teste');
     expect(createArg.data.items.create[0].unitPriceCents).toBe(10000);
     expect(createArg.data.items.create[0].lineTotalCents).toBe(10000);
   });
