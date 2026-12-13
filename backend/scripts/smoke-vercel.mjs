@@ -8,8 +8,8 @@ import path from 'node:path';
 process.env.DATABASE_URL = '';
 process.env.NODE_ENV = 'test';
 
-const bundlePath = path.resolve('dist/vercel-app.mjs');
-const { default: app } = await import(pathToFileURL(bundlePath).href);
+const entrypointPath = path.resolve('src/vercel-entry.mjs');
+const { default: app } = await import(pathToFileURL(entrypointPath).href);
 const server = createServer(app);
 
 await new Promise((resolve, reject) => {

@@ -6,7 +6,7 @@
     "backend": {
       "root": "backend/",
       "framework": "express",
-      "entrypoint": "dist/vercel-app.mjs",
+      "entrypoint": "src/vercel-entry.mjs",
       "buildCommand": "npm run build:vercel",
       "installCommand": "if [ -f ../package-lock.json ]; then cd ..; elif [ -f backend/package-lock.json ]; then cd backend; fi; npm ci --include=dev"
     }
