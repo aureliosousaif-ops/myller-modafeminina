@@ -421,6 +421,7 @@ model Payment {
   @@index([status])
   @@index([externalId])
   @@index([status, expiresAt])
+  @@index([refundedAt])
   @@unique([provider, externalId])
   @@map("payments")
 }
