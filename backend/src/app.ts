@@ -44,6 +44,7 @@ app.get('/', (_req, res) => {
   });
 });
 
+app.use(healthRouter);
 app.use('/api/v1', healthRouter);
 app.use('/api/v1', catalogRouter);
 app.use('/api/v1', checkoutRouter);

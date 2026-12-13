@@ -6,16 +6,13 @@
     "backend": {
       "root": "backend/",
       "framework": "express",
-      "entrypoint": "src/app.cts",
-      "installCommand": "if [ -f ../package-lock.json ]; then cd ..; elif [ -f backend/package-lock.json ]; then cd backend; fi; npm ci --include=dev",
-      "functions": {
-        "src/app.cts": {
-          "includeFiles": "package.json"
-        }
-      }
+      "entrypoint": "dist/vercel-app.mjs",
+      "buildCommand": "npm run build:vercel",
+      "installCommand": "if [ -f ../package-lock.json ]; then cd ..; elif [ -f backend/package-lock.json ]; then cd backend; fi; npm ci --include=dev"
     }
   },
   "rewrites": [
+    { "source": "/health", "destination": { "service": "backend" } },
     { "source": "/api/(.*)", "destination": { "service": "backend" } },
     { "source": "/(.*)", "destination": { "service": "frontend" } }
   ]
