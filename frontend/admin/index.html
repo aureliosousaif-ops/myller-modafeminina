@@ -30,6 +30,7 @@
           <button class="nav-item" data-view="shipping" type="button">Frete</button>
           <button class="nav-item" data-view="products" type="button">Produtos</button>
           <button class="nav-item" data-view="collections" type="button">Coleções</button>
+          <button class="nav-item" data-view="gallery" type="button">Galeria</button>
           <button class="nav-item" data-view="orders" type="button">Pedidos</button>
           <button class="nav-item" data-view="finance" type="button" id="nav-finance">Financeiro</button>
           <button class="nav-item" data-view="reports" type="button" id="nav-reports">Relatórios</button>
@@ -136,15 +137,15 @@
                       <th>Destino</th>
                       <th>Subtotal</th>
                       <th>Frete (R$)</th>
-                      <th>AÃ§Ã£o</th>
+                      <th>CotaÃ§Ã£o / aÃ§Ã£o</th>
                     </tr>
                   </thead>
                   <tbody id="shipping-tbody"></tbody>
                 </table>
               </div>
               <p class="muted" style="margin-top: 12px; font-size: 12px">
-                CotaÃ§Ã£o manual. Ao salvar, o pedido passa para PENDING e o pagamento Ã© liberado
-                no checkout.
+                Frete manual ou cotaÃ§Ã£o de teste Melhor Envio Sandbox. Origem fixa: 77750-000.
+                Nenhuma etiqueta ou contrataÃ§Ã£o Ã© realizada.
               </p>
             </div>
           </section>
@@ -439,6 +440,31 @@
             <div class="panel" style="margin-top:16px">
               <div class="panel-head"><h2>Coleções mais lucrativas</h2></div>
               <div class="table-wrap"><table><thead><tr><th>Coleção</th><th>Unidades</th><th>Receita líquida</th><th>Custo histórico</th><th>Lucro bruto</th><th>Margem</th></tr></thead><tbody id="reports-collections-profit"></tbody></table></div>
+            </div>
+          </section>
+          <section id="view-gallery" style="display:none">
+            <div class="panel" style="margin-bottom:16px">
+              <div class="panel-head"><h2>Adicionar foto ou vídeo</h2><span id="gallery-upload-state" class="muted">Verificando storage…</span></div>
+              <form id="gallery-form" class="form-grid">
+                <label>Arquivo (imagem até 20 MB; vídeo até 50 MB)
+                  <input id="gallery-file" type="file" accept="image/jpeg,image/png,image/webp,image/avif,video/mp4,video/webm" required />
+                </label>
+                <label>Texto alternativo<input id="gallery-alt" maxlength="240" /></label>
+                <label>Legenda<input id="gallery-caption" maxlength="500" /></label>
+                <label>Produto (opcional)<select id="gallery-product"><option value="">Sem produto</option></select></label>
+                <label>Coleção (opcional)<select id="gallery-collection"><option value="">Sem coleção</option></select></label>
+                <label>Ordem<input id="gallery-position" type="number" min="0" value="0" /></label>
+                <label>Publicação<select id="gallery-published"><option value="false">Rascunho</option><option value="true">Publicado</option></select></label>
+                <button class="btn btn-primary" id="gallery-upload-button" type="submit">Enviar mídia</button>
+              </form>
+              <div id="gallery-message" class="notice" style="display:none;margin:0 16px 16px"></div>
+            </div>
+            <div class="panel">
+              <div class="panel-head"><h2>Mídias da galeria</h2><span id="gallery-meta" class="muted"></span></div>
+              <div id="gallery-loading" class="loading-state">Carregando mídias…</div>
+              <div class="table-wrap" id="gallery-table-wrap" style="display:none">
+                <table><thead><tr><th>Prévia</th><th>Legenda / associação</th><th>Tipo</th><th>Status</th><th>Ações</th></tr></thead><tbody id="gallery-tbody"></tbody></table>
+              </div>
             </div>
           </section>
           <section id="view-inventory" style="display: none">

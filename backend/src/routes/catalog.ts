@@ -126,3 +126,49 @@ catalogRouter.get('/catalog/collections/:slug/products', async (req, res, next) 
     res.json({ success: true, data: { collection: { id: collection.id, name: collection.name, slug: collection.slug, description: collection.description, imageUrl: collection.imageUrl }, items: collection.products.map(mapProduct) } });
   } catch (err) { next(err); }
 });
+
+catalogRouter.get('/gallery', async (req, res, next) => {
+  try {
+    const take = Math.min(60, Math.max(1, Number(req.query.limit) || 30));
+    const items = await getPrisma().galleryMedia.findMany({
+      where: {
+        isPublished: true,
+        OR: [{ productId: null }, { product: { is: { isActive: true } } }],
+        AND: [{ OR: [{ collectionId: null }, { collection: { is: { isActive: true } } }] }],
+      },
+      orderBy: [{ position: 'asc' }, { createdAt: 'desc' }],
+      take,
+      select: {
+        id: true,
+        url: true,
+        mediaType: true,
+        contentType: true,
+        altText: true,
+        caption: true,
+        product: {
+          select: {
+            name: true,
+            slug: true,
+            externalKey: true,
+            isActive: true,
+          },
+        },
+        collection: { select: { name: true, slug: true, isActive: true } },
+      },
+    });
+    res.json({
+      success: true,
+      data: {
+        items: items.map(({ product, collection, ...item }) => ({
+          ...item,
+          product: product?.isActive ? {
+            name: product.name,
+            slug: product.slug,
+            key: product.externalKey || product.slug,
+          } : null,
+          collection: collection?.isActive ? { name: collection.name, slug: collection.slug } : null,
+        })),
+      },
+    });
+  } catch (err) { next(err); }
+});

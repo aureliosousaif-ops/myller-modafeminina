@@ -142,6 +142,8 @@ a { color: inherit; }
 .report-chart-track { height: 12px; overflow: hidden; border-radius: 999px; background: var(--admin-surface-2); }
 .report-chart-track span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--admin-brand), #a8d5ea); }
 .report-chart-row strong { text-align: right; font-size: .88rem; }
+.admin-gallery-preview { display: block; width: 88px; height: 108px; object-fit: cover; background: var(--admin-surface-2); }
+.admin-gallery-preview video { max-width: 100%; }
 .cards { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 16px; margin-bottom: 24px; }
 .card {
   background: var(--admin-surface); border: 1px solid var(--admin-line); border-radius: var(--admin-radius);
@@ -198,4 +200,5 @@ th { color: var(--admin-muted); font-weight: 600; background: #fafcfd; }
   .period-panel label, .period-panel button { width: 100%; }
   .report-chart-row { grid-template-columns: 76px minmax(40px, 1fr) 92px; gap: 7px; }
   .report-chart-row time, .report-chart-row strong { font-size: .74rem; }
+  #view-gallery table { min-width: 650px; }
 }

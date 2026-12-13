@@ -311,6 +311,13 @@ import { createOverlayController } from './modules/overlays.js';
     if (opts && opts.hint) qvMessage('Escolha o tamanho para adicionar à sacola.', false);
     openLayer(modalLayer, '.sizes input');
   }
+
+  function openProductFromQuery() {
+    const productKey = new window.URLSearchParams(window.location.search).get('produto');
+    if (!productKey || !byId(productKey)) return;
+    openModal(productKey);
+    window.history.replaceState({}, '', window.location.pathname + window.location.hash);
+  }
   qvContent.addEventListener('change', (e) => {
     if (e.target.name === 'size') {
       modal.size = e.target.value;
@@ -523,6 +530,7 @@ import { createOverlayController } from './modules/overlays.js';
   initScrollspy();
   observeReveals(document);
   onScroll();
+  openProductFromQuery();
   loadCatalogFromApi().then((ok) => {
     if (!ok) return;
     buildFilters();
@@ -530,6 +538,7 @@ import { createOverlayController } from './modules/overlays.js';
     renderCollection();
     renderGrid();
     renderCart();
+    openProductFromQuery();
   });
   window.__myllerReady = true;
 })();

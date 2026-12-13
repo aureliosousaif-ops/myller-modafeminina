@@ -98,6 +98,8 @@ function renderAdmin(admin) {
     const button = document.getElementById(id);
     if (button) button.style.display = _canManageCosts ? '' : 'none';
   }
+  const galleryNav = document.querySelector('[data-view="gallery"]');
+  if (galleryNav) galleryNav.style.display = ['OWNER', 'ADMIN'].includes(admin.role) ? '' : 'none';
 }
 
 async function loadSummary() {
@@ -208,25 +210,76 @@ async function loadShippingOrders() {
       <td>${escapeHtml(formatDate(o.createdAt))}</td>
       <td>${escapeHtml(dest || '-')}</td>
       <td>${escapeHtml(formatMoney(o.subtotalCents, 'BRL'))}</td>
-      <td><input type="number" min="0" step="0.01" value="0" data-ship-input="${escapeHtml(o.id)}" style="width:110px" /></td>
-      <td><button type="button" class="nav-item" data-ship-save="${escapeHtml(o.id)}">Salvar frete</button></td>
+      <td><input type="number" min="0" step="0.01" required data-ship-input="${escapeHtml(o.id)}" style="width:110px" /></td>
+      <td>
+        <button type="button" class="nav-item" data-me-quote="${escapeHtml(o.id)}">Cotar (Sandbox)</button>
+        <select data-me-select="${escapeHtml(o.id)}" aria-label="Cotação Sandbox para ${escapeHtml(o.code)}">
+          <option value="">Selecione cotação recebida</option>
+        </select>
+        <button type="button" class="nav-item" data-ship-save="${escapeHtml(o.id)}">Aplicar frete</button>
+      </td>
     `;
     tbody.appendChild(tr);
   }
+  tbody.querySelectorAll('[data-me-quote]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.getAttribute('data-me-quote');
+      btn.disabled = true;
+      const { res, data } = await api(`/api/v1/admin/orders/${encodeURIComponent(id)}/shipping/me-sandbox-quote`, { method: 'POST' });
+      btn.disabled = false;
+      if (!res.ok || !data?.success) {
+        showNotice(data?.error?.message || 'Falha ao consultar Melhor Envio Sandbox.', 'warn');
+        return;
+      }
+      const select = tbody.querySelector(`[data-me-select="${CSS.escape(id)}"]`);
+      const quotes = data.data.quotes || [];
+      select.innerHTML = '<option value="">Selecione cotação recebida</option>' + quotes.map((quote, index) =>
+        `<option value="${index}" data-cents="${Number(quote.priceCents)}" data-service="${escapeHtml(`${quote.company} ${quote.name}`.trim())}" data-days="${Number(quote.deliveryDays || 0)}">${escapeHtml(quote.company)} ${escapeHtml(quote.name)} — ${escapeHtml(formatMoney(quote.priceCents))}${quote.deliveryDays ? ` · ${Number(quote.deliveryDays)} dias` : ''}</option>`,
+      ).join('');
+      select.dataset.quotes = JSON.stringify(quotes);
+      showNotice(`Retornaram ${quotes.length} opção(ões) de Melhor Envio Sandbox. Nenhuma etiqueta foi contratada.`, '');
+    });
+  });
+  tbody.querySelectorAll('[data-me-select]').forEach((select) => {
+    select.addEventListener('change', () => {
+      const option = select.selectedOptions[0];
+      const cents = option?.dataset.cents;
+      if (cents === undefined || cents === '') return;
+      const input = tbody.querySelector(`[data-ship-input="${CSS.escape(select.dataset.meSelect)}"]`);
+      if (input) input.value = (Number(cents) / 100).toFixed(2);
+    });
+  });
+  tbody.querySelectorAll('[data-ship-input]').forEach((input) => {
+    input.addEventListener('input', () => {
+      const select = tbody.querySelector(`[data-me-select="${CSS.escape(input.dataset.shipInput)}"]`);
+      if (select) select.value = '';
+    });
+  });
   tbody.querySelectorAll('[data-ship-save]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const id = btn.getAttribute('data-ship-save');
       const input = tbody.querySelector('[data-ship-input="' + CSS.escape(id) + '"]');
+      if (!input.value.trim()) {
+        showNotice('Informe o valor do frete ou selecione uma cotação.', 'warn');
+        return;
+      }
       const reais = Number(input.value);
       if (!Number.isFinite(reais) || reais < 0) {
         showNotice('Valor de frete invÃ¡lido.', 'warn');
         return;
       }
       const shippingCents = Math.round(reais * 100);
+      const quoteSelect = tbody.querySelector(`[data-me-select="${CSS.escape(id)}"]`);
+      const quoteOption = quoteSelect?.selectedOptions?.[0];
+      const quoteSource = quoteSelect?.value ? {
+        quoteSource: 'ME_SANDBOX',
+        quoteServiceName: quoteOption.dataset.service,
+        ...(Number(quoteOption.dataset.days) > 0 ? { quoteDeliveryDays: Number(quoteOption.dataset.days) } : {}),
+      } : {};
       btn.disabled = true;
       const { res, data } = await api(
         '/api/v1/admin/orders/' + encodeURIComponent(id) + '/shipping',
-        { method: 'PATCH', body: JSON.stringify({ shippingCents }) },
+        { method: 'PATCH', body: JSON.stringify({ shippingCents, ...quoteSource }) },
       );
       btn.disabled = false;
       if (!res.ok || !data?.success) {
@@ -250,6 +303,8 @@ let _sizesCache = [];
 let _selectedProductId = '';
 let _collectionsCache = [];
 let _canManageCosts = false;
+let _galleryItems = [];
+let _galleryUploadsEnabled = false;
 
 async function loadCategories() {
   const sel = document.getElementById('product-category');
@@ -367,6 +422,138 @@ function setupCollectionForm() {
       document.getElementById('collection-form-title').textContent = 'Nova coleção';
       await loadCollections();
       await loadProducts();
+    }
+  });
+}
+
+async function loadGallery() {
+  const { res, data } = await api('/api/v1/admin/gallery');
+  const loading = document.getElementById('gallery-loading');
+  if (!res.ok || !data?.success) {
+    loading.textContent = data?.error?.message || 'Não foi possível carregar a galeria.';
+    return;
+  }
+  _galleryItems = data.data.items || [];
+  _galleryUploadsEnabled = Boolean(data.data.uploadsEnabled);
+  const state = document.getElementById('gallery-upload-state');
+  state.textContent = _galleryUploadsEnabled
+    ? 'Vercel Blob configurado'
+    : 'Upload desativado: falta configurar storage no ambiente Preview';
+  const file = document.getElementById('gallery-file');
+  file.disabled = !_galleryUploadsEnabled;
+  document.getElementById('gallery-upload-button').disabled = !_galleryUploadsEnabled;
+  const productSelect = document.getElementById('gallery-product');
+  productSelect.innerHTML = '<option value="">Sem produto</option>' + _productsCache
+    .filter((product) => product.isActive)
+    .map((product) => `<option value="${escapeHtml(product.id)}">${escapeHtml(product.name)}</option>`)
+    .join('');
+  const collectionSelect = document.getElementById('gallery-collection');
+  collectionSelect.innerHTML = '<option value="">Sem coleção</option>' + _collectionsCache
+    .filter((collection) => collection.isActive)
+    .map((collection) => `<option value="${escapeHtml(collection.id)}">${escapeHtml(collection.name)}</option>`)
+    .join('');
+  loading.style.display = 'none';
+  const wrap = document.getElementById('gallery-table-wrap');
+  const tbody = document.getElementById('gallery-tbody');
+  wrap.style.display = _galleryItems.length ? 'block' : 'none';
+  document.getElementById('gallery-meta').textContent = `${_galleryItems.length} mídia(s)`;
+  tbody.innerHTML = _galleryItems.length ? _galleryItems.map((media) => `
+    <tr>
+      <td>${media.mediaType === 'video'
+        ? `<video class="admin-gallery-preview" src="${escapeHtml(media.url)}" controls preload="none"></video>`
+        : `<img class="admin-gallery-preview" src="${escapeHtml(media.url)}" alt="${escapeHtml(media.altText || '')}" loading="lazy">`}</td>
+      <td>${escapeHtml(media.caption || media.altText || 'Sem legenda')}<br>
+        <span class="muted">${escapeHtml(media.product?.name || 'Sem produto')}${media.collection ? ` · ${escapeHtml(media.collection.name)}` : ''}</span></td>
+      <td>${media.mediaType === 'video' ? 'Vídeo' : 'Foto'}</td>
+      <td>${media.isPublished ? 'Publicado' : 'Rascunho'}</td>
+      <td><button class="nav-item" type="button" data-gallery-publish="${escapeHtml(media.id)}">${media.isPublished ? 'Retirar' : 'Publicar'}</button>
+      <button class="nav-item" type="button" data-gallery-delete="${escapeHtml(media.id)}">Excluir</button></td>
+    </tr>`).join('') : '<tr><td colspan="5" class="muted">Nenhuma mídia cadastrada.</td></tr>';
+  tbody.querySelectorAll('[data-gallery-publish]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const media = _galleryItems.find((item) => item.id === button.dataset.galleryPublish);
+      if (!media) return;
+      const result = await api(`/api/v1/admin/gallery/${encodeURIComponent(media.id)}`, {
+        method: 'PATCH', body: JSON.stringify({ isPublished: !media.isPublished }),
+      });
+      if (!result.res.ok || !result.data?.success) return showNotice(result.data?.error?.message || 'Falha ao atualizar publicação.', 'warn');
+      await loadGallery();
+    });
+  });
+  tbody.querySelectorAll('[data-gallery-delete]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const media = _galleryItems.find((item) => item.id === button.dataset.galleryDelete);
+      if (!media || !window.confirm('Excluir esta mídia da galeria e do storage?')) return;
+      const result = await api(`/api/v1/admin/gallery/${encodeURIComponent(media.id)}`, { method: 'DELETE' });
+      if (!result.res.ok || !result.data?.success) return showNotice(result.data?.error?.message || 'Falha ao excluir mídia.', 'warn');
+      await loadGallery();
+    });
+  });
+}
+
+function setupGalleryForm() {
+  document.getElementById('gallery-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const file = document.getElementById('gallery-file').files?.[0];
+    const message = document.getElementById('gallery-message');
+    if (!file || !_galleryUploadsEnabled) return;
+    const isVideo = file.type.startsWith('video/');
+    const allowedTypes = isVideo
+      ? ['video/mp4', 'video/webm']
+      : ['image/jpeg', 'image/png', 'image/webp', 'image/avif'];
+    const maxSize = isVideo ? 50 * 1024 * 1024 : 20 * 1024 * 1024;
+    if (!allowedTypes.includes(file.type) || file.size <= 0 || file.size > maxSize) {
+      message.className = 'notice warn';
+      message.textContent = 'Formato inválido ou arquivo acima do limite permitido.';
+      message.style.display = 'block';
+      return;
+    }
+    const button = document.getElementById('gallery-upload-button');
+    button.disabled = true;
+    message.className = 'notice';
+    message.textContent = 'Enviando mídia diretamente ao storage…';
+    message.style.display = 'block';
+    try {
+      const { upload: uploadBlob } = await import('https://esm.sh/@vercel/blob@2.9.0/client');
+      const extension = file.name.split('.').pop()?.toLowerCase() || (isVideo ? 'mp4' : 'jpg');
+      const blob = await uploadBlob(`gallery/${crypto.randomUUID()}.${extension}`, file, {
+        access: 'public',
+        handleUploadUrl: '/api/v1/admin/gallery/upload-token',
+        contentType: file.type,
+        clientPayload: JSON.stringify({ mediaType: isVideo ? 'video' : 'image', contentType: file.type }),
+      });
+      const saved = await api('/api/v1/admin/gallery', {
+        method: 'POST',
+        body: JSON.stringify({
+          url: blob.url,
+          mediaType: isVideo ? 'video' : 'image',
+          contentType: file.type,
+          altText: document.getElementById('gallery-alt').value.trim() || null,
+          caption: document.getElementById('gallery-caption').value.trim() || null,
+          productId: document.getElementById('gallery-product').value || null,
+          collectionId: document.getElementById('gallery-collection').value || null,
+          isPublished: document.getElementById('gallery-published').value === 'true',
+          position: Number(document.getElementById('gallery-position').value || 0),
+        }),
+      });
+      if (!saved.res.ok || !saved.data?.success) {
+        message.className = 'notice warn';
+        message.textContent = `Arquivo enviado ao storage, mas não foi salvo na galeria: ${saved.data?.error?.message || 'falha na API'}. Exclua o arquivo órfão no painel do Blob.`;
+        message.style.display = 'block';
+        return;
+      }
+      message.className = 'notice ok';
+      message.textContent = 'Mídia enviada e adicionada à galeria.';
+      message.style.display = 'block';
+      document.getElementById('gallery-form').reset();
+      document.getElementById('gallery-position').value = '0';
+      await loadGallery();
+    } catch {
+      message.className = 'notice warn';
+      message.textContent = 'Upload não concluído. Verifique storage, rede e permissões do ambiente Preview.';
+      message.style.display = 'block';
+    } finally {
+      button.disabled = !_galleryUploadsEnabled;
     }
   });
 }
@@ -1301,6 +1488,7 @@ function setupNav() {
   const shipping = document.getElementById('view-shipping');
   const products = document.getElementById('view-products');
   const collections = document.getElementById('view-collections');
+  const gallery = document.getElementById('view-gallery');
   const finance = document.getElementById('view-finance');
   const reports = document.getElementById('view-reports');
   const inventory = document.getElementById('view-inventory');
@@ -1311,6 +1499,7 @@ function setupNav() {
     shipping: 'Frete',
     products: 'Produtos',
     collections: 'Coleções',
+    gallery: 'Galeria',
     finance: 'Financeiro',
     reports: 'Relatórios',
     orders: 'Pedidos',
@@ -1327,6 +1516,7 @@ function setupNav() {
       if (shipping) shipping.style.display = view === 'shipping' ? 'block' : 'none';
       if (products) products.style.display = view === 'products' ? 'block' : 'none';
       if (collections) collections.style.display = view === 'collections' ? 'block' : 'none';
+      if (gallery) gallery.style.display = view === 'gallery' ? 'block' : 'none';
       if (finance) finance.style.display = view === 'finance' ? 'block' : 'none';
       if (reports) reports.style.display = view === 'reports' ? 'block' : 'none';
       if (inventory) inventory.style.display = view === 'inventory' ? 'block' : 'none';
@@ -1339,6 +1529,10 @@ function setupNav() {
       }
       if (view === 'collections') {
         await Promise.all([loadCategories(), loadCollections()]);
+      }
+      if (view === 'gallery') {
+        await Promise.all([loadCategories(), loadProducts(), loadCollections()]);
+        await loadGallery();
       }
       if (view === 'finance') await loadFinance();
       if (view === 'reports') await loadSalesReports();
@@ -1373,6 +1567,7 @@ setupStockForm();
 setupProductForm();
 setupCollectionForm();
 setupPeriodFilters();
+setupGalleryForm();
 setupVariantForm();
 setupPaymentSettingsForm();
 

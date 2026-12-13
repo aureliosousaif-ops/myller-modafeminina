@@ -35,11 +35,11 @@ describe('finance aggregation', () => {
     expect(result.summary.grossBillingCents).toBe(10500);
     expect(result.summary.paidOrderCount).toBe(1);
     expect(result.summary.discountsCents).toBe(1000);
-    expect(result.summary.revenueNetOfDiscountsCents).toBe(9500);
+    expect(result.summary.revenueNetOfDiscountsCents).toBe(9000);
     expect(result.summary.knownCostOfGoodsCents).toBe(3000);
-    expect(result.summary.grossProfitCents).toBe(6500);
-    expect(result.summary.netProfitCents).toBe(6000);
-    expect(result.summary.marginPercent).toBe(63.16);
+    expect(result.summary.grossProfitCents).toBe(6000);
+    expect(result.summary.netProfitCents).toBe(5500);
+    expect(result.summary.marginPercent).toBe(61.11);
     expect(result.products[0]!.grossProfitCents).toBe(6000);
     expect(result.collections[0]!.name).toBe('Verão');
   });

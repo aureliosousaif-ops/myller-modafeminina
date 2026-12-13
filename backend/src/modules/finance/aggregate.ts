@@ -98,6 +98,7 @@ export function aggregateFinance(payments: FinancePayment[], expenses: FinanceEx
   let knownCostOfGoodsCents = 0;
   let unknownCostLines = 0;
   let unitsSold = 0;
+  let productRevenueNetCents = 0;
   const daily = new Map<string, { date: string; revenueCents: number; orders: number }>();
   for (const payment of paid) {
     const { order } = payment;
@@ -114,6 +115,7 @@ export function aggregateFinance(payments: FinancePayment[], expenses: FinanceEx
     for (const [index, item] of order.items.entries()) {
       const discountShare = discountShares[index] ?? 0;
       const lineRevenue = Math.max(0, item.lineTotalCents - discountShare);
+      productRevenueNetCents += lineRevenue;
       unitsSold += item.quantity;
       if (item.unitCostSnapshotCents == null) unknownCostLines++;
       else knownCostOfGoodsCents += item.unitCostSnapshotCents * item.quantity;
@@ -128,12 +130,13 @@ export function aggregateFinance(payments: FinancePayment[], expenses: FinanceEx
   const recordedExpensesCents = expenses.reduce((total, expense) => total + expense.amountCents, 0);
   const recordedProviderFeesCents = terminal.reduce((total, payment) => total + (payment.providerFeeCents ?? 0), 0);
   const unknownFeePayments = terminal.filter((payment) => payment.providerFeeCents == null).length;
-  const grossProfitCents = unknownCostLines ? null : collectedCents - knownCostOfGoodsCents;
+  const grossProfitCents = unknownCostLines ? null : productRevenueNetCents - knownCostOfGoodsCents;
   const netProfitCents = grossProfitCents == null || unknownFeePayments
     ? null
     : grossProfitCents - recordedProviderFeesCents - recordedExpensesCents;
-  // Payment amount is the amount actually charged after any order discount.
-  const revenueNetOfDiscountsCents = collectedCents;
+  // Merchandise revenue excludes collected shipping; its fulfillment cost is not
+  // silently assumed and must be entered as an explicit expense if known.
+  const revenueNetOfDiscountsCents = productRevenueNetCents;
 
   return {
     summary: {
@@ -147,6 +150,7 @@ export function aggregateFinance(payments: FinancePayment[], expenses: FinanceEx
       discountsCents,
       revenueNetOfDiscountsCents,
       collectedCents,
+      productRevenueNetCents,
       knownCostOfGoodsCents,
       unknownCostLines,
       costCoverageComplete: unknownCostLines === 0,
