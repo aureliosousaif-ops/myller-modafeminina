@@ -79,7 +79,7 @@ const createOrderSchema = z.object({
     size: z.string().trim().min(1).max(20),
     quantity: z.number().int().min(1).max(20),
   })).min(1).max(30),
-  paymentMethodPreference: z.enum(['PIX', 'CARD']).optional(),
+  paymentMethodPreference: z.literal('PIX').optional(),
   idempotencyKey: z.string().trim().min(8).max(120),
 });
 
@@ -91,8 +91,8 @@ checkoutRouter.get('/checkout/config', async (_req, res) => {
       environment: mp.environment,
       publicKey: mp.publicKey,
       enabled: mp.enabled,
-      methods: ['PIX', 'CARD'],
-      note: 'Sandbox only. Card availability depends on Mercado Pago and product normal price registration.',
+      methods: ['PIX'],
+      note: 'Novas compras estão disponíveis somente por Pix.',
     },
   });
 });
@@ -143,7 +143,7 @@ checkoutRouter.post('/checkout/orders', checkoutCreateLimiter, async (req, res, 
     for (const item of input.items) {
       const product = await prisma.product.findUnique({
         where: { externalKey: item.externalKey },
-        include: { variants: { include: { size: true, inventory: true } } },
+        include: { variants: { include: { size: true, inventory: true } }, cost: { select: { costCents: true } } },
       });
       if (!product || !product.isActive) {
         res.status(400).json({ success: false, error: { code: 'INVALID_PRODUCT', message: `Product unavailable: ${item.externalKey}` } });
@@ -163,13 +163,13 @@ checkoutRouter.post('/checkout/orders', checkoutCreateLimiter, async (req, res, 
       resolvedItems.push({ product, variant, quantity: item.quantity, sizeLabel: item.size });
     }
 
-    // Compute totals based on requested payment method preference (default PIX)
-    const method = input.paymentMethodPreference === 'CARD' ? 'CARD' : 'PIX';
+    // New purchases are Pix-only; legacy card records remain readable and reconcilable.
+    const method = 'PIX';
     let subtotal = 0;
     for (const it of resolvedItems) {
-      const unit = method === 'CARD' ? it.product.priceNormalCents : it.product.pricePixCents;
+      const unit = it.product.pricePixCents;
       if (unit === null || unit === undefined) {
-        res.status(400).json({ success: false, error: { code: 'PRICE_UNAVAILABLE', message: `Card price not configured for ${it.product.name}. Use Pix or update catalog.` } });
+        res.status(400).json({ success: false, error: { code: 'PRICE_UNAVAILABLE', message: `Pix price not configured for ${it.product.name}.` } });
         return;
       }
       subtotal += moneyCents(unit) * it.quantity;
@@ -193,7 +193,7 @@ checkoutRouter.post('/checkout/orders', checkoutCreateLimiter, async (req, res, 
         discountCents: 0,
         shippingCents: null,
         totalCents: null,
-        paymentMethod: method === 'CARD' ? 'CARD' : 'PIX',
+        paymentMethod: 'PIX',
         paymentStatus: 'PENDING',
         idempotencyKey: input.idempotencyKey,
         accessTokenHash,
@@ -211,13 +211,14 @@ checkoutRouter.post('/checkout/orders', checkoutCreateLimiter, async (req, res, 
         shippingCountry: 'BR',
         items: {
           create: resolvedItems.map((it) => {
-            const unit = method === 'CARD' ? it.product.priceNormalCents! : it.product.pricePixCents;
+            const unit = it.product.pricePixCents;
             return {
               productId: it.product.id,
               variantId: it.variant.id,
               productNameSnapshot: it.product.name,
               sizeSnapshot: it.sizeLabel,
               unitPriceCents: unit,
+              unitCostSnapshotCents: it.product.cost?.costCents ?? null,
               quantity: it.quantity,
               lineTotalCents: unit * it.quantity,
             };
@@ -343,16 +344,10 @@ checkoutRouter.get('/checkout/orders/:id/payment-options', checkoutReadLimiter, 
       res.status(409).json({ success: false, error: { code: 'SHIPPING_REQUIRED', message: 'Shipping quote required before payment.' } });
       return;
     }
-    const pixAvailable = order.items.every((i) => (i.product?.pricePixCents ?? i.unitPriceCents) !== null);
-    const cardAvailable = order.items.every((i) => i.product?.priceNormalCents !== null && i.product?.priceNormalCents !== undefined);
-    // Recalculate totals from DB prices
     let pixSubtotal = 0;
-    let cardSubtotal: number | null = 0;
     for (const i of order.items) {
-      if (!i.product) { cardSubtotal = null; pixSubtotal += i.unitPriceCents * i.quantity; continue; }
+      if (!i.product) { pixSubtotal += i.unitPriceCents * i.quantity; continue; }
       pixSubtotal += i.product.pricePixCents * i.quantity;
-      if (cardSubtotal !== null && i.product.priceNormalCents !== null) cardSubtotal += i.product.priceNormalCents * i.quantity;
-      else cardSubtotal = null;
     }
     res.status(200).json({
       success: true,
@@ -360,8 +355,7 @@ checkoutRouter.get('/checkout/orders/:id/payment-options', checkoutReadLimiter, 
         currency: order.currency,
         shippingCents: order.shippingCents,
         options: {
-          pix: pixAvailable ? { available: true, subtotalCents: pixSubtotal, totalCents: pixSubtotal + order.shippingCents } : { available: false, reason: 'Pix price unavailable.' },
-          card: cardAvailable && cardSubtotal !== null ? { available: true, subtotalCents: cardSubtotal, totalCents: cardSubtotal + order.shippingCents } : { available: false, reason: 'Card price (priceNormalCents) not configured for one or more items.' },
+          pix: { available: true, subtotalCents: pixSubtotal, totalCents: pixSubtotal + order.shippingCents },
         },
       },
     });

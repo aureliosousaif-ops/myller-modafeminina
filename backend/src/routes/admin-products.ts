@@ -25,11 +25,16 @@ const upsertSchema = z.object({
   slug: z.string().trim().min(2).max(160),
   externalKey: z.string().trim().min(2).max(120),
   categoryId: z.string().uuid(),
+  collectionId: z.string().uuid().optional().nullable(),
   description: z.string().trim().max(2000).optional().nullable(),
   section: z.enum(['DROP', 'COLECAO']),
   pricePixCents: z.number().int().min(0),
   priceNormalCents: z.number().int().min(0).optional().nullable(),
   isActive: z.boolean().optional(),
+  weightGrams: z.number().int().min(1).max(100000).optional().nullable(),
+  packageHeightMm: z.number().int().min(1).max(2000).optional().nullable(),
+  packageWidthMm: z.number().int().min(1).max(2000).optional().nullable(),
+  packageLengthMm: z.number().int().min(1).max(3000).optional().nullable(),
   images: z.array(imageSchema).max(10).optional(),
 });
 
@@ -77,11 +82,12 @@ adminProductsRouter.post('/products', async (req, res, next) => {
     const product = await prisma.product.create({
       data: {
         ...data,
+        collectionId: data.collectionId ?? null,
         description: data.description ?? null,
         priceNormalCents: data.priceNormalCents ?? null,
         isActive: data.isActive ?? true,
         ...(images ? { images: { create: images.map((img, idx) => ({ url: img.url, altText: img.altText ?? null, isPrimary: img.isPrimary ?? idx === 0, position: idx })) } } : {}),
-      },
+      } as any,
       include: { category: { select: { id: true, name: true } }, images: { orderBy: { position: 'asc' } } },
     });
     res.status(201).json({ success: true, data: { product } });
@@ -129,6 +135,48 @@ adminProductsRouter.post('/products/:id/toggle-active', async (req, res, next) =
     const product = await prisma.product.update({ where: { id: existing.id }, data: { isActive: !existing.isActive }, select: { id: true, isActive: true } });
     res.status(200).json({ success: true, data: { product } });
   } catch (err) { next(err); }
+});
+
+const productCostSchema = z.object({ costCents: z.number().int().min(0).max(100_000_000) });
+const requireCostAccess = requireAdminRoles('OWNER', 'ADMIN');
+
+adminProductsRouter.get('/products/:id/cost', requireCostAccess, async (req, res, next) => {
+  try {
+    const prisma = getPrisma();
+    const productId = String(req.params.id);
+    const [cost, history] = await Promise.all([
+      prisma.productCost.findUnique({ where: { productId } }),
+      prisma.productCostHistory.findMany({ where: { productId }, orderBy: { createdAt: 'desc' }, take: 100 }),
+    ]);
+    res.status(200).json({ success: true, data: { cost, history } });
+  } catch (err) { next(err); }
+});
+
+adminProductsRouter.put('/products/:id/cost', requireCostAccess, async (req, res, next) => {
+  try {
+    if (!ensureTrustedOrigin(req, res)) return;
+    const parsed = productCostSchema.safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ success: false, error: { code: 'INVALID_INPUT', message: 'Custo inválido.' } }); return; }
+    const prisma = getPrisma();
+    const productId = String(req.params.id);
+    const result = await prisma.$transaction(async (tx) => {
+      const product = await tx.product.findUnique({ where: { id: productId }, select: { id: true } });
+      if (!product) throw Object.assign(new Error('PRODUCT_NOT_FOUND'), { code: 'PRODUCT_NOT_FOUND' });
+      const current = await tx.productCost.findUnique({ where: { productId } });
+      if (current?.costCents === parsed.data.costCents) return current;
+      const cost = await tx.productCost.upsert({
+        where: { productId },
+        create: { productId, costCents: parsed.data.costCents },
+        update: { costCents: parsed.data.costCents },
+      });
+      await tx.productCostHistory.create({ data: { productId, costCents: parsed.data.costCents } });
+      return cost;
+    });
+    res.status(200).json({ success: true, data: { cost: result } });
+  } catch (err: any) {
+    if (err?.code === 'PRODUCT_NOT_FOUND') { res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Produto não encontrado.' } }); return; }
+    next(err);
+  }
 });
 
 const variantCreateSchema = z.object({

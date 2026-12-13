@@ -70,6 +70,7 @@ model Category {
   createdAt DateTime  @default(now()) @map("created_at")
   updatedAt DateTime  @updatedAt @map("updated_at")
   products  Product[]
+  collections Collection[]
 
   @@map("categories")
 }
@@ -81,22 +82,74 @@ model Product {
   name             String
   slug             String          @unique
   categoryId       String          @map("category_id") @db.Uuid
+  collectionId     String?         @map("collection_id") @db.Uuid
   description      String?
   section          ProductSection
   pricePixCents    Int             @map("price_pix_cents")
   priceNormalCents Int?            @map("price_normal_cents")
   isActive         Boolean         @default(true) @map("is_active")
+  weightGrams      Int?            @map("weight_grams")
+  packageHeightMm  Int?            @map("package_height_mm")
+  packageWidthMm   Int?            @map("package_width_mm")
+  packageLengthMm  Int?            @map("package_length_mm")
   createdAt        DateTime        @default(now()) @map("created_at")
   updatedAt        DateTime        @updatedAt @map("updated_at")
 
   category   Category         @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  collection Collection?      @relation(fields: [collectionId], references: [id], onDelete: SetNull)
   images     ProductImage[]
   variants   ProductVariant[]
   orderItems OrderItem[]
+  cost       ProductCost?
+  costHistory ProductCostHistory[]
 
   @@index([categoryId])
+  @@index([collectionId])
   @@index([section])
   @@map("products")
+}
+
+model Collection {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String
+  slug        String   @unique
+  description String?
+  imageUrl    String?  @map("image_url")
+  isActive    Boolean  @default(true) @map("is_active")
+  categoryId  String?  @map("category_id") @db.Uuid
+  sortOrder   Int      @default(0) @map("sort_order")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  category Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  products Product[]
+
+  @@index([isActive, sortOrder])
+  @@index([categoryId])
+  @@map("collections")
+}
+
+// Separate relation keeps private cost fields out of generic product API responses.
+model ProductCost {
+  productId String   @id @map("product_id") @db.Uuid
+  costCents Int      @map("cost_cents")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@map("product_costs")
+}
+
+model ProductCostHistory {
+  id        String   @id @default(uuid()) @db.Uuid
+  productId String   @map("product_id") @db.Uuid
+  costCents Int      @map("cost_cents")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, createdAt])
+  @@map("product_cost_history")
 }
 
 model ProductImage {
@@ -297,6 +350,7 @@ model OrderItem {
   sizeSnapshot        String?  @map("size_snapshot")
   colorSnapshot       String?  @map("color_snapshot")
   unitPriceCents      Int      @map("unit_price_cents")
+  unitCostSnapshotCents Int?   @map("unit_cost_snapshot_cents")
   quantity            Int
   lineTotalCents      Int      @map("line_total_cents")
   createdAt           DateTime @default(now()) @map("created_at")

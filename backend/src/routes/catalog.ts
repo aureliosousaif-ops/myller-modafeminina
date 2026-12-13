@@ -16,6 +16,7 @@ function mapProduct(p: any) {
     slug: p.slug,
     category: p.category?.name ?? 'Outros',
     categorySlug: p.category?.slug ?? null,
+    collection: p.collection ? { name: p.collection.name, slug: p.collection.slug } : null,
     priceNormal: p.priceNormalCents == null ? null : p.priceNormalCents / 100,
     pricePix: p.pricePixCents == null ? null : p.pricePixCents / 100,
     section: String(p.section || '').toLowerCase(),
@@ -54,6 +55,7 @@ catalogRouter.get('/catalog/products', async (req, res, next) => {
       take: 200,
       include: {
         category: { select: { name: true, slug: true } },
+        collection: { select: { name: true, slug: true } },
         images: { orderBy: [{ isPrimary: 'desc' }, { position: 'asc' }], take: 8 },
         variants: { where: { isActive: true }, include: { size: { select: { label: true, sortOrder: true } }, inventory: { select: { quantityOnHand: true, quantityReserved: true } } } },
       },
@@ -74,6 +76,7 @@ catalogRouter.get('/catalog/products/:key', async (req, res, next) => {
       where: { isActive: true, OR: [{ externalKey: key }, { slug: key }, { id: key }] },
       include: {
         category: { select: { name: true, slug: true } },
+        collection: { select: { name: true, slug: true } },
         images: { orderBy: [{ isPrimary: 'desc' }, { position: 'asc' }], take: 8 },
         variants: { where: { isActive: true }, include: { size: { select: { label: true, sortOrder: true } }, inventory: { select: { quantityOnHand: true, quantityReserved: true } } } },
       },
@@ -88,5 +91,38 @@ catalogRouter.get('/catalog/categories', async (_req, res, next) => {
     const prisma = getPrisma();
     const items = await prisma.category.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }], select: { id: true, name: true, slug: true } });
     res.status(200).json({ success: true, data: { items } });
+  } catch (err) { next(err); }
+});
+
+catalogRouter.get('/catalog/collections', async (_req, res, next) => {
+  try {
+    const items = await getPrisma().collection.findMany({
+      where: { isActive: true },
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+      select: { id: true, name: true, slug: true, description: true, imageUrl: true, _count: { select: { products: { where: { isActive: true } } } } },
+    });
+    res.json({ success: true, data: { items } });
+  } catch (err) { next(err); }
+});
+
+catalogRouter.get('/catalog/collections/:slug/products', async (req, res, next) => {
+  try {
+    const collection = await getPrisma().collection.findFirst({
+      where: { slug: String(req.params.slug), isActive: true },
+      include: {
+        products: {
+          where: { isActive: true },
+          orderBy: { updatedAt: 'desc' },
+          include: {
+            category: { select: { name: true, slug: true } },
+            collection: { select: { name: true, slug: true } },
+            images: { orderBy: [{ isPrimary: 'desc' }, { position: 'asc' }], take: 8 },
+            variants: { where: { isActive: true }, include: { size: { select: { label: true, sortOrder: true } }, inventory: { select: { quantityOnHand: true, quantityReserved: true } } } },
+          },
+        },
+      },
+    });
+    if (!collection) return void res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Coleção não encontrada.' } });
+    res.json({ success: true, data: { collection: { id: collection.id, name: collection.name, slug: collection.slug, description: collection.description, imageUrl: collection.imageUrl }, items: collection.products.map(mapProduct) } });
   } catch (err) { next(err); }
 });

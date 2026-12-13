@@ -44,7 +44,7 @@ const ORDER_TOKEN_HASH = createHash('sha256').update(ORDER_TOKEN).digest('hex');
 
 const product = {
   id: 'p1', externalKey: 'vestido-lua', name: 'Vestido Lua', isActive: true,
-  pricePixCents: 10000, priceNormalCents: 12000,
+  pricePixCents: 10000, priceNormalCents: 12000, cost: { costCents: 4000 },
   variants: [{ id: 'v1', isActive: true, size: { label: 'M' }, inventory: { quantityOnHand: 5, quantityReserved: 1 } }],
 };
 
@@ -96,13 +96,14 @@ describe('Checkout', () => {
         idempotencyKey: 'order-0001',
       });
 
-    expect(res.status).toBe(201);
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
     expect(res.body.data.order.subtotalCents).toBe(10000);
     const createArg: any = (prismaMock.order.create.mock.calls as any[])[0][0];
     expect(createArg.data.customerNameSnapshot).toBe('Cliente Teste');
     expect(createArg.data.customerEmailSnapshot).toBe('c@t.com');
     expect(createArg.data.shippingRecipientName).toBe('Cliente Teste');
     expect(createArg.data.items.create[0].unitPriceCents).toBe(10000);
+    expect(createArg.data.items.create[0].unitCostSnapshotCents).toBe(4000);
     expect(createArg.data.items.create[0].lineTotalCents).toBe(10000);
   });
 
@@ -128,15 +129,12 @@ describe('Checkout', () => {
         idempotencyKey: 'order-conflict-0001',
       });
 
-    expect(res.status).toBe(409);
+    expect(res.status, JSON.stringify(res.body)).toBe(409);
     expect(res.body.error.code).toBe('IDEMPOTENCY_CONFLICT');
     expect(prismaMock.order.update).not.toHaveBeenCalled();
   });
 
-  it('blocks card when product has no normal card price', async () => {
-    prismaMock.order.findUnique.mockResolvedValueOnce(null);
-    prismaMock.product.findUnique.mockResolvedValueOnce({ ...product, priceNormalCents: null });
-
+  it('rejects card as a method for new orders while preserving legacy records', async () => {
     const res = await request(app)
       .post('/api/v1/checkout/orders')
       .set('Origin', 'http://localhost:4173')
@@ -149,7 +147,8 @@ describe('Checkout', () => {
       });
 
     expect(res.status).toBe(400);
-    expect(res.body.error.code).toBe('PRICE_UNAVAILABLE');
+    expect(res.body.error.code).toBe('INVALID_INPUT');
+    expect(prismaMock.order.create).not.toHaveBeenCalled();
   });
 
   it('creates PIX payment, reserves stock atomically and stores QR data', async () => {

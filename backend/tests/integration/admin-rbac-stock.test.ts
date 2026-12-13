@@ -69,6 +69,11 @@ describe('Admin RBAC and stock routes', () => {
     prismaMock.product.findMany.mockResolvedValue([]);
     const mgr = await request(app).get('/api/v1/admin/products').set('Cookie', mgrCookie);
     expect(mgr.status).toBe(200);
+    prismaMock.adminUser.findUnique.mockResolvedValue({ ...baseAdmin, role: 'MANAGER' });
+    const cost = await request(app)
+      .get('/api/v1/admin/products/11111111-1111-4111-8111-111111111111/cost')
+      .set('Cookie', mgrCookie);
+    expect(cost.status).toBe(403);
   });
 
   it('validates stock movement payload and rejects invalid origin', async () => {
@@ -112,7 +117,6 @@ describe('Admin RBAC and stock routes', () => {
     expect(res.body.error.code).toBe('INVALID_STOCK_MOVE');
   });
 });
-
 
 
 

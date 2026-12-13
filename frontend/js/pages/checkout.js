@@ -87,7 +87,7 @@ function getFormData() {
         .trim()
         .toUpperCase(),
     },
-    paymentMethodPreference: String(fd.get('paymentMethodPreference') || 'PIX'),
+    paymentMethodPreference: 'PIX',
   };
 }
 
@@ -239,35 +239,19 @@ async function preparePayment() {
     return;
   }
   const options = data.data.options;
-  const pref = getFormData().paymentMethodPreference;
-  const chosen = pref === 'CARD' ? options.card : options.pix;
+  const chosen = options.pix;
   if (!chosen || !chosen.available) {
-    const other = pref === 'CARD' ? options.pix : options.card;
-    if (other && other.available) {
-      showNotice(
-        `Método selecionado indisponível. Motivo: ${chosen?.reason || 'indisponível'}. Você pode criar um novo pedido com outro método.`,
-        'error',
-      );
-    } else {
-      showNotice(`Nenhum método disponível no momento. ${chosen?.reason || ''}`, 'error');
-    }
+    showNotice(`Pix indisponível no momento. ${chosen?.reason || ''}`, 'error');
     return;
   }
 
   $('payment-panel').style.display = 'block';
-  const cardReason = !options.card?.available
-    ? options.card?.reason || 'Preço de cartão não cadastrado para um ou mais itens.'
-    : '';
-  const note = !options.card?.available ? ` Cartão indisponível: ${cardReason}` : '';
   $('payment-amount-label').textContent =
-    `Total a pagar (${pref}): ${money(chosen.totalCents)} (subtotal ${money(chosen.subtotalCents)} + frete ${money(data.data.shippingCents)}).${note}`;
-  await renderBrick(chosen.totalCents, {
-    pix: !!options.pix?.available,
-    card: !!options.card?.available,
-  });
+    `Total a pagar via Pix: ${money(chosen.totalCents)} (subtotal ${money(chosen.subtotalCents)} + frete ${money(data.data.shippingCents)}).`;
+  await renderBrick(chosen.totalCents);
 }
 
-async function renderBrick(amountCents, optionsAvailable) {
+async function renderBrick(amountCents) {
   if (brickRendered) return;
   const cfgRes = await api('/api/v1/checkout/config');
   const cfg = cfgRes.data?.data;
@@ -287,15 +271,7 @@ async function renderBrick(amountCents, optionsAvailable) {
   const bricksBuilder = mp.bricks();
   const amount = Number((amountCents / 100).toFixed(2));
 
-  const paymentMethods = { maxInstallments: 12 };
-  if (optionsAvailable?.pix) paymentMethods.bankTransfer = 'all';
-  if (optionsAvailable?.card) {
-    paymentMethods.creditCard = 'all';
-    paymentMethods.debitCard = 'all';
-  }
-  if (!optionsAvailable?.pix && !optionsAvailable?.card) {
-    paymentMethods.bankTransfer = 'all';
-  }
+  const paymentMethods = { bankTransfer: 'all' };
   const settings = {
     initialization: {
       amount,
@@ -307,14 +283,9 @@ async function renderBrick(amountCents, optionsAvailable) {
     },
     callbacks: {
       onReady: () => {},
-      onSubmit: async ({ selectedPaymentMethod, formData }) => {
+      onSubmit: async ({ formData }) => {
         try {
-          const method =
-            selectedPaymentMethod === 'bank_transfer' ||
-            selectedPaymentMethod === 'pix' ||
-            formData?.payment_method_id === 'pix'
-              ? 'PIX'
-              : 'CARD';
+          const method = 'PIX';
           // Enforce method matches order pricing method
           if (currentOrder && currentOrder.paymentMethod && method !== currentOrder.paymentMethod) {
             showNotice(
@@ -329,11 +300,6 @@ async function renderBrick(amountCents, optionsAvailable) {
             method,
             idempotencyKey,
             payerEmail: formData?.payer?.email || getFormData().customer.email,
-            token: formData?.token,
-            paymentMethodId: formData?.payment_method_id,
-            installments: formData?.installments,
-            issuerId: formData?.issuer_id,
-            payerIdentification: formData?.payer?.identification,
           };
           const { res, data } = await api(
             `/api/v1/checkout/orders/${encodeURIComponent(currentOrder.id)}/payments`,

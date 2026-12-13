@@ -21,7 +21,7 @@
       <div class="checkout-grid">
         <section class="checkout-card">
           <h1>Finalizar pedido</h1>
-          <p class="checkout-muted">Revise seus itens, informe seus dados e escolha Pix ou cartão. A confirmação do pagamento é feita pelo servidor.</p>
+          <p class="checkout-muted">Revise seus itens e informe seus dados. Novas compras são pagas por Pix; a confirmação é feita pelo servidor.</p>
 
           <div id="checkout-notice" class="checkout-notice" style="display:none;"></div>
 
@@ -67,12 +67,8 @@
               </label>
             </div>
 
-            <h2 class="checkout-section-title">4. Método de pagamento</h2>
-            <p class="checkout-muted">O preço pode variar por método. O valor final é calculado pelo servidor.</p>
-            <div class="checkout-methods">
-              <label class="checkout-method"><input type="radio" name="paymentMethodPreference" value="PIX" checked /> Pix</label>
-              <label class="checkout-method"><input type="radio" name="paymentMethodPreference" value="CARD" /> Cartão</label>
-            </div>
+            <h2 class="checkout-section-title">4. Pagamento</h2>
+            <p class="checkout-muted">Pagamento exclusivamente via Pix. O valor final é calculado pelo servidor.</p>
 
             <button type="submit" class="btn btn--primary checkout-submit" id="create-order-btn">Continuar para pagamento</button>
           </form>

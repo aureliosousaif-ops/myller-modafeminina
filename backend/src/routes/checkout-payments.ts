@@ -22,7 +22,7 @@ function ensureTrustedOrigin(req: any, res: any): boolean {
 }
 
 const createPaymentSchema = z.object({
-  method: z.enum(['PIX', 'CARD']),
+  method: z.literal('PIX'),
   idempotencyKey: z.string().trim().min(8).max(120),
   payerEmail: z.string().trim().email().max(254).optional(),
   // Card fields from Payment Brick
@@ -241,7 +241,7 @@ checkoutPaymentsRouter.post('/checkout/orders/:id/payments', paymentCreateLimite
     for (const item of order.items) {
       const product = item.product;
       if (!product) return void res.status(400).json({ success: false, error: { code: 'INVALID_PRODUCT', message: 'Product unavailable.' } });
-      const unit = input.method === 'CARD' ? product.priceNormalCents : product.pricePixCents;
+      const unit = product.pricePixCents;
       if (unit === null || unit === undefined) return void res.status(400).json({ success: false, error: { code: 'PRICE_UNAVAILABLE', message: 'Selected payment method unavailable for this cart.' } });
       subtotal += unit * item.quantity;
     }
