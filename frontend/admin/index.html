@@ -29,6 +29,7 @@
           <button class="nav-item active" data-view="overview" type="button">VisÃ£o geral</button>
           <button class="nav-item" data-view="shipping" type="button">Frete</button>
           <button class="nav-item" data-view="products" type="button">Produtos</button>
+          <button class="nav-item" data-view="collections" type="button">Coleções</button>
           <button class="nav-item" data-view="orders" type="button">Pedidos</button>
           <button class="nav-item" data-view="inventory" type="button">Estoque</button>
           <button class="nav-item" data-view="customers" type="button">Clientes</button>
@@ -168,6 +169,7 @@
                   >External key<input id="product-external-key" required maxlength="120"
                 /></label>
                 <label>Categoria<select id="product-category" required></select></label>
+                <label>Coleção<select id="product-collection"><option value="">Sem coleção</option></select></label>
                 <label
                   >Seção<select id="product-section">
                     <option value="COLECAO">COLECAO</option>
@@ -175,20 +177,29 @@
                   </select></label
                 >
                 <label
-                  >Preço Pix (centavos)<input
+                  >Preço de venda Pix (R$)<input
                     id="product-price-pix"
                     type="number"
                     min="0"
-                    step="1"
+                    step="0.01"
                     required
                 /></label>
                 <label
-                  >Preço normal (centavos)<input
+                  >Preço normal legado (R$)<input
                     id="product-price-normal"
                     type="number"
                     min="0"
-                    step="1"
+                    step="0.01"
                 /></label>
+                <label id="product-cost-field" style="display:none"
+                  >Preço de custo (R$)<input id="product-cost" type="number" min="0" step="0.01" />
+                  <small>Privado; acessível somente a OWNER/ADMIN.</small>
+                  <small id="product-cost-history" aria-live="polite"></small></label
+                >
+                <label>Peso (g)<input id="product-weight" type="number" min="1" step="1" /></label>
+                <label>Altura do pacote (mm)<input id="product-height" type="number" min="1" step="1" /></label>
+                <label>Largura do pacote (mm)<input id="product-width" type="number" min="1" step="1" /></label>
+                <label>Comprimento do pacote (mm)<input id="product-length" type="number" min="1" step="1" /></label>
                 <label
                   >Status<select id="product-active">
                     <option value="true">Ativo</option>
@@ -314,6 +325,33 @@
                   </thead>
                   <tbody id="products-tbody"></tbody>
                 </table>
+              </div>
+            </div>
+          </section>
+          <section id="view-collections" style="display:none">
+            <div class="panel" style="margin-bottom:16px">
+              <div class="panel-head">
+                <h2 id="collection-form-title">Nova coleção</h2>
+                <button class="nav-item" id="collection-reset" type="button">Limpar</button>
+              </div>
+              <form id="collection-form" class="form-grid">
+                <input type="hidden" id="collection-id" />
+                <label>Nome<input id="collection-name" required maxlength="120" /></label>
+                <label>Slug<input id="collection-slug" required maxlength="140" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" /></label>
+                <label>Imagem de apresentação (URL)<input id="collection-image" type="url" maxlength="1000" /></label>
+                <label>Categoria opcional<select id="collection-category"><option value="">Sem categoria</option></select></label>
+                <label>Status<select id="collection-active"><option value="true">Ativa</option><option value="false">Inativa</option></select></label>
+                <label>Ordem<input id="collection-order" type="number" min="0" value="0" /></label>
+                <label class="form-wide">Descrição<textarea id="collection-description" rows="3" maxlength="2000"></textarea></label>
+                <button class="nav-item active" type="submit">Salvar coleção</button>
+              </form>
+              <div id="collection-form-msg" class="notice" style="display:none;margin-top:10px"></div>
+            </div>
+            <div class="panel">
+              <div class="panel-head"><h2>Coleções</h2><span id="collections-meta" class="muted"></span></div>
+              <div id="collections-loading" class="loading-state">Carregando coleções...</div>
+              <div class="table-wrap" id="collections-table-wrap" style="display:none">
+                <table><thead><tr><th>Nome</th><th>Slug</th><th>Produtos</th><th>Status</th><th>Ações</th></tr></thead><tbody id="collections-tbody"></tbody></table>
               </div>
             </div>
           </section>

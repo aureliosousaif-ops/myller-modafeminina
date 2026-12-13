@@ -8,6 +8,7 @@ const { prismaMock, getPrismaMock } = vi.hoisted(() => {
   const prismaMock = {
     adminUser: { findUnique: vi.fn(), update: vi.fn() },
     product: { findMany: vi.fn() },
+    collection: { findMany: vi.fn(), create: vi.fn(), update: vi.fn(), findUnique: vi.fn(), delete: vi.fn() },
     inventory: { findMany: vi.fn() },
     inventoryMovement: { findMany: vi.fn(), create: vi.fn() },
     $transaction: vi.fn(),
@@ -56,6 +57,29 @@ describe('Admin RBAC and stock routes', () => {
   it('blocks unauthenticated access to admin products', async () => {
     const res = await request(app).get('/api/v1/admin/products');
     expect(res.status).toBe(401);
+    const collections = await request(app).get('/api/v1/admin/collections');
+    expect(collections.status).toBe(401);
+  });
+
+  it('allows an authorized manager to list and create collections', async () => {
+    const cookie = await loginAs('MANAGER');
+    prismaMock.adminUser.findUnique.mockResolvedValue({ ...baseAdmin, role: 'MANAGER' });
+    prismaMock.collection.findMany.mockResolvedValue([]);
+    const list = await request(app).get('/api/v1/admin/collections').set('Cookie', cookie);
+    expect(list.status).toBe(200);
+    expect(list.body.data.items).toEqual([]);
+
+    prismaMock.adminUser.findUnique.mockResolvedValue({ ...baseAdmin, role: 'MANAGER' });
+    prismaMock.collection.create.mockResolvedValue({ id: 'collection-1', name: 'Verão', slug: 'verao' });
+    const created = await request(app)
+      .post('/api/v1/admin/collections')
+      .set('Cookie', cookie)
+      .set('Origin', 'http://localhost:4173')
+      .send({ name: 'Verão', slug: 'verao', isActive: true, sortOrder: 0 });
+    expect(created.status).toBe(201);
+    expect(prismaMock.collection.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ name: 'Verão', slug: 'verao' }),
+    }));
   });
 
   it('blocks OPERATOR on admin panel endpoints but allows MANAGER', async () => {
@@ -117,6 +141,5 @@ describe('Admin RBAC and stock routes', () => {
     expect(res.body.error.code).toBe('INVALID_STOCK_MOVE');
   });
 });
-
 
 

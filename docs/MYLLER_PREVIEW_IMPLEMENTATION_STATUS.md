@@ -32,10 +32,13 @@ features are complete or deployed.
   used as fake shipping values.
 - Restricted new checkout orders and payment creation to PIX. CARD enum/history and
   existing payment/webhook reconciliation were not removed.
+- Added the first admin UI for product cost, cost history, collections, and physical package
+  fields. Product prices are entered in BRL and converted to integer cents in the browser.
+- Applied the requested MYLLER navy/blue/light-blue/gold palette to the existing admin shell
+  and added responsive form layout rules.
 
 ## Still incomplete
 
-- Admin product form has not yet been updated for cost/collection/physical attributes.
 - Financial dashboard, fee/expense capture, filters, reports and rankings are not built.
   Payment fee data is not presently persisted in a reliably reportable shape.
 - Public MYLLER Gallery, protected media management, upload storage, validation and

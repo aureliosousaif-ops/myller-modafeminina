@@ -59,6 +59,9 @@ function renderAdmin(admin) {
   emailEl.textContent = admin.email || '';
   const settingsBtn = document.getElementById('nav-settings');
   if (settingsBtn) settingsBtn.style.display = admin.role === 'OWNER' ? '' : 'none';
+  _canManageCosts = ['OWNER', 'ADMIN'].includes(admin.role);
+  const costField = document.getElementById('product-cost-field');
+  if (costField) costField.style.display = _canManageCosts ? '' : 'none';
 }
 
 async function loadSummary() {
@@ -209,6 +212,8 @@ let _productsCache = [];
 let _categoriesCache = [];
 let _sizesCache = [];
 let _selectedProductId = '';
+let _collectionsCache = [];
+let _canManageCosts = false;
 
 async function loadCategories() {
   const sel = document.getElementById('product-category');
@@ -223,6 +228,111 @@ async function loadCategories() {
       .map((c) => '<option value="' + escapeHtml(c.id) + '">' + escapeHtml(c.name) + '</option>')
       .join('');
   if (current) sel.value = current;
+}
+
+async function loadCollections() {
+  const { res, data } = await api('/api/v1/admin/collections');
+  if (!res.ok || !data?.success) return;
+  _collectionsCache = data.data.items || [];
+  const productSelect = document.getElementById('product-collection');
+  if (productSelect) {
+    const current = productSelect.value;
+    productSelect.innerHTML = '<option value="">Sem coleção</option>' + _collectionsCache
+      .map((collection) => `<option value="${escapeHtml(collection.id)}">${escapeHtml(collection.name)}${collection.isActive ? '' : ' (inativa)'}</option>`)
+      .join('');
+    if (current) productSelect.value = current;
+  }
+  const categorySelect = document.getElementById('collection-category');
+  if (categorySelect) {
+    const current = categorySelect.value;
+    categorySelect.innerHTML = '<option value="">Sem categoria</option>' + _categoriesCache
+      .map((category) => `<option value="${escapeHtml(category.id)}">${escapeHtml(category.name)}</option>`)
+      .join('');
+    if (current) categorySelect.value = current;
+  }
+  renderCollections();
+}
+
+function renderCollections() {
+  const loading = document.getElementById('collections-loading');
+  const wrap = document.getElementById('collections-table-wrap');
+  const tbody = document.getElementById('collections-tbody');
+  if (!loading || !wrap || !tbody) return;
+  loading.style.display = 'none';
+  wrap.style.display = _collectionsCache.length ? 'block' : 'none';
+  document.getElementById('collections-meta').textContent = `${_collectionsCache.length} coleção(ões)`;
+  tbody.innerHTML = _collectionsCache.map((collection) => `
+    <tr>
+      <td>${escapeHtml(collection.name)}</td>
+      <td>${escapeHtml(collection.slug)}</td>
+      <td>${Number(collection._count?.products ?? 0)}</td>
+      <td>${collection.isActive ? 'Ativa' : 'Inativa'}</td>
+      <td><button class="nav-item" type="button" data-edit-collection="${escapeHtml(collection.id)}">Editar</button>
+      <button class="nav-item" type="button" data-delete-collection="${escapeHtml(collection.id)}">${collection._count?.products ? 'Arquivar' : 'Excluir'}</button></td>
+    </tr>`).join('');
+  tbody.querySelectorAll('[data-edit-collection]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const collection = _collectionsCache.find((item) => item.id === button.dataset.editCollection);
+      if (!collection) return;
+      document.getElementById('collection-id').value = collection.id;
+      document.getElementById('collection-form-title').textContent = 'Editar coleção';
+      document.getElementById('collection-name').value = collection.name || '';
+      document.getElementById('collection-slug').value = collection.slug || '';
+      document.getElementById('collection-image').value = collection.imageUrl || '';
+      document.getElementById('collection-category').value = collection.categoryId || '';
+      document.getElementById('collection-active').value = String(collection.isActive);
+      document.getElementById('collection-order').value = collection.sortOrder ?? 0;
+      document.getElementById('collection-description').value = collection.description || '';
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  });
+  tbody.querySelectorAll('[data-delete-collection]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const collection = _collectionsCache.find((item) => item.id === button.dataset.deleteCollection);
+      if (!collection || !window.confirm(`Arquivar/excluir a coleção “${collection.name}”?`)) return;
+      const { res, data } = await api(`/api/v1/admin/collections/${encodeURIComponent(collection.id)}`, { method: 'DELETE' });
+      if (!res.ok || !data?.success) return showNotice(data?.error?.message || 'Falha ao remover coleção.', 'warn');
+      showNotice(data.data.archived ? 'Coleção arquivada; os produtos foram preservados.' : 'Coleção excluída.', '');
+      await loadCollections();
+    });
+  });
+}
+
+function setupCollectionForm() {
+  const form = document.getElementById('collection-form');
+  if (!form) return;
+  document.getElementById('collection-reset').addEventListener('click', () => {
+    form.reset();
+    document.getElementById('collection-id').value = '';
+    document.getElementById('collection-form-title').textContent = 'Nova coleção';
+  });
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const id = document.getElementById('collection-id').value;
+    const body = {
+      name: document.getElementById('collection-name').value.trim(),
+      slug: document.getElementById('collection-slug').value.trim(),
+      imageUrl: document.getElementById('collection-image').value.trim() || null,
+      categoryId: document.getElementById('collection-category').value || null,
+      isActive: document.getElementById('collection-active').value === 'true',
+      sortOrder: Number(document.getElementById('collection-order').value || 0),
+      description: document.getElementById('collection-description').value.trim() || null,
+    };
+    const { res, data } = await api(id ? `/api/v1/admin/collections/${encodeURIComponent(id)}` : '/api/v1/admin/collections', {
+      method: id ? 'PATCH' : 'POST', body: JSON.stringify(body),
+    });
+    const message = document.getElementById('collection-form-msg');
+    message.className = `notice ${res.ok && data?.success ? 'ok' : 'warn'}`;
+    message.textContent = res.ok && data?.success ? 'Coleção salva.' : data?.error?.message || 'Falha ao salvar coleção.';
+    message.style.display = 'block';
+    if (res.ok && data?.success) {
+      form.reset();
+      document.getElementById('collection-id').value = '';
+      document.getElementById('collection-form-title').textContent = 'Nova coleção';
+      await loadCollections();
+      await loadProducts();
+    }
+  });
 }
 
 async function loadSizes() {
@@ -320,8 +430,16 @@ function fillProductForm(p) {
   document.getElementById('product-external-key').value = p?.externalKey || '';
   document.getElementById('product-category').value = p?.categoryId || p?.category?.id || '';
   document.getElementById('product-section').value = p?.section || 'COLECAO';
-  document.getElementById('product-price-pix').value = p?.pricePixCents ?? '';
-  document.getElementById('product-price-normal').value = p?.priceNormalCents ?? '';
+  document.getElementById('product-price-pix').value = p?.pricePixCents == null ? '' : (p.pricePixCents / 100).toFixed(2);
+  document.getElementById('product-price-normal').value = p?.priceNormalCents == null ? '' : (p.priceNormalCents / 100).toFixed(2);
+  document.getElementById('product-collection').value = p?.collectionId || '';
+  document.getElementById('product-weight').value = p?.weightGrams ?? '';
+  document.getElementById('product-height').value = p?.packageHeightMm ?? '';
+  document.getElementById('product-width').value = p?.packageWidthMm ?? '';
+  document.getElementById('product-length').value = p?.packageLengthMm ?? '';
+  document.getElementById('product-cost').value = '';
+  document.getElementById('product-cost-history').textContent = '';
+  if (_canManageCosts && p?.id) loadProductCost(p.id);
   document.getElementById('product-active').value = String(p?.isActive ?? true);
   document.getElementById('product-description').value = p?.description || '';
   const imgs = (p?.images || [])
@@ -331,15 +449,26 @@ function fillProductForm(p) {
   renderVariantsForSelectedProduct();
 }
 
+async function loadProductCost(productId) {
+  const { res, data } = await api(`/api/v1/admin/products/${encodeURIComponent(productId)}/cost`);
+  if (!res.ok || !data?.success || _selectedProductId !== productId) return;
+  const cost = data.data.cost?.costCents;
+  document.getElementById('product-cost').value = cost == null ? '' : (cost / 100).toFixed(2);
+  const history = data.data.history || [];
+  document.getElementById('product-cost-history').textContent = history.length
+    ? `Últimas alterações: ${history.slice(0, 5).map((entry) => `${formatMoney(entry.costCents)} (${formatDate(entry.createdAt)})`).join(' · ')}`
+    : 'Sem histórico de custo registrado.';
+}
+
 function readProductForm() {
   const name = document.getElementById('product-name').value.trim();
   const slug = document.getElementById('product-slug').value.trim();
   const externalKey = document.getElementById('product-external-key').value.trim();
   const categoryId = document.getElementById('product-category').value;
   const section = document.getElementById('product-section').value;
-  const pricePixCents = Number(document.getElementById('product-price-pix').value);
+  const pricePixCents = Math.round(Number(document.getElementById('product-price-pix').value) * 100);
   const priceNormalRaw = document.getElementById('product-price-normal').value;
-  const priceNormalCents = priceNormalRaw === '' ? null : Number(priceNormalRaw);
+  const priceNormalCents = priceNormalRaw === '' ? null : Math.round(Number(priceNormalRaw) * 100);
   const isActive = document.getElementById('product-active').value === 'true';
   const description = document.getElementById('product-description').value.trim();
   const imagesRaw = document
@@ -356,11 +485,16 @@ function readProductForm() {
     slug,
     externalKey,
     categoryId,
+    collectionId: document.getElementById('product-collection').value || null,
     section,
     pricePixCents,
     priceNormalCents,
     isActive,
     description: description || null,
+    weightGrams: document.getElementById('product-weight').value ? Number(document.getElementById('product-weight').value) : null,
+    packageHeightMm: document.getElementById('product-height').value ? Number(document.getElementById('product-height').value) : null,
+    packageWidthMm: document.getElementById('product-width').value ? Number(document.getElementById('product-width').value) : null,
+    packageLengthMm: document.getElementById('product-length').value ? Number(document.getElementById('product-length').value) : null,
     images,
   };
 }
@@ -494,6 +628,21 @@ function setupProductForm() {
       msg.textContent = data?.error?.message || 'Falha ao salvar produto.';
       msg.style.display = 'block';
       return;
+    }
+    const savedProductId = id || data.data.product.id;
+    const costRaw = document.getElementById('product-cost').value;
+    if (_canManageCosts && costRaw !== '') {
+      const costRes = await api(`/api/v1/admin/products/${encodeURIComponent(savedProductId)}/cost`, {
+        method: 'PUT',
+        body: JSON.stringify({ costCents: Math.round(Number(costRaw) * 100) }),
+      });
+      if (!costRes.res.ok || !costRes.data?.success) {
+        msg.className = 'notice warn';
+        msg.textContent = 'Produto salvo, mas não foi possível atualizar o custo: ' + (costRes.data?.error?.message || 'erro na API.');
+        msg.style.display = 'block';
+        await Promise.all([loadProducts(), loadSummary()]);
+        return;
+      }
     }
     msg.className = 'notice ok';
     msg.textContent = id ? 'Produto atualizado com sucesso.' : 'Produto criado com sucesso.';
@@ -989,6 +1138,7 @@ function setupNav() {
   const future = document.getElementById('view-future');
   const shipping = document.getElementById('view-shipping');
   const products = document.getElementById('view-products');
+  const collections = document.getElementById('view-collections');
   const inventory = document.getElementById('view-inventory');
   const futureTitle = document.getElementById('future-title');
   const pageTitle = document.getElementById('page-title');
@@ -996,6 +1146,7 @@ function setupNav() {
     overview: 'VisÃ£o geral',
     shipping: 'Frete',
     products: 'Produtos',
+    collections: 'Coleções',
     orders: 'Pedidos',
     inventory: 'Estoque',
   };
@@ -1009,13 +1160,17 @@ function setupNav() {
       if (overview) overview.style.display = view === 'overview' ? 'block' : 'none';
       if (shipping) shipping.style.display = view === 'shipping' ? 'block' : 'none';
       if (products) products.style.display = view === 'products' ? 'block' : 'none';
+      if (collections) collections.style.display = view === 'collections' ? 'block' : 'none';
       if (inventory) inventory.style.display = view === 'inventory' ? 'block' : 'none';
       if (future) future.style.display = view === 'orders' ? 'block' : 'none';
       pageTitle.textContent = labels[view] || 'MÃ³dulo';
       if (view === 'shipping') await loadShippingOrders();
       if (view === 'products') {
-        await Promise.all([loadCategories(), loadSizes()]);
+        await Promise.all([loadCategories(), loadSizes(), loadCollections()]);
         await loadProducts();
+      }
+      if (view === 'collections') {
+        await Promise.all([loadCategories(), loadCollections()]);
       }
       if (view === 'inventory') {
         await Promise.all([loadStock(), loadMovements(), loadSummary()]);
@@ -1046,6 +1201,7 @@ logoutBtn.addEventListener('click', logout);
 setupNav();
 setupStockForm();
 setupProductForm();
+setupCollectionForm();
 setupVariantForm();
 setupPaymentSettingsForm();
 
