@@ -240,6 +240,38 @@ describe('Checkout', () => {
     expect(prismaMock.order.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'PAID', paymentStatus: 'PAID' }) }));
   });
 
+  it('records a provider refund transition and any available fee details', async () => {
+    mpVerify.mockReturnValueOnce(true);
+    mpGet.mockResolvedValueOnce({
+      id: 125, external_reference: 'o1', status: 'refunded', transaction_amount: 120,
+      currency_id: 'BRL', date_last_updated: '2026-12-12T10:00:00.000Z',
+      fee_details: [{ amount: 1.25 }],
+    });
+    prismaMock.payment.findFirst.mockResolvedValueOnce({
+      id: 'pay-refund', orderId: 'o1', amountCents: 12000, status: 'PAID',
+      expiresAt: new Date(Date.now() + 600000), metadata: {}, order: { id: 'o1' },
+    });
+    prismaMock.payment.update.mockResolvedValue({});
+    prismaMock.payment.updateMany.mockResolvedValue({ count: 1 });
+    prismaMock.orderItem.findMany.mockResolvedValue([]);
+    prismaMock.order.update.mockResolvedValue({});
+
+    const res = await request(app)
+      .post('/api/v1/payments/webhooks/mercadopago?data.id=125')
+      .set('x-signature', 'ts=1,v1=abc')
+      .set('x-request-id', 'req-refund')
+      .send({ data: { id: '125' } });
+
+    expect(res.status).toBe(200);
+    expect(prismaMock.payment.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'REFUNDED', refundedAt: new Date('2026-12-12T10:00:00.000Z') }),
+    }));
+    expect(prismaMock.payment.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ providerFeeCents: 125 }),
+    }));
+    expect(prismaMock.order.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ paymentStatus: 'REFUNDED' }) }));
+  });
+
   it('routes late approved payment to PAYMENT_REVIEW (no auto fulfillment)', async () => {
     mpVerify.mockReturnValueOnce(true);
     mpGet.mockResolvedValueOnce({ id: 124, external_reference: 'o1', status: 'approved', transaction_amount: 120, currency_id: 'BRL' });

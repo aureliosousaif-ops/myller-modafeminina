@@ -36,11 +36,19 @@ features are complete or deployed.
   fields. Product prices are entered in BRL and converted to integer cents in the browser.
 - Applied the requested MYLLER navy/blue/light-blue/gold palette to the existing admin shell
   and added responsive form layout rules.
+- Added OWNER/ADMIN-only finance summary, append-only explicit expense registration, and
+  sales-ranking APIs. Paid payments are queried by `paidAt` and refunds by `refundedAt`; retries are deduplicated
+  per order; unknown historical costs/provider fees remain explicitly incomplete.
+- Added storage for provider-reported fees and collection name/slug snapshots per order item.
+  Sales reports include product/collection rankings, period totals and daily paid-revenue
+  data; the admin UI now has date presets, financial cards, expense capture and tables.
 
 ## Still incomplete
 
-- Financial dashboard, fee/expense capture, filters, reports and rankings are not built.
-  Payment fee data is not presently persisted in a reliably reportable shape.
+- Financial APIs/UI are implemented locally but do not yet have a real-database or provider
+  integration test. Partial-refund allocation is unavailable in the current payment model.
+  Existing refunded payments have no persisted refund timestamp, so cannot be reliably
+  assigned to a refund period.
 - Public MYLLER Gallery, protected media management, upload storage, validation and
   `VER PRODUTO` linking are not built. Do not treat URL-only product images as gallery
   upload support.
@@ -53,20 +61,19 @@ features are complete or deployed.
 
 ## Migration notes
 
-Migration `20261213100000_collections_product_cost_and_shipping_dimensions` is additive.
+Migrations `20261213100000_collections_product_cost_and_shipping_dimensions` and
+`20261213110000_finance_expenses_fees_and_collection_snapshots` are additive.
 Existing products receive no collection/cost/physical values; existing order items receive
-NULL cost snapshots. Existing records are preserved. Prisma Migrate has no automatic
-rollback; a separately reviewed compensating migration would be required after application.
+NULL cost/collection snapshots, and existing payments receive NULL provider fees/refund
+timestamps. Existing records are preserved. Prisma Migrate has no automatic rollback; a separately reviewed
+compensating migration would be required after application.
 
 ## Next implementation sequence
 
-1. Finish admin product/collection screens and tests.
-2. Build financial aggregation from paid/refunded payment facts, cost snapshots and
-   explicitly recorded fees/expenses; keep missing historical cost/fee values unknown.
-3. Add reports and period filters, then verify role-based API access.
-4. Implement Gallery data/API/UI and choose a Preview-only object-storage provider before
+1. Finish phase-level tests for finance, collection CRUD and period boundaries.
+2. Implement Gallery data/API/UI and choose a Preview-only object-storage provider before
    enabling uploads.
-5. Implement Melhor Envio only after verified Sandbox credentials and real product package
+3. Implement Melhor Envio only after verified Sandbox credentials and real product package
    dimensions; never purchase labels.
-6. Complete responsive/accessibility and payment-flow regression tests.
-7. Re-confirm Preview deployment and database targets before any push/deploy or migration.
+4. Complete responsive/accessibility and payment-flow regression tests.
+5. Re-confirm Preview deployment and database targets before any push/deploy or migration.

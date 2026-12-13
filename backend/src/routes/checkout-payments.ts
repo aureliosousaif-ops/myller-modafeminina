@@ -9,6 +9,7 @@ import { resolveMercadoPagoWebhookSecret } from '../modules/payments/mp-config.j
 import { createRateLimit } from '../middlewares/rate-limit-public.js';
 import { inspectOptionalCustomer } from '../middlewares/require-customer.js';
 import { createHash } from 'node:crypto';
+import { extractProviderFeeCents } from '../modules/finance/provider-fees.js';
 
 export const checkoutPaymentsRouter = Router();
 const paymentCreateLimiter = createRateLimit({ windowMs: 60_000, max: 30, keyPrefix: 'payment-create' });
@@ -337,11 +338,14 @@ checkoutPaymentsRouter.post('/checkout/orders/:id/payments', paymentCreateLimite
 
       const mapped = mapMpStatus(mpResult.status);
       const paymentId = payment!.id;
+      const providerFeeCents = extractProviderFeeCents(mpResult.raw);
       const updated = await prisma.payment.update({
         where: { id: paymentId },
         data: {
           externalId: mpResult.externalId || null,
           status: mapped.paymentStatus,
+          ...(providerFeeCents !== null ? { providerFeeCents } : {}),
+          ...(mapped.paymentStatus === 'REFUNDED' ? { refundedAt: new Date() } : {}),
           metadata: { ...(((payment as any).metadata as any) || {}), mp: { status: mpResult.status, statusDetail: mpResult.statusDetail, qrCode: mpResult.qrCode, qrCodeBase64: mpResult.qrCodeBase64, ticketUrl: mpResult.ticketUrl } },
           paidAt: mapped.paymentStatus === 'PAID' ? new Date() : null,
         },
@@ -440,6 +444,10 @@ checkoutPaymentsRouter.post('/payments/webhooks/mercadopago', async (req, res) =
       res.status(200).json({ success: true, data: { ignored: true } });
       return;
     }
+    const providerFeeCents = extractProviderFeeCents(mpPayment);
+    if (providerFeeCents !== null) {
+      await prisma.payment.update({ where: { id: local.id }, data: { providerFeeCents } });
+    }
     if (externalRef && externalRef !== local.orderId) {
       await prisma.payment.update({ where: { id: local.id }, data: { status: 'FAILED', metadata: { ...((local.metadata as any) || {}), review: 'external_reference_mismatch', mpStatus: status } } });
       await releaseReservation(prisma, local.orderId, local.id, `release:${local.id}:ref_mismatch`).catch(() => undefined);
@@ -449,6 +457,9 @@ checkoutPaymentsRouter.post('/payments/webhooks/mercadopago', async (req, res) =
     }
     const mpAmountCents = Math.round(Number(mpPayment?.transaction_amount ?? 0) * 100);
     const mapped = mapMpStatus(status);
+    const statusDateRaw = mpPayment?.date_last_updated || mpPayment?.date_approved || mpPayment?.date_created;
+    const statusDateValue = statusDateRaw ? new Date(String(statusDateRaw)) : new Date();
+    const providerStatusAt = Number.isNaN(statusDateValue.getTime()) ? new Date() : statusDateValue;
     if (mpAmountCents !== local.amountCents || String(mpPayment?.currency_id ?? 'BRL') !== 'BRL') {
       if (mapped.paymentStatus === 'PAID') {
         // Provider approved but amount/currency mismatch: preserve evidence, do not auto-fulfill, do not release reservation.
@@ -487,8 +498,21 @@ checkoutPaymentsRouter.post('/payments/webhooks/mercadopago', async (req, res) =
     }
 
     // Conditional status transition for active pending payments.
-    if (local.status === 'PENDING') {
-      await prisma.payment.updateMany({ where: { id: local.id, status: 'PENDING' }, data: { status: mapped.paymentStatus, ...(mapped.paymentStatus === 'PAID' ? { paidAt: approvedAtValid } : {}) } });
+    if (mapped.paymentStatus === 'REFUNDED' && (local.status === 'PAID' || local.status === 'PENDING')) {
+      await prisma.payment.updateMany({
+        where: { id: local.id, status: { in: ['PAID', 'PENDING'] } },
+        data: { status: 'REFUNDED', refundedAt: providerStatusAt },
+      });
+      await prisma.payment.update({ where: { id: local.id }, data: { metadata: { ...((local.metadata as any) || {}), mpStatus: status } } }).catch(() => undefined);
+    } else if (local.status === 'PENDING') {
+      await prisma.payment.updateMany({
+        where: { id: local.id, status: 'PENDING' },
+        data: {
+          status: mapped.paymentStatus,
+          ...(mapped.paymentStatus === 'PAID' ? { paidAt: approvedAtValid } : {}),
+          ...(mapped.paymentStatus === 'REFUNDED' ? { refundedAt: providerStatusAt } : {}),
+        },
+      });
       await prisma.payment.update({ where: { id: local.id }, data: { metadata: { ...((local.metadata as any) || {}), mpStatus: status } } }).catch(() => undefined);
     } else {
       await prisma.payment.update({ where: { id: local.id }, data: { metadata: { ...((local.metadata as any) || {}), mpStatus: status } } }).catch(() => undefined);

@@ -26,6 +26,38 @@ function formatDate(iso) {
   return d.toLocaleString('pt-BR');
 }
 
+function localDateInputValue(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function applyPeriodPreset(target, preset) {
+  const fromInput = document.getElementById(`${target}-from`);
+  const toInput = document.getElementById(`${target}-to`);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  let from = new Date(today);
+  const to = new Date(today);
+  if (preset === '7d' || preset === '30d' || preset === '90d') {
+    from.setDate(from.getDate() - Number(preset.slice(0, -1)) + 1);
+  } else if (preset === 'month') {
+    from = new Date(today.getFullYear(), today.getMonth(), 1);
+  } else if (preset === 'previous-month') {
+    from = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+    to.setDate(0);
+  } else if (preset === 'custom') {
+    return;
+  }
+  fromInput.value = localDateInputValue(from);
+  toInput.value = localDateInputValue(to);
+}
+
+function getPeriodQuery(target) {
+  const from = document.getElementById(`${target}-from`).value;
+  const to = document.getElementById(`${target}-to`).value;
+  if (!from || !to || from > to) return '';
+  return `?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+}
+
 function statusClass(value) {
   return String(value || '').toLowerCase();
 }
@@ -62,6 +94,10 @@ function renderAdmin(admin) {
   _canManageCosts = ['OWNER', 'ADMIN'].includes(admin.role);
   const costField = document.getElementById('product-cost-field');
   if (costField) costField.style.display = _canManageCosts ? '' : 'none';
+  for (const id of ['nav-finance', 'nav-reports']) {
+    const button = document.getElementById(id);
+    if (button) button.style.display = _canManageCosts ? '' : 'none';
+  }
 }
 
 async function loadSummary() {
@@ -331,6 +367,132 @@ function setupCollectionForm() {
       document.getElementById('collection-form-title').textContent = 'Nova coleção';
       await loadCollections();
       await loadProducts();
+    }
+  });
+}
+
+function renderRankingRows(targetId, items) {
+  const body = document.getElementById(targetId);
+  if (!items?.length) {
+    body.innerHTML = '<tr><td colspan="6" class="muted">Nenhuma venda paga neste período.</td></tr>';
+    return;
+  }
+  body.innerHTML = items.map((item) => `
+    <tr>
+      <td>${escapeHtml(item.name)}</td>
+      <td>${Number(item.unitsSold)}</td>
+      <td>${formatMoney(item.revenueCents)}</td>
+      <td>${item.costCents == null ? 'Custo histórico indisponível' : formatMoney(item.costCents)}</td>
+      <td>${item.grossProfitCents == null ? '—' : formatMoney(item.grossProfitCents)}</td>
+      <td>${item.marginPercent == null ? '—' : `${Number(item.marginPercent).toFixed(2)}%`}</td>
+    </tr>`).join('');
+}
+
+async function loadFinance() {
+  const query = getPeriodQuery('finance');
+  if (!query) return showNotice('Informe um período válido para consultar o financeiro.', 'warn');
+  const [{ res, data }, expensesResult] = await Promise.all([
+    api(`/api/v1/admin/finance/summary${query}`),
+    api(`/api/v1/admin/finance/expenses${query}`),
+  ]);
+  if (!res.ok || !data?.success) return showNotice(data?.error?.message || 'Falha ao carregar o financeiro.', 'warn');
+  const s = data.data;
+  document.getElementById('finance-gross').textContent = formatMoney(s.grossBillingCents);
+  document.getElementById('finance-orders').textContent = String(s.paidOrderCount);
+  document.getElementById('finance-refunds').textContent = `Estornos: ${formatMoney(s.refundedCents)} (${s.refundedOrderCount})`;
+  document.getElementById('finance-units').textContent = String(s.unitsSold);
+  document.getElementById('finance-discounts').textContent = formatMoney(s.discountsCents);
+  document.getElementById('finance-net-revenue').textContent = formatMoney(s.revenueNetOfDiscountsCents);
+  document.getElementById('finance-cogs').textContent = s.costCoverageComplete ? formatMoney(s.knownCostOfGoodsCents) : 'Incompleto';
+  document.getElementById('finance-cost-coverage').textContent = s.costCoverageComplete
+    ? 'Custo histórico registrado para todos os itens'
+    : `${s.unknownCostLines} item(ns) vendido(s) sem custo histórico`;
+  document.getElementById('finance-gross-profit').textContent = s.grossProfitCents == null ? 'Indisponível' : formatMoney(s.grossProfitCents);
+  document.getElementById('finance-fees').textContent = formatMoney(s.recordedProviderFeesCents);
+  document.getElementById('finance-fee-coverage').textContent = s.feeCoverageComplete
+    ? 'Taxas reportadas pelo provedor'
+    : `${s.unknownFeePayments} pagamento(s) sem taxa informada pelo provedor`;
+  document.getElementById('finance-expenses-total').textContent = formatMoney(s.recordedExpensesCents);
+  document.getElementById('finance-net-profit').textContent = s.netProfitCents == null ? 'Indisponível' : formatMoney(s.netProfitCents);
+  document.getElementById('finance-margin').textContent = s.marginPercent == null ? 'Margem indisponível (dados incompletos)' : `Margem: ${Number(s.marginPercent).toFixed(2)}%`;
+  const expenses = expensesResult.data?.data?.items || [];
+  document.getElementById('expenses-tbody').innerHTML = expenses.length ? expenses.map((expense) => `
+    <tr><td>${escapeHtml(formatDate(expense.incurredAt))}</td><td>${escapeHtml(expense.description)}</td>
+    <td>${escapeHtml(expense.category || '—')}</td><td>${formatMoney(expense.amountCents)}</td></tr>`).join('')
+    : '<tr><td colspan="4" class="muted">Nenhuma despesa registrada neste período.</td></tr>';
+}
+
+async function loadSalesReports() {
+  const query = getPeriodQuery('reports');
+  if (!query) return showNotice('Informe um período válido para consultar os relatórios.', 'warn');
+  const { res, data } = await api(`/api/v1/admin/reports/sales${query}`);
+  if (!res.ok || !data?.success) return showNotice(data?.error?.message || 'Falha ao carregar relatórios.', 'warn');
+  const report = data.data;
+  renderRankingRows('reports-products-units', report.productsByUnits);
+  renderRankingRows('reports-products-profit', report.productsByProfit);
+  renderRankingRows('reports-collections', report.collectionsByRevenue);
+  renderRankingRows('reports-collections-profit', report.collectionsByProfit);
+  const chart = document.getElementById('reports-revenue-chart');
+  const days = report.revenueByDay || [];
+  const maximum = Math.max(1, ...days.map((day) => Number(day.revenueCents)));
+  chart.innerHTML = days.length ? days.map((day) => `
+    <div class="report-chart-row">
+      <time datetime="${escapeHtml(day.date)}">${escapeHtml(day.date)}</time>
+      <div class="report-chart-track"><span style="width:${Math.max(2, Number(day.revenueCents) / maximum * 100)}%"></span></div>
+      <strong>${formatMoney(day.revenueCents)}</strong>
+    </div>`).join('') : '<p class="empty-state">Nenhuma venda paga neste período.</p>';
+  const coverage = document.getElementById('reports-coverage');
+  coverage.style.display = report.costCoverageComplete ? 'none' : 'block';
+  coverage.textContent = report.costCoverageComplete
+    ? ''
+    : `${report.unknownCostLines} item(ns) sem custo histórico foram excluídos do ranking de lucratividade. Nenhum custo retroativo foi estimado.`;
+}
+
+function setupPeriodFilters() {
+  document.querySelectorAll('.period-preset').forEach((select) => {
+    applyPeriodPreset(select.dataset.periodTarget, select.value);
+    select.addEventListener('change', () => {
+      applyPeriodPreset(select.dataset.periodTarget, select.value);
+      if (select.value !== 'custom') {
+        if (select.dataset.periodTarget === 'finance') loadFinance();
+        else loadSalesReports();
+      }
+    });
+  });
+  for (const target of ['finance', 'reports']) {
+    document.getElementById(`${target}-from`).addEventListener('change', () => {
+      document.querySelector(`.period-preset[data-period-target="${target}"]`).value = 'custom';
+    });
+    document.getElementById(`${target}-to`).addEventListener('change', () => {
+      document.querySelector(`.period-preset[data-period-target="${target}"]`).value = 'custom';
+    });
+    document.getElementById(`${target}-apply`).addEventListener('click', () => {
+      if (target === 'finance') loadFinance();
+      else loadSalesReports();
+    });
+  }
+  document.getElementById('expense-date').value = localDateInputValue(new Date());
+  document.getElementById('expense-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const date = document.getElementById('expense-date').value;
+    const amount = Number(document.getElementById('expense-amount').value);
+    const message = document.getElementById('expense-message');
+    const { res, data } = await api('/api/v1/admin/finance/expenses', {
+      method: 'POST',
+      body: JSON.stringify({
+        description: document.getElementById('expense-description').value.trim(),
+        category: document.getElementById('expense-category').value.trim() || null,
+        amountCents: Math.round(amount * 100),
+        incurredAt: new Date(`${date}T12:00:00.000Z`).toISOString(),
+      }),
+    });
+    message.className = `notice ${res.ok && data?.success ? 'ok' : 'warn'}`;
+    message.textContent = res.ok && data?.success ? 'Despesa registrada.' : data?.error?.message || 'Falha ao registrar despesa.';
+    message.style.display = 'block';
+    if (res.ok && data?.success) {
+      document.getElementById('expense-form').reset();
+      document.getElementById('expense-date').value = localDateInputValue(new Date());
+      await loadFinance();
     }
   });
 }
@@ -1139,6 +1301,8 @@ function setupNav() {
   const shipping = document.getElementById('view-shipping');
   const products = document.getElementById('view-products');
   const collections = document.getElementById('view-collections');
+  const finance = document.getElementById('view-finance');
+  const reports = document.getElementById('view-reports');
   const inventory = document.getElementById('view-inventory');
   const futureTitle = document.getElementById('future-title');
   const pageTitle = document.getElementById('page-title');
@@ -1147,6 +1311,8 @@ function setupNav() {
     shipping: 'Frete',
     products: 'Produtos',
     collections: 'Coleções',
+    finance: 'Financeiro',
+    reports: 'Relatórios',
     orders: 'Pedidos',
     inventory: 'Estoque',
   };
@@ -1161,6 +1327,8 @@ function setupNav() {
       if (shipping) shipping.style.display = view === 'shipping' ? 'block' : 'none';
       if (products) products.style.display = view === 'products' ? 'block' : 'none';
       if (collections) collections.style.display = view === 'collections' ? 'block' : 'none';
+      if (finance) finance.style.display = view === 'finance' ? 'block' : 'none';
+      if (reports) reports.style.display = view === 'reports' ? 'block' : 'none';
       if (inventory) inventory.style.display = view === 'inventory' ? 'block' : 'none';
       if (future) future.style.display = view === 'orders' ? 'block' : 'none';
       pageTitle.textContent = labels[view] || 'MÃ³dulo';
@@ -1172,6 +1340,8 @@ function setupNav() {
       if (view === 'collections') {
         await Promise.all([loadCategories(), loadCollections()]);
       }
+      if (view === 'finance') await loadFinance();
+      if (view === 'reports') await loadSalesReports();
       if (view === 'inventory') {
         await Promise.all([loadStock(), loadMovements(), loadSummary()]);
       }
@@ -1202,6 +1372,7 @@ setupNav();
 setupStockForm();
 setupProductForm();
 setupCollectionForm();
+setupPeriodFilters();
 setupVariantForm();
 setupPaymentSettingsForm();
 

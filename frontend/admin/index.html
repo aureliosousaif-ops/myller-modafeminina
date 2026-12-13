@@ -31,6 +31,8 @@
           <button class="nav-item" data-view="products" type="button">Produtos</button>
           <button class="nav-item" data-view="collections" type="button">Coleções</button>
           <button class="nav-item" data-view="orders" type="button">Pedidos</button>
+          <button class="nav-item" data-view="finance" type="button" id="nav-finance">Financeiro</button>
+          <button class="nav-item" data-view="reports" type="button" id="nav-reports">Relatórios</button>
           <button class="nav-item" data-view="inventory" type="button">Estoque</button>
           <button class="nav-item" data-view="customers" type="button">Clientes</button>
           <button class="nav-item" data-view="settings" type="button" id="nav-settings">
@@ -353,6 +355,90 @@
               <div class="table-wrap" id="collections-table-wrap" style="display:none">
                 <table><thead><tr><th>Nome</th><th>Slug</th><th>Produtos</th><th>Status</th><th>Ações</th></tr></thead><tbody id="collections-tbody"></tbody></table>
               </div>
+            </div>
+          </section>
+          <section id="view-finance" style="display:none">
+            <div class="panel period-panel">
+              <label>Período
+                <select class="period-preset" data-period-target="finance">
+                  <option value="today">Hoje</option>
+                  <option value="7d">Últimos 7 dias</option>
+                  <option value="30d" selected>Últimos 30 dias</option>
+                  <option value="90d">Últimos 90 dias</option>
+                  <option value="month">Este mês</option>
+                  <option value="previous-month">Mês anterior</option>
+                  <option value="custom">Personalizado</option>
+                </select>
+              </label>
+              <label>De<input type="date" id="finance-from" /></label>
+              <label>Até<input type="date" id="finance-to" /></label>
+              <button class="btn btn-primary" type="button" id="finance-apply">Aplicar</button>
+            </div>
+            <div class="cards finance-cards">
+              <article class="card"><div class="card-label">Faturamento bruto</div><div class="card-value" id="finance-gross">—</div><div class="card-meta">Produtos + frete em vendas pagas</div></article>
+              <article class="card"><div class="card-label">Vendas pagas</div><div class="card-value" id="finance-orders">—</div><div class="card-meta" id="finance-refunds">Estornos: —</div></article>
+              <article class="card"><div class="card-label">Unidades vendidas</div><div class="card-value" id="finance-units">—</div></article>
+              <article class="card"><div class="card-label">Descontos</div><div class="card-value" id="finance-discounts">—</div></article>
+              <article class="card"><div class="card-label">Receita líquida</div><div class="card-value" id="finance-net-revenue">—</div></article>
+              <article class="card"><div class="card-label">Custo dos produtos</div><div class="card-value" id="finance-cogs">—</div><div class="card-meta" id="finance-cost-coverage"></div></article>
+              <article class="card"><div class="card-label">Lucro bruto</div><div class="card-value" id="finance-gross-profit">—</div></article>
+              <article class="card"><div class="card-label">Taxas conhecidas</div><div class="card-value" id="finance-fees">—</div><div class="card-meta" id="finance-fee-coverage"></div></article>
+              <article class="card"><div class="card-label">Despesas registradas</div><div class="card-value" id="finance-expenses-total">—</div></article>
+              <article class="card"><div class="card-label">Lucro líquido</div><div class="card-value" id="finance-net-profit">—</div><div class="card-meta" id="finance-margin">Margem: —</div></article>
+            </div>
+            <div class="panel" style="margin-bottom:16px">
+              <div class="panel-head"><h2>Registrar despesa</h2><span class="muted">Lançamentos explícitos; nenhum custo é presumido.</span></div>
+              <form id="expense-form" class="form-grid">
+                <label>Descrição<input id="expense-description" required maxlength="180" /></label>
+                <label>Categoria<input id="expense-category" maxlength="80" /></label>
+                <label>Valor (R$)<input id="expense-amount" type="number" min="0.01" step="0.01" required /></label>
+                <label>Data<input id="expense-date" type="date" required /></label>
+                <button class="btn btn-primary" type="submit">Registrar despesa</button>
+              </form>
+              <div id="expense-message" class="notice" style="display:none;margin:0 16px 16px"></div>
+            </div>
+            <div class="panel">
+              <div class="panel-head"><h2>Despesas lançadas no período</h2></div>
+              <div class="table-wrap"><table><thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th>Valor</th></tr></thead><tbody id="expenses-tbody"></tbody></table></div>
+            </div>
+          </section>
+          <section id="view-reports" style="display:none">
+            <div class="panel period-panel">
+              <label>Período
+                <select class="period-preset" data-period-target="reports">
+                  <option value="today">Hoje</option>
+                  <option value="7d">Últimos 7 dias</option>
+                  <option value="30d" selected>Últimos 30 dias</option>
+                  <option value="90d">Últimos 90 dias</option>
+                  <option value="month">Este mês</option>
+                  <option value="previous-month">Mês anterior</option>
+                  <option value="custom">Personalizado</option>
+                </select>
+              </label>
+              <label>De<input type="date" id="reports-from" /></label>
+              <label>Até<input type="date" id="reports-to" /></label>
+              <button class="btn btn-primary" type="button" id="reports-apply">Aplicar</button>
+            </div>
+            <p id="reports-coverage" class="notice warn" style="display:none"></p>
+            <div class="panel" style="margin-bottom:16px">
+              <div class="panel-head"><h2>Receita realizada por dia</h2><span class="muted">Somente pagamentos confirmados pelo provedor</span></div>
+              <div id="reports-revenue-chart" class="report-chart" aria-label="Gráfico de receita diária"></div>
+            </div>
+            <div class="panel" style="margin-bottom:16px">
+              <div class="panel-head"><h2>Produtos mais vendidos</h2></div>
+              <div class="table-wrap"><table><thead><tr><th>Produto</th><th>Unidades</th><th>Receita líquida</th><th>Custo histórico</th><th>Lucro bruto</th><th>Margem</th></tr></thead><tbody id="reports-products-units"></tbody></table></div>
+            </div>
+            <div class="panel" style="margin-bottom:16px">
+              <div class="panel-head"><h2>Produtos mais lucrativos</h2></div>
+              <div class="table-wrap"><table><thead><tr><th>Produto</th><th>Unidades</th><th>Receita líquida</th><th>Custo histórico</th><th>Lucro bruto</th><th>Margem</th></tr></thead><tbody id="reports-products-profit"></tbody></table></div>
+            </div>
+            <div class="panel">
+              <div class="panel-head"><h2>Desempenho das coleções</h2></div>
+              <div class="table-wrap"><table><thead><tr><th>Coleção</th><th>Unidades</th><th>Receita líquida</th><th>Custo histórico</th><th>Lucro bruto</th><th>Margem</th></tr></thead><tbody id="reports-collections"></tbody></table></div>
+            </div>
+            <div class="panel" style="margin-top:16px">
+              <div class="panel-head"><h2>Coleções mais lucrativas</h2></div>
+              <div class="table-wrap"><table><thead><tr><th>Coleção</th><th>Unidades</th><th>Receita líquida</th><th>Custo histórico</th><th>Lucro bruto</th><th>Margem</th></tr></thead><tbody id="reports-collections-profit"></tbody></table></div>
             </div>
           </section>
           <section id="view-inventory" style="display: none">

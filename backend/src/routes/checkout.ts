@@ -143,7 +143,11 @@ checkoutRouter.post('/checkout/orders', checkoutCreateLimiter, async (req, res, 
     for (const item of input.items) {
       const product = await prisma.product.findUnique({
         where: { externalKey: item.externalKey },
-        include: { variants: { include: { size: true, inventory: true } }, cost: { select: { costCents: true } } },
+        include: {
+          variants: { include: { size: true, inventory: true } },
+          cost: { select: { costCents: true } },
+          collection: { select: { name: true, slug: true } },
+        },
       });
       if (!product || !product.isActive) {
         res.status(400).json({ success: false, error: { code: 'INVALID_PRODUCT', message: `Product unavailable: ${item.externalKey}` } });
@@ -219,6 +223,8 @@ checkoutRouter.post('/checkout/orders', checkoutCreateLimiter, async (req, res, 
               sizeSnapshot: it.sizeLabel,
               unitPriceCents: unit,
               unitCostSnapshotCents: it.product.cost?.costCents ?? null,
+              collectionNameSnapshot: it.product.collection?.name ?? null,
+              collectionSlugSnapshot: it.product.collection?.slug ?? null,
               quantity: it.quantity,
               lineTotalCents: unit * it.quantity,
             };

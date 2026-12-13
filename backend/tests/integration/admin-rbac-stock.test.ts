@@ -9,6 +9,8 @@ const { prismaMock, getPrismaMock } = vi.hoisted(() => {
     adminUser: { findUnique: vi.fn(), update: vi.fn() },
     product: { findMany: vi.fn() },
     collection: { findMany: vi.fn(), create: vi.fn(), update: vi.fn(), findUnique: vi.fn(), delete: vi.fn() },
+    payment: { findMany: vi.fn() },
+    adminExpense: { findMany: vi.fn(), create: vi.fn() },
     inventory: { findMany: vi.fn() },
     inventoryMovement: { findMany: vi.fn(), create: vi.fn() },
     $transaction: vi.fn(),
@@ -98,6 +100,40 @@ describe('Admin RBAC and stock routes', () => {
       .get('/api/v1/admin/products/11111111-1111-4111-8111-111111111111/cost')
       .set('Cookie', mgrCookie);
     expect(cost.status).toBe(403);
+    prismaMock.adminUser.findUnique.mockResolvedValue({ ...baseAdmin, role: 'MANAGER' });
+    const finance = await request(app).get('/api/v1/admin/finance/summary').set('Cookie', mgrCookie);
+    expect(finance.status).toBe(403);
+    prismaMock.adminUser.findUnique.mockResolvedValue({ ...baseAdmin, role: 'MANAGER' });
+    const reports = await request(app).get('/api/v1/admin/reports/sales').set('Cookie', mgrCookie);
+    expect(reports.status).toBe(403);
+  });
+
+  it('allows OWNER to read real finance totals and record an explicit expense', async () => {
+    const cookie = await loginAs('OWNER');
+    prismaMock.adminUser.findUnique.mockResolvedValue({ ...baseAdmin, role: 'OWNER' });
+    prismaMock.payment.findMany.mockResolvedValue([]);
+    prismaMock.adminExpense.findMany.mockResolvedValue([]);
+    const summary = await request(app)
+      .get('/api/v1/admin/finance/summary?from=2026-12-01&to=2026-12-13')
+      .set('Cookie', cookie);
+    expect(summary.status).toBe(200);
+    expect(summary.body.data.paidOrderCount).toBe(0);
+    expect(summary.body.data.marginPercent).toBeNull();
+
+    prismaMock.adminUser.findUnique.mockResolvedValue({ ...baseAdmin, role: 'OWNER' });
+    prismaMock.adminExpense.create.mockResolvedValue({
+      id: 'expense-1', description: 'Embalagens', category: 'Operacional',
+      amountCents: 2500, incurredAt: new Date('2026-12-13T12:00:00Z'),
+    });
+    const expense = await request(app)
+      .post('/api/v1/admin/finance/expenses')
+      .set('Cookie', cookie)
+      .set('Origin', 'http://localhost:4173')
+      .send({ description: 'Embalagens', category: 'Operacional', amountCents: 2500, incurredAt: '2026-12-13T12:00:00.000Z' });
+    expect(expense.status).toBe(201);
+    expect(prismaMock.adminExpense.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ amountCents: 2500, createdByAdminUserId: baseAdmin.id }),
+    }));
   });
 
   it('validates stock movement payload and rejects invalid origin', async () => {
@@ -141,5 +177,4 @@ describe('Admin RBAC and stock routes', () => {
     expect(res.body.error.code).toBe('INVALID_STOCK_MOVE');
   });
 });
-
 

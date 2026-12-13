@@ -230,6 +230,7 @@ model AdminUser {
 
   inventoryMovements InventoryMovement[]
   paymentProviderConfigs PaymentProviderConfig[]
+  expenses AdminExpense[]
 
   @@index([role])
   @@index([isActive])
@@ -351,6 +352,8 @@ model OrderItem {
   colorSnapshot       String?  @map("color_snapshot")
   unitPriceCents      Int      @map("unit_price_cents")
   unitCostSnapshotCents Int?   @map("unit_cost_snapshot_cents")
+  collectionNameSnapshot String? @map("collection_name_snapshot")
+  collectionSlugSnapshot String? @map("collection_slug_snapshot")
   quantity            Int
   lineTotalCents      Int      @map("line_total_cents")
   createdAt           DateTime @default(now()) @map("created_at")
@@ -373,6 +376,7 @@ model Payment {
   method         PaymentMethod
   status         PaymentStatus @default(PENDING)
   amountCents    Int           @map("amount_cents")
+  providerFeeCents Int?        @map("provider_fee_cents")
   externalId     String?       @map("external_id")
   idempotencyKey String?       @unique @map("idempotency_key")
   /// Momento da geração da tentativa de pagamento (base do prazo de 10 minutos).
@@ -380,6 +384,7 @@ model Payment {
   /// Expiração da tentativa: generatedAt + 10 minutos (calculado pela aplicação).
   expiresAt      DateTime      @map("expires_at")
   paidAt         DateTime?     @map("paid_at")
+  refundedAt     DateTime?     @map("refunded_at")
   metadata       Json?
   createdAt      DateTime      @default(now()) @map("created_at")
   updatedAt      DateTime      @updatedAt @map("updated_at")
@@ -475,4 +480,20 @@ model PasswordResetToken {
 
   @@index([customerId, expiresAt])
   @@map("password_reset_tokens")
+}
+
+model AdminExpense {
+  id                   String   @id @default(uuid()) @db.Uuid
+  description          String
+  category             String?
+  amountCents          Int      @map("amount_cents")
+  incurredAt           DateTime @map("incurred_at")
+  createdByAdminUserId String?  @map("created_by_admin_user_id") @db.Uuid
+  createdAt            DateTime @default(now()) @map("created_at")
+
+  createdByAdmin AdminUser? @relation(fields: [createdByAdminUserId], references: [id], onDelete: SetNull)
+
+  @@index([incurredAt])
+  @@index([category, incurredAt])
+  @@map("admin_expenses")
 }
