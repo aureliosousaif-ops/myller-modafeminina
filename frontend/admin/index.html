@@ -26,7 +26,7 @@
       <aside class="sidebar" id="sidebar">
         <p class="admin-brand">MYLLER</p>
         <nav class="nav" aria-label="Menu administrativo">
-          <button class="nav-item active" data-view="overview" type="button">VisÃ£o geral</button>
+          <button class="nav-item active" data-view="overview" type="button">Visão geral</button>
           <button class="nav-item" data-view="shipping" type="button">Frete</button>
           <button class="nav-item" data-view="products" type="button">Produtos</button>
           <button class="nav-item" data-view="collections" type="button">Coleções</button>
@@ -43,7 +43,7 @@
         <div class="sidebar-foot">
           <div class="sidebar-user">
             <strong id="admin-name">Carregando...</strong>
-            <span id="admin-role">â€”</span>
+            <span id="admin-role">—</span>
           </div>
           <button class="nav-item" id="logout-btn" type="button">Sair</button>
         </div>
@@ -52,7 +52,7 @@
       <main class="main">
         <header class="topbar">
           <div>
-            <h1 id="page-title">VisÃ£o geral</h1>
+            <h1 id="page-title">Visão geral</h1>
             <p id="page-subtitle">Painel administrativo da MYLLER.</p>
           </div>
           <div class="muted" id="admin-email"></div>
@@ -65,28 +65,28 @@
             <div class="cards" id="summary-cards">
               <article class="card">
                 <div class="card-label">Total de produtos</div>
-                <div class="card-value" id="metric-total-products">â€”</div>
+                <div class="card-value" id="metric-total-products">—</div>
               </article>
               <article class="card">
                 <div class="card-label">Produtos ativos</div>
-                <div class="card-value" id="metric-active-products">â€”</div>
+                <div class="card-value" id="metric-active-products">—</div>
               </article>
               <article class="card">
                 <div class="card-label">Total de pedidos</div>
-                <div class="card-value" id="metric-total-orders">â€”</div>
+                <div class="card-value" id="metric-total-orders">—</div>
               </article>
               <article class="card">
                 <div class="card-label">Aguardando pagamento</div>
-                <div class="card-value" id="metric-pending-payment">â€”</div>
+                <div class="card-value" id="metric-pending-payment">—</div>
               </article>
               <article class="card">
                 <div class="card-label">Receita (pedidos pagos)</div>
-                <div class="card-value" id="metric-paid-revenue">â€”</div>
+                <div class="card-value" id="metric-paid-revenue">—</div>
                 <div class="card-meta">Soma de pedidos pagos (sem duplicar pagamentos)</div>
               </article>
               <article class="card">
                 <div class="card-label">Pedidos recentes (7 dias)</div>
-                <div class="card-value" id="metric-recent-count">â€”</div>
+                <div class="card-value" id="metric-recent-count">—</div>
               </article>
             </div>
 
@@ -103,7 +103,7 @@
                 <table>
                   <thead>
                     <tr>
-                      <th>CÃ³digo</th>
+                      <th>Código</th>
                       <th>Data</th>
                       <th>Canal</th>
                       <th>Status</th>
@@ -121,7 +121,7 @@
           <section id="view-shipping" style="display: none">
             <div class="panel">
               <div class="panel-head">
-                <h2>Pedidos aguardando cotaÃ§Ã£o de frete</h2>
+                <h2>Pedidos aguardando cotação de frete</h2>
                 <span class="muted" id="shipping-meta"></span>
               </div>
               <div id="shipping-loading" class="loading-state">Carregando pedidos...</div>
@@ -132,20 +132,20 @@
                 <table>
                   <thead>
                     <tr>
-                      <th>CÃ³digo</th>
+                      <th>Código</th>
                       <th>Data</th>
                       <th>Destino</th>
                       <th>Subtotal</th>
                       <th>Frete (R$)</th>
-                      <th>CotaÃ§Ã£o / aÃ§Ã£o</th>
+                      <th>Cotação / ação</th>
                     </tr>
                   </thead>
                   <tbody id="shipping-tbody"></tbody>
                 </table>
               </div>
               <p class="muted" style="margin-top: 12px; font-size: 12px">
-                Frete manual ou cotaÃ§Ã£o de teste Melhor Envio Sandbox. Origem fixa: 77750-000.
-                Nenhuma etiqueta ou contrataÃ§Ã£o Ã© realizada.
+                Frete manual ou cotação de teste Melhor Envio Sandbox. Origem fixa: 77750-000.
+                Nenhuma etiqueta ou contratação é realizada.
               </p>
             </div>
           </section>
@@ -175,7 +175,7 @@
                 <label>Coleção<select id="product-collection"><option value="">Sem coleção</option></select></label>
                 <label
                   >Seção<select id="product-section">
-                    <option value="COLECAO">COLECAO</option>
+                    <option value="COLECAO">COLEÇÃO</option>
                     <option value="DROP">DROP</option>
                   </select></label
                 >
@@ -215,7 +215,7 @@
                     rows="3"
                     maxlength="2000"
                     style="width: 100%"
-                  ></textarea>
+                ></textarea>
                 </label>
                 <label style="grid-column: 1/-1"
                   >Imagens (1 URL por linha; opcional " | alt")<textarea
@@ -223,7 +223,7 @@
                     rows="3"
                     style="width: 100%"
                     placeholder="https://.../foto.webp | Frente"
-                  ></textarea>
+                ></textarea>
                 </label>
                 <div
                   style="
@@ -243,11 +243,7 @@
                   >
                 </div>
               </form>
-              <div
-                id="product-form-msg"
-                class="notice"
-                style="display: none; margin-top: 10px"
-              ></div>
+              <div id="product-form-msg" class="notice" style="display: none; margin-top: 10px"></div>
             </div>
             <div class="panel" style="margin-bottom: 16px">
               <div class="panel-head">
@@ -276,11 +272,7 @@
                 /></label>
                 <button class="nav-item active" type="submit">Adicionar variante</button>
               </form>
-              <div
-                id="variant-form-msg"
-                class="notice"
-                style="display: none; margin-top: 10px"
-              ></div>
+              <div id="variant-form-msg" class="notice" style="display: none; margin-top: 10px"></div>
               <div
                 class="table-wrap"
                 id="variants-table-wrap"
@@ -433,11 +425,11 @@
               <div class="panel-head"><h2>Produtos mais lucrativos</h2></div>
               <div class="table-wrap"><table><thead><tr><th>Produto</th><th>Unidades</th><th>Receita líquida</th><th>Custo histórico</th><th>Lucro bruto</th><th>Margem</th></tr></thead><tbody id="reports-products-profit"></tbody></table></div>
             </div>
-            <div class="panel">
+            <div class="panel" style="margin-bottom:16px">
               <div class="panel-head"><h2>Desempenho das coleções</h2></div>
               <div class="table-wrap"><table><thead><tr><th>Coleção</th><th>Unidades</th><th>Receita líquida</th><th>Custo histórico</th><th>Lucro bruto</th><th>Margem</th></tr></thead><tbody id="reports-collections"></tbody></table></div>
             </div>
-            <div class="panel" style="margin-top:16px">
+            <div class="panel" style="margin-bottom:16px">
               <div class="panel-head"><h2>Coleções mais lucrativas</h2></div>
               <div class="table-wrap"><table><thead><tr><th>Coleção</th><th>Unidades</th><th>Receita líquida</th><th>Custo histórico</th><th>Lucro bruto</th><th>Margem</th></tr></thead><tbody id="reports-collections-profit"></tbody></table></div>
             </div>
@@ -454,7 +446,6 @@
                 <label>Produto (opcional)<select id="gallery-product"><option value="">Sem produto</option></select></label>
                 <label>Coleção (opcional)<select id="gallery-collection"><option value="">Sem coleção</option></select></label>
                 <label>Ordem<input id="gallery-position" type="number" min="0" value="0" /></label>
-                <label>Publicação<select id="gallery-published"><option value="false">Rascunho</option><option value="true">Publicado</option></select></label>
                 <button class="btn btn-primary" id="gallery-upload-button" type="submit">Enviar mídia</button>
               </form>
               <div id="gallery-message" class="notice" style="display:none;margin:0 16px 16px"></div>
@@ -723,10 +714,10 @@
 
           <section id="view-future" style="display: none">
             <div class="panel">
-              <div class="panel-head"><h2 id="future-title">MÃ³dulo</h2></div>
+              <div class="panel-head"><h2 id="future-title">Módulo</h2></div>
               <div class="empty-state">
-                Este mÃ³dulo estarÃ¡ disponÃ­vel em uma etapa futura. Nenhuma aÃ§Ã£o operacional foi
-                habilitada nesta versÃ£o.
+                Este módulo estará disponível em uma etapa futura. Nenhuma ação operacional foi
+                habilitada nesta versão.
               </div>
             </div>
           </section>

@@ -52,7 +52,7 @@ import { createOverlayController } from './modules/overlays.js';
     menuLayer: $('#menuLayer'),
   });
 
-  /* ---------- 5. HEADER, SCROLLSPY, ÂNCORAS ---------- */
+  /* ---------- 5. HEADER, SCROLLSPY, ÂNcorAS ---------- */
   const header = $('#header');
   const navLinks = $$('[data-nav]');
   let spyCurrent = 'home',
@@ -409,7 +409,7 @@ import { createOverlayController } from './modules/overlays.js';
         </div>
       </div>
       <button type="button" class="remove" data-cart="remove" aria-label="Remover ${esc(p.name)} tamanho ${esc(i.size)} da sacola"><svg class="ico" aria-hidden="true"><use href="#i-trash"/></svg></button>
-    </li>`;
+  </li>`;
         })
         .join('') +
       '</ul>';

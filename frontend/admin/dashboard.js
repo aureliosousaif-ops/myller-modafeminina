@@ -13,14 +13,14 @@ function showNotice(message, kind = '') {
 }
 
 function formatMoney(cents, currency = 'BRL') {
-  if (cents === null || cents === undefined || Number.isNaN(Number(cents))) return 'â€”';
+  if (cents === null || cents === undefined || Number.isNaN(Number(cents))) return '—';
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency }).format(
     Number(cents) / 100,
   );
 }
 
 function formatDate(iso) {
-  if (!iso) return 'â€”';
+  if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return 'â€”';
   return d.toLocaleString('pt-BR');
@@ -105,7 +105,7 @@ function renderAdmin(admin) {
 async function loadSummary() {
   const { res, data } = await api('/api/v1/admin/dashboard/summary');
   if (!res.ok || !data?.success) {
-    const msg = data?.error?.message || 'NÃ£o foi possÃ­vel carregar os indicadores.';
+    const msg = data?.error?.message || 'Não foi possível carregar os indicadores.';
     showNotice(msg, 'warn');
     return;
   }
@@ -135,10 +135,10 @@ async function loadRecentOrders() {
   const { res, data } = await api('/api/v1/admin/dashboard/recent-orders?page=1&pageSize=10');
   loading.style.display = 'none';
   if (!res.ok || !data?.success) {
-    const msg = data?.error?.message || 'NÃ£o foi possÃ­vel carregar os pedidos.';
+    const msg = data?.error?.message || 'Não foi possível carregar os pedidos.';
     showNotice(msg, 'warn');
     empty.style.display = 'block';
-    empty.textContent = 'NÃ£o foi possÃ­vel carregar os pedidos no momento.';
+    empty.textContent = 'Não foi possível carregar os pedidos no momento.';
     return;
   }
 
@@ -189,7 +189,7 @@ async function loadShippingOrders() {
   loading.style.display = 'none';
   if (!res.ok || !data?.success) {
     showNotice(
-      data?.error?.message || 'NÃ£o foi possÃ­vel carregar pedidos aguardando frete.',
+      data?.error?.message || 'Não foi possível carregar pedidos aguardando frete.',
       'warn',
     );
     empty.style.display = 'block';
@@ -896,7 +896,7 @@ async function loadProducts() {
       '</td><td>' +
       escapeHtml(formatMoney(p.pricePixCents, 'BRL')) +
       '</td><td>' +
-      (p.isActive ? 'Sim' : 'NÃ£o') +
+      (p.isActive ? 'Sim' : 'Não') +
       '</td><td>' +
       stockTxt +
       '</td><td><div style="display:flex;gap:6px;flex-wrap:wrap;"><button class="nav-item" data-edit-product="' +
@@ -965,7 +965,7 @@ function setupProductForm() {
       body.pricePixCents < 0
     ) {
       msg.className = 'notice warn';
-      msg.textContent = 'Preencha os campos obrigatÃ³rios corretamente.';
+      msg.textContent = 'Preencha os campos obrigatórios corretamente.';
       msg.style.display = 'block';
       return;
     }
