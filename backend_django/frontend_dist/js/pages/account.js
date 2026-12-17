@@ -1,0 +1,204 @@
+const API = '';
+
+async function api(path, opts = {}) {
+  const res = await fetch(API + path, {
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    ...opts,
+  });
+  const data = await res.json().catch(() => null);
+  return { res, data };
+}
+
+function showMsg(id, text, ok = false) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.style.display = text ? 'block' : 'none';
+  el.style.background = ok ? 'rgba(40,92,128,.18)' : 'rgba(180,60,60,.15)';
+  el.style.border = '1px solid ' + (ok ? 'rgba(168,213,234,.25)' : 'rgba(255,120,120,.25)');
+  el.style.color = '#DCE8EF';
+  el.style.padding = '10px 12px';
+  el.style.borderRadius = '10px';
+  el.style.margin = '10px 0';
+  el.textContent = text || '';
+}
+
+function togglePass(btnId, inputId) {
+  const btn = document.getElementById(btnId);
+  const inp = document.getElementById(inputId);
+  if (!btn || !inp) return;
+  btn.addEventListener('click', () => {
+    inp.type = inp.type === 'password' ? 'text' : 'password';
+    btn.textContent = inp.type === 'password' ? 'Mostrar' : 'Ocultar';
+  });
+}
+
+async function requireCustomer(redirect = '/conta/login/') {
+  const { res, data } = await api('/api/v1/store/auth/me');
+  if (!res.ok || !data?.success) {
+    window.location.replace(redirect);
+    return null;
+  }
+  return data.data.customer;
+}
+
+function fmtMoney(c) {
+  return (Number(c || 0) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+function fmtDate(v) {
+  if (!v) return '-';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? '-' : d.toLocaleString('pt-BR');
+}
+
+async function initLogin() {
+  const form = document.getElementById('loginForm');
+  if (!form) return;
+  togglePass('togglePass', 'password');
+  const next = new URLSearchParams(location.search).get('next') || '/conta/';
+  const me = await api('/api/v1/store/auth/me');
+  if (me.res.ok && me.data?.success) { location.replace(next); return; }
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    showMsg('msg', '');
+    const email = document.getElementById('email').value.trim();
+    const password = document.getElementById('password').value;
+    if (!email || !password) { showMsg('msg', 'Informe e-mail e senha.'); return; }
+    const { res, data } = await api('/api/v1/store/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
+    if (!res.ok || !data?.success) { showMsg('msg', data?.error?.message || 'Não foi possível entrar.'); return; }
+    location.replace(next);
+  });
+}
+
+async function initRegister() {
+  const form = document.getElementById('registerForm');
+  if (!form) return;
+  togglePass('togglePass', 'password');
+  togglePass('togglePass2', 'confirmPassword');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    showMsg('msg', '');
+    const fullName = document.getElementById('fullName').value.trim();
+    const email = document.getElementById('email').value.trim();
+    const password = document.getElementById('password').value;
+    const confirmPassword = document.getElementById('confirmPassword').value;
+    if (password !== confirmPassword) { showMsg('msg', 'A confirmação de senha não confere.'); return; }
+    if (password.length < 8) { showMsg('msg', 'A senha deve ter no mínimo 8 caracteres.'); return; }
+    const { res, data } = await api('/api/v1/store/auth/register', { method: 'POST', body: JSON.stringify({ fullName, email, password, confirmPassword }) });
+    if (!res.ok || !data?.success) { showMsg('msg', data?.error?.message || 'Não foi possível criar a conta.'); return; }
+    showMsg('msg', 'Conta criada com sucesso. Redirecionando...', true);
+    setTimeout(() => location.replace('/conta/'), 700);
+  });
+}
+
+async function initProfile() {
+  const wrap = document.getElementById('profileWrap');
+  if (!wrap) return;
+  const customer = await requireCustomer();
+  if (!customer) return;
+  document.getElementById('fullName').value = customer.fullName || '';
+  document.getElementById('email').value = customer.email || '';
+  document.getElementById('phone').value = customer.phone || '';
+  document.getElementById('helloName').textContent = customer.fullName || 'Cliente';
+  togglePass('toggleCur', 'currentPassword');
+  togglePass('toggleNew', 'newPassword');
+  togglePass('toggleNew2', 'confirmNewPassword');
+
+  document.getElementById('profileForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    showMsg('msg', '');
+    const body = { fullName: document.getElementById('fullName').value.trim(), email: document.getElementById('email').value.trim(), phone: document.getElementById('phone').value.trim() };
+    const { res, data } = await api('/api/v1/store/auth/profile', { method: 'PATCH', body: JSON.stringify(body) });
+    showMsg('msg', res.ok && data?.success ? 'Dados atualizados.' : (data?.error?.message || 'Erro ao salvar.'), !!(res.ok && data?.success));
+  });
+
+  document.getElementById('passwordForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    showMsg('msgPass', '');
+    const body = { currentPassword: document.getElementById('currentPassword').value, newPassword: document.getElementById('newPassword').value, confirmPassword: document.getElementById('confirmNewPassword').value };
+    const { res, data } = await api('/api/v1/store/auth/password', { method: 'POST', body: JSON.stringify(body) });
+    showMsg('msgPass', res.ok && data?.success ? 'Senha alterada.' : (data?.error?.message || 'Erro ao alterar senha.'), !!(res.ok && data?.success));
+    if (res.ok && data?.success) e.target.reset();
+  });
+
+  document.getElementById('logoutBtn')?.addEventListener('click', async () => {
+    await api('/api/v1/store/auth/logout', { method: 'POST', body: '{}' });
+    location.replace('/');
+  });
+}
+
+async function initOrders() {
+  const list = document.getElementById('ordersList');
+  if (!list) return;
+  const customer = await requireCustomer();
+  if (!customer) return;
+  const { res, data } = await api('/api/v1/store/me/orders');
+  if (!res.ok || !data?.success) { list.innerHTML = '<p class="checkout-muted">Não foi possível carregar seus pedidos.</p>'; return; }
+  const items = data.data.items || [];
+  if (!items.length) { list.innerHTML = '<p class="checkout-muted">Você ainda não tem pedidos.</p>'; return; }
+  list.innerHTML = items.map((o) => `<article class="account-card"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><div><strong>Pedido ${o.code || o.id.slice(0, 8)}</strong><div class="checkout-muted">${fmtDate(o.createdAt)}</div></div><div style="text-align:right"><div><strong>${fmtMoney(o.totalCents)}</strong></div><div class="checkout-muted">${o.status} / ${o.paymentStatus}</div></div></div><details style="margin-top:10px"><summary style="cursor:pointer;color:#A8D5EA">Ver detalhes</summary><div data-order-detail="${o.id}" style="margin-top:10px" class="checkout-muted">Carregando...</div></details></article>`).join('');
+  list.querySelectorAll('details').forEach((d) => {
+    d.addEventListener('toggle', async () => {
+      if (!d.open) return;
+      const box = d.querySelector('[data-order-detail]');
+      const id = box?.dataset.orderDetail;
+      if (!id || box.dataset.loaded) return;
+      const r = await api(`/api/v1/store/me/orders/${id}`);
+      if (!r.res.ok || !r.data?.success) { box.textContent = 'Erro ao carregar detalhe.'; return; }
+      const ord = r.data.data.order;
+      box.dataset.loaded = '1';
+      box.innerHTML = `<div class="checkout-muted">Pagamento: ${ord.paymentMethod} | Subtotal: ${fmtMoney(ord.subtotalCents)} | Frete: ${fmtMoney(ord.shippingCents)} | Desconto: ${fmtMoney(ord.discountCents)}</div><div style="margin-top:8px">${(ord.items || []).map((it) => `<div style="padding:6px 0;border-bottom:1px solid rgba(168,213,234,.08)">${it.productName || 'Produto'} (${it.size || '-'}) x${it.quantity} — ${fmtMoney(it.lineTotalCents)}</div>`).join('')}</div>`;
+    });
+  });
+}
+
+async function initAddresses() {
+  const wrap = document.getElementById('addressesWrap');
+  if (!wrap) return;
+  const customer = await requireCustomer();
+  if (!customer) return;
+  const list = document.getElementById('addressList');
+  async function load() {
+    const { res, data } = await api('/api/v1/store/me/addresses');
+    if (!res.ok || !data?.success) { list.innerHTML = '<p class="checkout-muted">Erro ao carregar endereços.</p>'; return; }
+    const items = data.data.items || [];
+    list.innerHTML = items.length ? items.map((a) => `<article class="account-card"><div style="display:flex;justify-content:space-between;gap:10px"><div><strong>${a.label || 'Endereço'}</strong> ${a.isDefault ? '<span style="color:#D5B85A">(padrão)</span>' : ''}<div class="checkout-muted">${a.street || ''}, ${a.number || ''} ${a.complement || ''}<br>${a.district || ''} - ${a.city || ''}/${a.state || ''} • CEP ${a.cep || ''}</div></div><div style="display:flex;gap:8px;align-items:flex-start"><button class="btn btn--ghost" data-del-address="${a.id}">Excluir</button></div></div></article>`).join('') : '<p class="checkout-muted">Nenhum endereço cadastrado.</p>';
+    list.querySelectorAll('[data-del-address]').forEach((btn) => btn.addEventListener('click', async () => {
+      if (!confirm('Excluir este endereço?')) return;
+      const r = await api(`/api/v1/store/me/addresses/${btn.dataset.delAddress}`, { method: 'DELETE' });
+      if (!r.res.ok || !r.data?.success) { showMsg('msgAddr', r.data?.error?.message || 'Erro ao excluir.'); return; }
+      load();
+    }));
+  }
+  document.getElementById('addressForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    showMsg('msgAddr', '');
+    const body = {
+      label: document.getElementById('label').value,
+      recipientName: document.getElementById('recipientName').value,
+      phone: document.getElementById('addrPhone').value,
+      cep: document.getElementById('cep').value,
+      street: document.getElementById('street').value,
+      number: document.getElementById('number').value,
+      complement: document.getElementById('complement').value,
+      district: document.getElementById('district').value,
+      city: document.getElementById('city').value,
+      state: document.getElementById('state').value,
+      isDefault: document.getElementById('isDefault').checked,
+    };
+    const { res, data } = await api('/api/v1/store/me/addresses', { method: 'POST', body: JSON.stringify(body) });
+    if (!res.ok || !data?.success) { showMsg('msgAddr', data?.error?.message || 'Erro ao salvar endereço.'); return; }
+    e.target.reset();
+    showMsg('msgAddr', 'Endereço salvo.', true);
+    load();
+  });
+  load();
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  initLogin();
+  initRegister();
+  initProfile();
+  initOrders();
+  initAddresses();
+});

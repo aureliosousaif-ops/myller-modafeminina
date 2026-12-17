@@ -37,19 +37,19 @@ describe('CMS routes (unit)', () => {
 
   it('upserts settings', async () => {
     prismaMock.siteSetting.upsert.mockResolvedValue({ key: 'default', brandName: 'MYLLER' });
-    const res = await request(makeApp()).put('/api/v1/admin/cms/settings').send({ brandName: 'MYLLER' });
+    const res = await request(makeApp()).put('/api/v1/admin/cms/settings').set('sec-fetch-site','same-origin').send({ brandName: 'MYLLER' });
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
   });
 
   it('creates banner', async () => {
     prismaMock.homeBanner.create.mockResolvedValue({ id: 'b1', imageUrl: '/img.jpg', isActive: true });
-    const res = await request(makeApp()).post('/api/v1/admin/cms/banners').send({ imageUrl: '/img.jpg', title: 'Hero' });
+    const res = await request(makeApp()).post('/api/v1/admin/cms/banners').set('sec-fetch-site','same-origin').send({ imageUrl: '/img.jpg', title: 'Hero' });
     expect(res.status).toBe(201);
   });
 
   it('rejects banner without imageUrl', async () => {
-    const res = await request(makeApp()).post('/api/v1/admin/cms/banners').send({ title: 'x' });
+    const res = await request(makeApp()).post('/api/v1/admin/cms/banners').set('sec-fetch-site','same-origin').send({ title: 'x' });
     expect(res.status).toBe(400);
   });
 });

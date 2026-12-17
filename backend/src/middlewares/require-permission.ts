@@ -21,7 +21,8 @@ type PermissionKey =
   | "orders:update"
   | "customers:read"
   | "categories:read"
-  | "categories:write";
+  | "categories:write"
+  | "payments:read";
 
 // Tipo para o mapeamento de permissões: uma chave -> conjunto de roles permitidas.
 type PermissionMap = Record<PermissionKey, AdminRole[]>;
@@ -48,6 +49,7 @@ const permissionMap: PermissionMap = {
   "customers:read": ["ADMIN", "MANAGER", "OPERATOR"],
   "categories:read": ["ADMIN", "MANAGER", "OPERATOR"],
   "categories:write": ["ADMIN", "MANAGER"],
+  "payments:read": ["ADMIN", "MANAGER", "OPERATOR"],
 };
 
 // Verifica se o role do admin tem permissão para a chave dada.

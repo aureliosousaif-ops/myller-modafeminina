@@ -449,3 +449,11 @@
   transform: translate(-50%, 0);
   transition-delay: 0s;
 }
+
+
+/* Account menu */
+.account-menu{position:relative}
+.account-menu__dropdown{position:absolute;right:0;top:calc(100% + 10px);min-width:190px;background:#0B1017;border:1px solid rgba(168,213,234,.18);border-radius:12px;padding:8px;box-shadow:0 12px 30px rgba(0,0,0,.35);z-index:80}
+.account-menu__dropdown[hidden]{display:none !important}
+.account-menu__dropdown a,.account-menu__logout{display:block;width:100%;padding:10px 12px;border-radius:8px;color:#DCE8EF;text-decoration:none;background:transparent;border:0;text-align:left;font:inherit;cursor:pointer}
+.account-menu__dropdown a:hover,.account-menu__logout:hover{background:rgba(168,213,234,.10);color:#A8D5EA}

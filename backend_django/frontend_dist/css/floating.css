@@ -1,0 +1,131 @@
+/* ---------- 6. FLUTUANTES ---------- */
+.float-stack {
+  position: fixed;
+  right: 20px;
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.float-btn {
+  position: relative;
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  color: var(--on-brand);
+  box-shadow:
+    0 6px 16px rgba(0, 0, 0, 0.2),
+    0 2px 4px rgba(0, 0, 0, 0.12);
+  transition:
+    transform 0.5s var(--ease),
+    box-shadow 0.5s var(--ease);
+  animation: pop 0.9s var(--ease) backwards;
+  animation-delay: calc(var(--i) * 160ms + 700ms);
+}
+.float-btn svg {
+  width: 24px;
+  height: 24px;
+}
+.float-btn--ig {
+  background: linear-gradient(
+    45deg,
+    #feda75 0%,
+    #fa7e1e 25%,
+    #d62976 50%,
+    #962fbf 75%,
+    #4f5bd5 100%
+  );
+}
+.float-btn--wa {
+  background: #25d366;
+}
+.float-btn--tt {
+  background: #000;
+}
+.float-btn .tip {
+  position: absolute;
+  right: calc(100% + 12px);
+  top: 50%;
+  transform: translate(8px, -50%);
+  background: var(--ink);
+  color: var(--on-brand);
+  font-size: 0.78rem;
+  padding: 6px 12px;
+  border-radius: 8px;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.4s var(--ease),
+    transform 0.5s var(--ease);
+}
+@media (hover: hover) {
+  .float-btn:hover {
+    transform: scale(1.1) translateY(-3px);
+    box-shadow:
+      0 14px 28px rgba(0, 0, 0, 0.3),
+      0 4px 8px rgba(0, 0, 0, 0.16);
+  }
+  .float-btn:hover .tip {
+    opacity: 1;
+    transform: translate(0, -50%);
+  }
+}
+.float-btn:focus-visible {
+  transform: scale(1.1) translateY(-3px);
+}
+.float-btn:focus-visible .tip {
+  opacity: 1;
+  transform: translate(0, -50%);
+}
+.float-btn:active {
+  transform: scale(0.96);
+}
+@media (min-width: 700px) {
+  .float-btn {
+    width: 52px;
+    height: 52px;
+  }
+  .float-btn svg {
+    width: 26px;
+    height: 26px;
+  }
+}
+
+.to-top {
+  position: fixed;
+  left: 20px;
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  z-index: 90;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--blue);
+  color: var(--on-brand);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 10px 24px rgba(40, 92, 128, 0.35);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(18px);
+  pointer-events: none;
+  transition:
+    opacity 0.6s var(--ease),
+    transform 0.7s var(--ease),
+    visibility 0s linear 0.7s;
+}
+.to-top.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  pointer-events: auto;
+  transition-delay: 0s;
+}
+@media (hover: hover) {
+  .to-top.is-visible:hover {
+    transform: translateY(-4px);
+  }
+}

@@ -1,73 +1,79 @@
-# MYLLER Backend (Etapa 1 — Fundação / Preparação Neon)
+# MYLLER Backend (Fundacao / Preparacao Supabase)
 
 ## Objetivo
 
-Este diretório contém o **backend independente** da MYLLER (loja de roupas). O backend expõe uma API REST (`/api/v1`) preservando o frontend atual (hospedado separadamente na Vercel).
+Este diretorio contem o **backend independente** da MYLLER (loja de roupas). O backend expoe uma API REST (`/api/v1`) preservando o frontend atual.
 
-> **Status:** Etapa 1 concluída (fundação). Prisma 7 configurado, Express zero-config para Vercel, endpoint de saúde e testes básicos. **Não há** conexão real com banco, migrations, seed, autenticação ou regras comerciais.
+> **Status:** Prisma 7 configurado, Express zero-config para Vercel, endpoint de saude e testes basicos. Nao ha conexao real com banco validada nesta etapa; migrations/seed/alteracoes de dados exigem autorizacao.
 
 ## Tecnologias
 
 - **Runtime:** Node.js (>= 20)
 - **Linguagem:** TypeScript (`strict`)
 - **Framework HTTP:** Express
-- **Banco de dados (planejado):** PostgreSQL Neon (integração Vercel-Managed)
+- **Banco de dados:** PostgreSQL (Supabase) — projeto existente `mdppztrdnnsomjrkfyev` (PostgreSQL 17, regiao us-east-2)
 - **ORM:** Prisma 7 (`prisma-client` + `@prisma/adapter-pg`)
-- **Validação:** Zod
-- **Segurança base:** Helmet + CORS configurável
+- **Validacao:** Zod
+- **Seguranca base:** Helmet + CORS configuravel
 - **API:** REST versionada em `/api/v1`
 - **Hospedagem planejada:** Vercel (projeto Vercel independente, Root Directory = `backend/`)
 
-## Organização
+## Organizacao
 
 ```text
 backend/
-  prisma/schema.prisma      # schema base (sem modelos comerciais)
+  prisma/schema.prisma      # schema Prisma
   prisma.config.ts          # config Prisma 7 (datasource URL por env)
   src/
     app.ts                  # app Express (default export; zero-config Vercel)
     server.ts               # entrada local (listen)
-    config/env.ts           # validação de ambiente (Zod)
-    database/prisma.ts      # Prisma Client lazy (sem conexão no boot)
-    middlewares/            # 404 + error handler
-    routes/health.ts        # GET /api/v1/health
-    generated/prisma/       # gerado pelo prisma generate (não versionar)
-  docs/
-  tests/integration/
+    config/env.ts           # validacao de ambiente (Zod)
+    database/prisma.ts      # Prisma Client lazy (sem conexao no boot)
+    middlewares/            # 404 + error handler + auth/rate limit
+    routes/                 # rotas API/admin/checkout
+    modules/                # integracoes (ex.: pagamentos)
+    generated/prisma/       # gerado pelo prisma generate (nao versionar)
+  tests/
 ```
 
-Arquitetura: `Route -> Middleware -> Controller -> Service -> Repository -> Prisma -> PostgreSQL`.
+Arquitetura: `Route -> Middleware -> Controller/Handler -> Service/Repo -> Prisma -> PostgreSQL`.
 
-## Diferença entre frontend e backend
+## Diferenca entre frontend e backend
 
-- **Frontend (raiz do repo):** vitrine estática existente (`index.html`, `css/`, `js/`, `assets/`), já hospedada na Vercel. Não foi alterado.
-- **Backend (`backend/`):** aplicação separada, com dependências e execução próprias.
+- **Frontend (`frontend/`):** vitrine/admin estaticos.
+- **Backend (`backend/`):** aplicacao separada, com dependencias e execucao proprias.
 
-## Configuração de ambiente
+## Configuracao de ambiente
 
-1. Copiar `backend/.env.example` para `backend/.env` (local, não versionado).
-2. Definir `CORS_ORIGIN` com as origens do frontend (separadas por vírgula).
-3. `DATABASE_URL` / `DATABASE_URL_UNPOOLED` ficam vazias por enquanto (endpoint `/health` não depende de banco). Serão preenchidas pela integração Neon/Vercel ou manualmente no ambiente local.
+1. Copiar `backend/.env.example` para `backend/.env` (local, nao versionado).
+2. Definir `CORS_ORIGIN` com as origens do frontend (separadas por virgula).
+3. Configurar variaveis de banco Supabase conforme abaixo.
 
-**Regras:** não versionar `.env`; não colocar credenciais reais em arquivos versionados; não usar `origin: *` em produção.
+**Regras:** nao versionar `.env`; nao colocar credenciais reais em arquivos versionados; nao usar `origin: *` em producao.
 
-## Preparação Neon + Vercel (sem executar agora)
+## Supabase + Vercel (infraestrutura)
 
-### Modelo recomendado
-- **Integração:** Vercel-Managed Neon Integration (Marketplace) no projeto Vercel do **backend** (projeto separado, não o frontend).
-- O Neon injeta variáveis no projeto Vercel (ex.: `DATABASE_URL` pooled, `DATABASE_URL_UNPOOLED` direta, `PG*`).
+### Projeto de destino
+- **Supabase:** projeto existente `mdppztrdnnsomjrkfyev` (PostgreSQL 17, us-east-2).
+- **Importante:** este projeto Supabase sera **compartilhado com a producao**. Nao executar migrations/SQL de escrita sem confirmacao explicita da conexao correta e autorizacao.
 
-### Variáveis e uso
-- `DATABASE_URL` (pooled): usada pelo app em runtime (`backend/src/config/env.ts` -> `backend/src/database/prisma.ts` / adapter `pg`).
-- `DATABASE_URL_UNPOOLED` (direta): preferida pelo Prisma CLI (`backend/prisma.config.ts`) para migrations/introspecção quando autorizado. Fallback: `DIRECT_URL` -> `DATABASE_URL`.
+### Variaveis de conexao (uso)
+- `DATABASE_URL` (**runtime**): conexao usada pela API em runtime (`backend/src/database/prisma.ts`, adapter `pg`). Em serverless/Vercel, usar a conexao pooler do Supabase (Supavisor) apropriada para runtime Prisma/serverless, conforme painel do Supabase.
+- `DATABASE_URL_UNPOOLED` (**migrations/CLI**): conexao **direta** PostgreSQL (porta direta), preferida pelo Prisma CLI (`backend/prisma.config.ts`) para migrations/introspeccao. 
+- `DIRECT_URL` (opcional): fallback aceito pelo `prisma.config.ts`.
 
-### Passos manuais (dependem de ação no painel)
-1. No Vercel, abrir o projeto **backend** da MYLLER (Root Directory `backend/`), não o projeto do frontend.
-2. Instalar/integrar Neon pelo Marketplace (Vercel-Managed Integration) nesse projeto.
-3. Na conexão do projeto, selecionar os ambientes que devem receber variáveis (Preview/Production; Development se quiser `vercel env pull`).
-4. Confirmar no Vercel que `DATABASE_URL` e `DATABASE_URL_UNPOOLED` foram criadas para o projeto backend.
-5. Não copiar credenciais para arquivos versionados. Para desenvolvimento local, usar `.env` local (gitignored) ou mecanismo seguro de pull de env.
-6. Somente após autorização: configurar schema comercial e executar migrations.
+Selecao no Prisma CLI (`backend/prisma.config.ts`): `DATABASE_URL_UNPOOLED ?? DIRECT_URL ?? DATABASE_URL ?? ''`.
+
+### Direta vs pooler
+- **Direta (migrations):** necessaria para `prisma migrate deploy/dev` e operacoes de schema. Deve ser confirmada antes de qualquer migration.
+- **Pooler (runtime):** indicada para ambiente serverless. Usar configuracao recomendada pelo Supabase para Prisma/Postgres; nao assumir parametros nao validados.
+
+### Passos manuais (painel) — sem executar automaticamente
+1. No Supabase (Project Settings > Database), obter as strings de conexao (pooler/runtime e direta).
+2. Na Vercel (projeto `myller-modafeminina`), configurar variaveis de ambiente para Preview/Production conforme necessario (`DATABASE_URL`, `DATABASE_URL_UNPOOLED`/`DIRECT_URL`, `CORS_ORIGIN`, `ADMIN_SESSION_SECRET`, `MP_*`, `CRON_SECRET`, `BLOB_READ_WRITE_TOKEN`).
+3. Confirmar que `MP_ENVIRONMENT=sandbox` durante testes.
+4. Antes de migrations: confirmar que a conexao aponta para o projeto Supabase correto e ambiente pretendido.
+5. Nao copiar credenciais para arquivos versionados.
 
 ## Como executar localmente
 
@@ -82,33 +88,30 @@ npm run dev
 - API local: `http://localhost:3333`
 - Healthcheck: `GET http://localhost:3333/api/v1/health`
 
-Scripts úteis:
+Scripts uteis:
 
 ```bash
 npm run typecheck   # TypeScript (sem emitir)
 npm run build       # prisma generate + tsc
 npm test            # testes (Vitest + Supertest)
-npm start           # executa dist/server.js (após build)
+npm start           # executa dist/server.js (apos build)
 ```
 
-## Execução na Vercel (planejado)
+## Execucao na Vercel
 
-- Projeto Vercel **separado** para backend, Root Directory = `backend/`.
-- Framework: detecção automática (Express zero-config). Entrypoint: `src/app.ts` (default export).
-- Não alterar `vercel.json` da raiz do repositório (frontend).
-- Definir variáveis de ambiente no projeto backend (`NODE_ENV`, `CORS_ORIGIN`, e variáveis Neon injetadas pela integração).
+- Projeto Vercel: `myller-modafeminina` (monorepo com services).
+- `vercel.json` na raiz define frontend/backend.
+- Nao alterar variaveis de producao sem autorizacao.
 
-## Limitações atuais
+## Limitacoes / pendencias
 
-- Sem conexão real com PostgreSQL / Neon.
-- Sem migrations e sem modelos comerciais no Prisma.
-- Sem autenticação, CRUD comercial, pagamentos, checkout.
-- Sem deploy.
-- `DATABASE_URL` é opcional para permitir healthcheck sem banco.
+- Conexao Supabase real deve ser confirmada antes de qualquer operacao de banco.
+- Migrations exigem conexao direta confirmada e autorizacao explicita.
+- Mercado Pago deve permanecer em Sandbox durante testes.
+- Validar runtime Vercel (empacotamento ESM/deps) antes de publicar.
 
-## Pendências para Etapa 2 (aguardando autorização)
+## Pendencias (aguardando autorizacao)
 
-- Conectar PostgreSQL (Neon via integração Vercel, ação manual no painel).
-- Definir `schema.prisma` com modelagem comercial.
-- Executar migrations/seed (somente quando autorizado).
-- Implementar módulos de domínio.
+- Confirmar conexao Supabase (somente leitura/metadados) na sessao.
+- Aplicar/validar migrations no banco correto quando autorizado.
+- Validar deploy Preview/Production.

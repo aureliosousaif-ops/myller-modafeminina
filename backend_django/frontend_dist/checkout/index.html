@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Checkout | MYLLER</title>
+    <meta name="robots" content="noindex,nofollow" />
+    <link rel="icon" href="/assets/brand/myller-mark-transparent.png" type="image/png" />
+    <link rel="stylesheet" href="/css/fonts.css" />
+    <link rel="stylesheet" href="/css/main.css" />
+    <link rel="stylesheet" href="/css/checkout.css" />
+    <script src="https://sdk.mercadopago.com/js/v2"></script>
+  </head>
+  <body class="checkout-page">
+    <header class="checkout-header">
+      <a class="checkout-brand" href="/" aria-label="Voltar para a loja">MYLLER</a>
+      <p class="checkout-badge">Checkout seguro • Sandbox</p>
+    </header>
+
+    <main class="checkout-main">
+      <div class="checkout-grid">
+        <section class="checkout-card">
+          <h1>Finalizar pedido</h1>
+          <p class="checkout-muted">Revise seus itens, informe seus dados e finalize com Pix. A confirmação do pagamento é feita pelo servidor.</p>
+
+          <div id="checkout-notice" class="checkout-notice" style="display:none;"></div>
+
+          <h2 class="checkout-section-title">1. Seus itens</h2>
+          <div id="cart-summary" class="cart-summary"></div>
+
+          <h2 class="checkout-section-title">2. Seus dados</h2>
+          <form id="checkout-form" class="checkout-form" novalidate>
+            <label>Nome completo
+              <input name="fullName" required autocomplete="name" />
+            </label>
+            <label>E-mail
+              <input name="email" type="email" required autocomplete="email" />
+            </label>
+            <label>Telefone / WhatsApp
+              <input name="phone" required autocomplete="tel" />
+            </label>
+
+            <h2 class="checkout-section-title">3. Endereço de entrega</h2>
+            <label>CEP
+              <input name="cep" required autocomplete="postal-code" />
+            </label>
+            <label>Rua
+              <input name="street" required autocomplete="address-line1" />
+            </label>
+            <div class="checkout-row">
+              <label>Número
+                <input name="number" required />
+              </label>
+              <label>Complemento (opcional)
+                <input name="complement" autocomplete="address-line2" />
+              </label>
+            </div>
+            <label>Bairro
+              <input name="district" required />
+            </label>
+            <div class="checkout-row">
+              <label>Cidade
+                <input name="city" required autocomplete="address-level2" />
+              </label>
+              <label>UF
+                <input name="state" required maxlength="2" autocomplete="address-level1" />
+              </label>
+            </div>
+
+            <h2 class="checkout-section-title">4. Método de pagamento</h2>
+            <p class="checkout-muted">O preço pode variar por método. O valor final é calculado pelo servidor.</p>
+            <div class="checkout-methods">
+              <label class="checkout-method"><input type="radio" name="paymentMethodPreference" value="PIX" checked /> Pix (única opção para novas compras)</label>
+            </div>
+
+            <button type="submit" class="btn btn--primary checkout-submit" id="create-order-btn">Continuar para pagamento</button>
+          </form>
+
+          <div id="order-status-panel" class="order-status-panel" style="display:none;">
+            <h2 class="checkout-section-title">5. Status do pedido</h2>
+            <div id="order-status-content"></div>
+          </div>
+
+          <div id="payment-panel" class="payment-panel" style="display:none;">
+            <h2 class="checkout-section-title">6. Pagamento</h2>
+            <p class="checkout-muted" id="payment-amount-label"></p>
+            <div id="paymentBrick_container"></div>
+            <div id="pix-result" style="display:none;" class="pix-result">
+              <h3>Pix gerado</h3>
+              <p class="checkout-muted">A reserva interna de disponibilidade dura <strong>10 minutos</strong>. Se o Pix for pago após esse prazo, o pedido poderá ir para revisão manual.</p>
+              <div id="pix-qr-wrap" class="pix-qr-wrap"></div>
+              <label>Copia e cola
+                <textarea id="pix-copy" readonly rows="4"></textarea>
+              </label>
+              <button type="button" class="btn btn--ghost" id="copy-pix-btn">Copiar código Pix</button>
+              <p id="pix-timer" class="checkout-timer"></p>
+              <p id="pix-status" class="checkout-status"></p>
+            </div>
+          </div>
+        </section>
+
+        <aside class="checkout-card checkout-aside">
+          <h2>Resumo</h2>
+          <div id="aside-summary"></div>
+          <div class="checkout-note">
+            <p><strong>Importante</strong></p>
+            <ul>
+              <li>O carrinho não reserva estoque.</li>
+              <li>A reserva começa quando o pagamento é gerado (10 minutos).</li>
+              <li>Se o frete ainda não tiver sido calculado, o pedido ficará aguardando cotação.</li>
+              <li>Não feche esta página após gerar o Pix; você pode acompanhar o status aqui.</li>
+            </ul>
+          </div>
+          <a class="btn btn--ghost btn--block" href="/">Voltar para a loja</a>
+        </aside>
+      </div>
+    </main>
+
+    <script type="module" src="/js/pages/checkout.js"></script>
+  </body>
+</html>

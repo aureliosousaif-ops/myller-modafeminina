@@ -14,6 +14,7 @@ playwright-report/
 # Configurações e segredos locais
 .env
 .env.*
+.env*
 !.env.example
 
 # Sistema operacional e editores
@@ -25,3 +26,21 @@ Thumbs.db
 # Dados locais de desenvolvimento
 *.local.json
 *.local.csv
+.vercel
+
+# Python / Django
+__pycache__/
+*.py[cod]
+*.sqlite3
+db.sqlite3
+.venv/
+.venv_*/
+venv/
+backend_django/staticfiles/
+backend_django/uploads/
+backend_django/db.sqlite3
+backend_django/_tmp_*
+_tmp_*.py
+
+# Node
+node_modules/

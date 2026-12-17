@@ -1,0 +1,45 @@
+from rest_framework.permissions import BasePermission
+
+ROLE_PERMISSIONS = {
+    "dashboard:view": ["ADMIN", "MANAGER", "OPERATOR"],
+    "orders:read:recent": ["ADMIN", "MANAGER", "OPERATOR"],
+    "orders:read:awaiting-shipping": ["ADMIN", "MANAGER"],
+    "shipping:quote": ["ADMIN"],
+    "auth:manage": ["ADMIN"],
+    "products:read": ["ADMIN", "MANAGER", "OPERATOR"],
+    "products:create": ["ADMIN", "MANAGER"],
+    "products:update": ["ADMIN", "MANAGER"],
+    "products:delete": ["ADMIN"],
+    "products:toggle": ["ADMIN", "MANAGER"],
+    "inventory:read": ["ADMIN", "MANAGER", "OPERATOR"],
+    "inventory:write": ["ADMIN", "MANAGER"],
+    "orders:read": ["ADMIN", "MANAGER", "OPERATOR"],
+    "orders:update": ["ADMIN", "MANAGER"],
+    "customers:read": ["ADMIN", "MANAGER", "OPERATOR"],
+    "categories:read": ["ADMIN", "MANAGER", "OPERATOR"],
+    "categories:write": ["ADMIN", "MANAGER"],
+    "payments:read": ["ADMIN", "MANAGER", "OPERATOR"],
+}
+
+
+class IsAdminAuthenticated(BasePermission):
+    message = "Authentication required."
+
+    def has_permission(self, request, view):
+        user = getattr(request, "user", None)
+        return bool(user and getattr(user, "is_authenticated", False) and getattr(user, "role", None))
+
+
+class HasAdminPermission(BasePermission):
+    message = "Forbidden."
+
+    def has_permission(self, request, view):
+        key = getattr(view, "required_permission", None)
+        if not key:
+            return True
+        user = getattr(request, "user", None)
+        role = getattr(user, "role", None)
+        if not role:
+            return False
+        allowed = ROLE_PERMISSIONS.get(key, [])
+        return role in allowed

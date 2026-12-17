@@ -7,7 +7,7 @@
     <meta name="robots" content="noindex,nofollow" />
     <link rel="icon" href="/assets/brand/myller-mark-transparent.png" type="image/png" />
     <link rel="stylesheet" href="/css/fonts.css" />
-    <link rel="stylesheet" href="/css/style.css" />
+    <link rel="stylesheet" href="/css/main.css" />
     <link rel="stylesheet" href="/css/checkout.css" />
     <script src="https://sdk.mercadopago.com/js/v2"></script>
   </head>
@@ -21,7 +21,7 @@
       <div class="checkout-grid">
         <section class="checkout-card">
           <h1>Finalizar pedido</h1>
-          <p class="checkout-muted">Revise seus itens, informe seus dados e escolha Pix ou cartão. A confirmação do pagamento é feita pelo servidor.</p>
+          <p class="checkout-muted">Revise seus itens, informe seus dados e finalize com Pix. A confirmação do pagamento é feita pelo servidor.</p>
 
           <div id="checkout-notice" class="checkout-notice" style="display:none;"></div>
 
@@ -70,8 +70,7 @@
             <h2 class="checkout-section-title">4. Método de pagamento</h2>
             <p class="checkout-muted">O preço pode variar por método. O valor final é calculado pelo servidor.</p>
             <div class="checkout-methods">
-              <label class="checkout-method"><input type="radio" name="paymentMethodPreference" value="PIX" checked /> Pix</label>
-              <label class="checkout-method"><input type="radio" name="paymentMethodPreference" value="CARD" /> Cartão</label>
+              <label class="checkout-method"><input type="radio" name="paymentMethodPreference" value="PIX" checked /> Pix (única opção para novas compras)</label>
             </div>
 
             <button type="submit" class="btn btn--primary checkout-submit" id="create-order-btn">Continuar para pagamento</button>

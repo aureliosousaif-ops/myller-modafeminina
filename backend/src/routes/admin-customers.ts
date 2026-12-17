@@ -2,10 +2,12 @@ import { Router, type Request, type Response } from 'express';
 import { getPrisma } from '../database/prisma.js';
 import { requireAdmin } from '../middlewares/require-admin.js';
 import { requirePermission } from '../middlewares/require-permission.js';
+import { requireTrustedOrigin } from '../middlewares/require-trusted-origin.js';
 import type { Prisma } from '../generated/prisma/client.js';
 
 export const adminCustomersRouter = Router();
 adminCustomersRouter.use(requireAdmin);
+adminCustomersRouter.use(requireTrustedOrigin);
 
 function serverError(res: Response) {
   return res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Internal server error.' } });

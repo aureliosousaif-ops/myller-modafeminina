@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Dashboard | MYLLER Admin</title>
+    <meta name="robots" content="noindex,nofollow" />
+    <link rel="icon" href="/assets/brand/myller-mark-transparent.png" type="image/png" />
+    <link rel="stylesheet" href="/css/fonts.css" />
+    <link rel="stylesheet" href="/admin/admin.css" />
+  </head>
+  <body>
+    <div class="mobile-bar">
+      <p class="admin-brand">MYLLER</p>
+      <button class="menu-btn" id="mobile-menu-btn" type="button" aria-controls="sidebar" aria-expanded="false">Menu</button>
+    </div>
+    <div class="app">
+      <aside class="sidebar" id="sidebar">
+        <p class="admin-brand">MYLLER</p>
+        <nav class="nav" aria-label="Menu administrativo">
+          <button class="nav-item active" data-view="overview" type="button">Visão geral</button>
+          <button class="nav-item" data-view="shipping" type="button">Frete</button>
+          <button class="nav-item" data-view="products" type="button">Produtos</button>
+          <button class="nav-item" data-view="orders" type="button">Pedidos</button>
+          <button class="nav-item" data-view="payments" type="button">Pagamentos PIX</button>
+          <button class="nav-item" data-view="inventory" type="button">Estoque</button>
+          <button class="nav-item" data-view="customers" type="button">Clientes</button>
+          <button class="nav-item" data-view="categories" type="button">Categorias</button>
+          <button class="nav-item" data-view="cms" type="button">CMS</button>
+          <button class="nav-item" data-view="profile" type="button">Meu perfil</button>
+        </nav>
+        <div class="sidebar-foot">
+          <div class="sidebar-user">
+            <strong id="admin-name">Carregando...</strong>
+            <span id="admin-role">—</span>
+          </div>
+          <button class="nav-item" id="logout-btn" type="button">Sair</button>
+        </div>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <div>
+            <h1 id="page-title">Visão geral</h1>
+            <p id="page-subtitle">Painel administrativo da MYLLER.</p>
+          </div>
+          <div class="muted" id="admin-email"></div>
+        </header>
+
+        <div class="content">
+          <div id="global-notice" class="notice" style="display:none;"></div>
+
+          <section id="view-overview">
+            <div class="dash-head">
+              <div>
+                <div class="dash-kicker">MYLLER ADMIN</div>
+                <h2 class="dash-title">Visão geral</h2>
+                <p class="dash-sub">Acompanhe o desempenho da loja com dados reais do painel.</p>
+              </div>
+              <div class="dash-controls">
+                <label class="muted" for="dashboard-period" style="font-size:.85rem">Período</label>
+                <select id="dashboard-period" class="input" style="width:auto;min-width:170px">
+                  <option value="7">Últimos 7 dias</option>
+                  <option value="30" selected>Últimos 30 dias</option>
+                  <option value="90">Últimos 90 dias</option>
+                </select>
+                <button class="btn btn-ghost" type="button" id="refresh-dashboard">Atualizar</button>
+              </div>
+            </div>
+
+            <div class="kpi-grid" id="summary-cards">
+              <article class="kpi-card"><div class="kpi-top"><span class="kpi-label">Receita confirmada</span><span class="kpi-icon">R$</span></div><div class="kpi-value gold" id="metric-paid-revenue">—</div><div class="kpi-meta">Soma de pedidos pagos</div></article>
+              <article class="kpi-card"><div class="kpi-top"><span class="kpi-label">Pedidos recebidos</span><span class="kpi-icon">#</span></div><div class="kpi-value" id="metric-total-orders">—</div><div class="kpi-meta">Total retornado pela API</div></article>
+              <article class="kpi-card"><div class="kpi-top"><span class="kpi-label">Pedidos pendentes</span><span class="kpi-icon">!</span></div><div class="kpi-value" id="metric-pending-payment">—</div><div class="kpi-meta">Aguardando pagamento</div></article>
+              <article class="kpi-card"><div class="kpi-top"><span class="kpi-label">Produtos cadastrados</span><span class="kpi-icon">P</span></div><div class="kpi-value" id="metric-total-products">—</div><div class="kpi-meta"><span id="metric-active-products">—</span> ativos</div></article>
+              <article class="kpi-card"><div class="kpi-top"><span class="kpi-label">Clientes</span><span class="kpi-icon">C</span></div><div class="kpi-value" id="metric-total-customers">—</div><div class="kpi-meta">Base cadastrada</div></article>
+              <article class="kpi-card"><div class="kpi-top"><span class="kpi-label">Estoque baixo</span><span class="kpi-icon">E</span></div><div class="kpi-value" id="metric-low-stock">—</div><div class="kpi-meta">Itens com atenção (quando disponível)</div></article>
+            </div>
+
+            <div class="chart-grid">
+              <section class="chart-card">
+                <h3>Evolução de pedidos</h3>
+                <p>Pedidos recentes por dia (dados reais da API).</p>
+                <div class="chart-wrap"><svg id="chart-orders" viewBox="0 0 600 260" width="100%" height="100%" role="img" aria-label="Gráfico de pedidos"></svg></div>
+              </section>
+              <section class="chart-card">
+                <h3>Status dos pedidos</h3>
+                <p>Distribuição atual por status.</p>
+                <div class="chart-wrap small"><svg id="chart-status" viewBox="0 0 320 260" width="100%" height="100%" role="img" aria-label="Gráfico de status"></svg></div>
+              </section>
+            </div>
+
+            <div class="dash-bottom">
+              <section class="panel">
+                <div class="panel-head">
+                  <div>
+                    <h2>Pedidos recentes</h2>
+                    <div class="muted" id="orders-meta"></div>
+                  </div>
+                  <div class="quick-actions">
+                    <button class="btn btn-ghost" type="button" data-view-jump="products">Produtos</button>
+                    <button class="btn btn-ghost" type="button" data-view-jump="orders">Pedidos</button>
+                    <button class="btn btn-ghost" type="button" data-view-jump="inventory">Estoque</button>
+                  </div>
+                </div>
+                <div id="orders-loading" class="loading-state">Carregando pedidos...</div>
+                <div id="orders-empty" class="empty-state" style="display:none;">Nenhum pedido encontrado.</div>
+                <div class="table-wrap" id="orders-table-wrap" style="display:none;">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Código</th>
+                        <th>Data</th>
+                        <th>Canal</th>
+                        <th>Status</th>
+                        <th>Pagamento</th>
+                        <th>Itens</th>
+                        <th>Total</th>
+                      </tr>
+                    </thead>
+                    <tbody id="orders-tbody"></tbody>
+                  </table>
+                </div>
+              </section>
+
+              <section class="chart-card">
+                <h3>Resumo operacional</h3>
+                <p>Indicadores complementares com dados disponíveis.</p>
+                <div style="display:grid;gap:10px">
+                  <div style="margin:0;padding:14px;background:#101821;border:1px solid #24313b;border-radius:12px"><div class="muted">Pedidos pagos</div><div style="font-size:1.3rem;font-weight:700" id="metric-paid-orders">—</div></div>
+                  <div style="margin:0;padding:14px;background:#101821;border:1px solid #24313b;border-radius:12px"><div class="muted">Enviados</div><div style="font-size:1.3rem;font-weight:700" id="metric-shipped-orders">—</div></div>
+                  <div style="margin:0;padding:14px;background:#101821;border:1px solid #24313b;border-radius:12px"><div class="muted">Cancelados</div><div style="font-size:1.3rem;font-weight:700" id="metric-canceled-orders">—</div></div>
+                  <div style="margin:0;padding:14px;background:#101821;border:1px solid #24313b;border-radius:12px"><div class="muted">Pedidos recentes (janela API)</div><div style="font-size:1.3rem;font-weight:700" id="metric-recent-count">—</div></div>
+                </div>
+              </section>
+            </div>
+          </section>
+
+          <section id="view-shipping" style="display:none;">
+            <div class="panel">
+              <div class="panel-head">
+                <h2>Pedidos aguardando cotação de frete</h2>
+                <span class="muted" id="shipping-meta"></span>
+              </div>
+              <div id="shipping-loading" class="loading-state">Carregando pedidos...</div>
+              <div id="shipping-empty" class="empty-state" style="display:none;">Nenhum pedido aguardando frete.</div>
+              <div class="table-wrap" id="shipping-table-wrap" style="display:none;">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Código</th>
+                      <th>Data</th>
+                      <th>Destino</th>
+                      <th>Subtotal</th>
+                      <th>Frete (R$)</th>
+                      <th>Ação</th>
+                    </tr>
+                  </thead>
+                  <tbody id="shipping-tbody"></tbody>
+                </table>
+              </div>
+              <p class="muted" style="margin-top:12px;font-size:12px;">Cotação manual. Ao salvar, o pedido passa para PENDING e o pagamento é liberado no checkout.</p>
+            </div>
+          </section>
+
+          <section id="view-orders" style="display:none;">
+            <div class="panel">
+              <div class="page-head-row">
+                <h2>Pedidos</h2>
+                <button class="btn btn-ghost" type="button" id="refresh-orders">Atualizar</button>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0;">
+                <input id="orders-q" placeholder="Buscar código/cliente" class="input" style="min-width:220px;max-width:320px;" />
+                <select id="orders-status" class="input">
+                  <option value="">Todos status</option>
+                  <option value="AWAITING_SHIPPING">AWAITING_SHIPPING</option>
+                  <option value="PENDING">PENDING</option>
+                  <option value="PAID">PAID</option>
+                  <option value="PICKING">PICKING</option>
+                  <option value="SHIPPED">SHIPPED</option>
+                  <option value="DELIVERED">DELIVERED</option>
+                  <option value="CANCELED">CANCELED</option>
+                  <option value="PAYMENT_REVIEW">PAYMENT_REVIEW</option>
+                </select>
+                <button class="btn btn-primary" type="button" id="orders-search">Buscar</button>
+              </div>
+              <div id="orders-list" class="muted">Carregando...</div>
+              <div id="order-detail" style="margin-top:16px;"></div>
+            </div>
+          </section>
+
+          <section id="view-inventory" style="display:none;">
+            <div class="panel">
+              <div class="page-head-row">
+                <h2>Estoque</h2>
+                <button class="btn btn-ghost" type="button" id="refresh-inventory">Atualizar</button>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0;">
+                <input id="inventory-q" placeholder="Buscar produto/tamanho" class="input" style="min-width:220px;max-width:320px;" />
+                <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="inventory-low" /> Só baixo/zerado</label>
+                <button class="btn btn-primary" type="button" id="inventory-search">Buscar</button>
+              </div>
+              <div id="inventory-list" class="muted">Carregando...</div>
+              <h3 style="margin-top:20px;">Movimentação manual</h3>
+              <form id="inventory-move-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;align-items:end;">
+                <label>Variant ID<input id="inv-variant-id" required class="input" style="width:100%;" /></label>
+                <label>Tipo<select id="inv-type" class="input" style="width:100%;"><option value="IN">IN</option><option value="OUT">OUT</option><option value="ADJUSTMENT_IN">ADJUSTMENT_IN</option><option value="ADJUSTMENT_OUT">ADJUSTMENT_OUT</option></select></label>
+                <label>Quantidade<input id="inv-qty" type="number" min="1" value="1" required class="input" style="width:100%;" /></label>
+                <label>Motivo<input id="inv-reason" class="input" style="width:100%;" placeholder="Obrigatório para ajuste" /></label>
+                <button class="btn btn-primary" type="submit">Registrar</button>
+              </form>
+              <div id="inventory-move-msg" class="muted" style="margin-top:8px;"></div>
+            </div>
+          </section>
+
+          <section id="view-customers" style="display:none;">
+            <div class="panel">
+              <div class="page-head-row">
+                <h2>Clientes</h2>
+                <button class="btn btn-ghost" type="button" id="refresh-customers">Atualizar</button>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0;">
+                <input id="customers-q" placeholder="Buscar nome/email/telefone" class="input" style="min-width:220px;max-width:320px;" />
+                <button class="btn btn-primary" type="button" id="customers-search">Buscar</button>
+              </div>
+              <div id="customers-list" class="muted">Carregando...</div>
+              <div id="customer-detail" style="margin-top:16px;"></div>
+            </div>
+          </section>
+
+          <section id="view-categories" style="display:none;">
+            <div class="panel">
+              <div class="page-head-row">
+                <h2>Categorias e Tamanhos</h2>
+                <button class="btn btn-ghost" type="button" id="refresh-categories">Atualizar</button>
+              </div>
+              <div id="categories-list" class="muted">Carregando...</div>
+              <h3 style="margin-top:16px;">Nova categoria</h3>
+              <form id="category-form" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;">
+                <label>Nome<input id="cat-name" required class="input" /></label>
+                <span class="muted" style="align-self:center">Slug gerado automaticamente pelo nome.</span>
+                <button class="btn btn-primary" type="submit">Criar</button>
+              </form>
+              <div id="category-msg" class="muted" style="margin-top:8px;"></div>
+              <h3 style="margin-top:20px;">Tamanhos</h3>
+              <div id="sizes-list" class="muted">Carregando...</div>
+              <form id="size-form" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:8px;">
+                <label>Label<input id="size-label" required class="input" /></label>
+                <button class="btn btn-primary" type="submit">Criar tamanho</button>
+              </form>
+              <div id="size-msg" class="muted" style="margin-top:8px;"></div>
+            </div>
+          </section>
+
+          <section id="view-cms" style="display:none;">
+            <div class="panel">
+              <div class="page-head-row"><h2>CMS</h2><button class="btn btn-ghost" type="button" id="refresh-cms">Atualizar</button></div>
+              <p class="muted" style="margin:8px 0;">Gerencia configurações públicas, banners e páginas. Publicação reflete em /api/v1/public/content (loja consome quando integrada).</p>
+              <h3>Configurações do site</h3>
+              <form id="cms-settings-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;">
+                <label>Nome da marca<input id="cms-brandName" class="input" style="width:100%;" /></label>
+                <label>Logo URL<input id="cms-logoUrl" class="input" style="width:100%;" /></label>
+                <label>Favicon URL<input id="cms-faviconUrl" class="input" style="width:100%;" /></label>
+                <label>Instagram URL<input id="cms-instagramUrl" class="input" style="width:100%;" /></label>
+                <label>WhatsApp URL<input id="cms-whatsappUrl" class="input" style="width:100%;" /></label>
+                <label>Email contato<input id="cms-contactEmail" class="input" style="width:100%;" /></label>
+                <label style="grid-column:1/-1;">Texto rodapé<input id="cms-footerText" class="input" style="width:100%;" /></label>
+                <label style="grid-column:1/-1;">Aviso topo<input id="cms-announcementText" class="input" style="width:100%;" /></label>
+                <div><button class="btn btn-primary" type="submit">Salvar configurações</button></div>
+              </form>
+              <div id="cms-settings-msg" class="muted" style="margin:8px 0;"></div>
+
+              <h3 style="margin-top:16px;">Banners da home</h3>
+              <div id="cms-banners-list" class="muted">Carregando...</div>
+              <form id="cms-banner-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin-top:8px;">
+                <label>Imagem URL<input id="cms-banner-imageUrl" required class="input" style="width:100%;" /></label>
+                <label>Título<input id="cms-banner-title" class="input" style="width:100%;" /></label>
+                <label>Link<input id="cms-banner-linkUrl" class="input" style="width:100%;" /></label>
+                <label>Posição<input id="cms-banner-position" type="number" value="0" class="input" style="width:100%;" /></label>
+                <label style="display:flex;align-items:center;gap:6px;"><input id="cms-banner-publish" type="checkbox" checked /> Publicar</label>
+                <div><button class="btn btn-primary" type="submit">Adicionar banner</button></div>
+              </form>
+              <div id="cms-banner-msg" class="muted" style="margin:8px 0;"></div>
+
+              <h3 style="margin-top:16px;">Páginas institucionais</h3>
+              <div id="cms-pages-list" class="muted">Carregando...</div>
+              <form id="cms-page-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;margin-top:8px;">
+                <label>Slug<input id="cms-page-slug" required placeholder="sobre" class="input" style="width:100%;" /></label>
+                <label>Título<input id="cms-page-title" required class="input" style="width:100%;" /></label>
+                <label style="grid-column:1/-1;">Conteúdo<textarea id="cms-page-content" rows="4" class="input" style="width:100%;"></textarea></label>
+                <label style="display:flex;align-items:center;gap:6px;"><input id="cms-page-publish" type="checkbox" /> Publicar</label>
+                <div><button class="btn btn-primary" type="submit">Salvar página</button></div>
+              </form>
+              <div id="cms-page-msg" class="muted" style="margin:8px 0;"></div>
+            </div>
+          </section>
+
+          <section id="view-payments" style="display:none;">
+            <div class="panel">
+              <div class="page-head-row">
+                <h2>Pagamentos PIX</h2>
+                <button class="btn btn-ghost" type="button" id="refresh-payments">Atualizar</button>
+              </div>
+              <p class="muted" style="margin:8px 0;">Consulta administrativa de pagamentos (somente leitura). Dados sensíveis são mascarados.</p>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0;">
+                <select id="payments-status" class="input">
+                  <option value="">Todos status</option>
+                  <option value="PENDING">PENDING</option>
+                  <option value="PAID">PAID</option>
+                  <option value="FAILED">FAILED</option>
+                  <option value="EXPIRED">EXPIRED</option>
+                  <option value="CANCELED">CANCELED</option>
+                  <option value="REFUNDED">REFUNDED</option>
+                </select>
+                <select id="payments-method" class="input">
+                  <option value="">Todos métodos</option>
+                  <option value="PIX">PIX</option>
+                  <option value="CARD">CARD</option>
+                  <option value="OTHER">OTHER</option>
+                </select>
+                <input id="payments-q" placeholder="Buscar código pedido / ID externo" class="input" style="min-width:240px;max-width:360px;" />
+                <button class="btn btn-primary" type="button" id="payments-search">Filtrar</button>
+              </div>
+              <div id="payments-list" class="muted">Carregando...</div>
+              <div id="payment-detail" style="margin-top:16px;"></div>
+            </div>
+          </section>
+
+          <section id="view-profile" style="display:none;">
+            <div class="panel" style="max-width:760px;">
+              <div class="page-head-row">
+                <h2>Meu perfil</h2>
+              </div>
+              <p class="muted" style="margin:8px 0;">Atualize seus dados administrativos. A senha nunca é exibida.</p>
+              <form id="profile-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:12px;">
+                <label>Nome<input id="profile-name" required minlength="2" maxlength="120" class="input" style="width:100%;" /></label>
+                <label>E-mail<input id="profile-email" type="email" required maxlength="254" class="input" style="width:100%;" /></label>
+                <div style="grid-column:1/-1;display:flex;gap:8px;align-items:center;">
+                  <button class="btn btn-primary" type="submit">Salvar perfil</button>
+                  <span id="profile-msg" class="muted"></span>
+                </div>
+              </form>
+              <hr style="margin:20px 0;border:none;border-top:1px solid #e5edf1;" />
+              <h3>Alterar senha</h3>
+              <form id="password-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:12px;">
+                <label>Senha atual<input id="password-current" type="password" required maxlength="128" class="input" style="width:100%;" /></label>
+                <label>Nova senha<input id="password-new" type="password" required minlength="12" maxlength="128" class="input" style="width:100%;" /></label>
+                <label>Confirmar nova senha<input id="password-confirm" type="password" required minlength="12" maxlength="128" class="input" style="width:100%;" /></label>
+                <div style="grid-column:1/-1;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                  <button class="btn btn-primary" type="submit">Atualizar senha</button>
+                  <button class="btn btn-ghost" type="button" id="toggle-passwords">Mostrar/ocultar</button>
+                  <span id="password-msg" class="muted"></span>
+                </div>
+                <p class="muted" style="grid-column:1/-1;font-size:12px;margin:0;">Mínimo 12 caracteres e máximo 128. Use uma senha forte e única.</p>
+              </form>
+            </div>
+          </section>
+
+          <section id="view-future" style="display:none;">
+            <div class="panel">
+              <div class="panel-head"><h2 id="future-title">Módulo</h2></div>
+              <div class="empty-state">Este módulo estará disponível em uma etapa futura. Nenhuma ação operacional foi habilitada nesta versão.</div>
+            </div>
+          </section>
+
+          <section id="view-products" style="display:none;">
+            <div class="panel">
+              <div class="panel-head">
+                <h2 id="products-title">Produtos</h2>
+              </div>
+              <div style="display:flex;gap:12px;align-items:center;margin:0 0 20px;flex-wrap:wrap;padding:0 20px;">
+                <button class="btn btn-primary" id="btn-novo-produto" type="button">Novo produto</button>
+                <input type="text" id="filter-name" placeholder="Filtrar por nome" class="input" style="max-width:260px;" />
+                <select id="filter-status" class="input" style="max-width:220px;">
+                  <option value="todos">Todos os status</option>
+                  <option value="ativo">Ativo</option>
+                  <option value="inativo">Inativo</option>
+                </select>
+              </div>
+              <p class="muted" style="margin: 0 0 12px 0; font-size: 0.9rem;">Upload real de imagens disponível via API (POST /api/v1/admin/products/:id/images/upload, multipart/form-data ou binário image/*). No formulário, use URLs ou envie arquivo após salvar.</p>
+              <div id="products-table-wrap" style="overflow-x: auto; min-width: 720px;">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Imagem</th>
+                      <th>Nome</th>
+                      <th>Categoria</th>
+                      <th>Preço Pix</th>
+                      <th>Preço Normal</th>
+                      <th>Estoque</th>
+                      <th>Status</th>
+                      <th>Ações</th>
+                    </tr>
+                  </thead>
+                  <tbody id="products-tbody"></tbody>
+                </table>
+              </div>
+              <div id="products-pagination" style="margin-top: 16px; display: flex; gap: 8px; flex-wrap: wrap;"></div>
+              <div id="products-empty" style="display: block; text-align: center; color: var(--admin-muted); padding: 32px 20px;">Nenhum produto encontrado.</div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+    <script type="module" src="/admin/dashboard.js"></script>
+    <script defer src="/admin/admin-enhancements.js"></script>
+  </body>
+</html>

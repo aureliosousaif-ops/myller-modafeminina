@@ -2,9 +2,11 @@ import { Router, type Request, type Response } from 'express';
 import { getPrisma } from '../database/prisma.js';
 import { requireAdmin } from '../middlewares/require-admin.js';
 import { requirePermission } from '../middlewares/require-permission.js';
+import { requireTrustedOrigin } from '../middlewares/require-trusted-origin.js';
 
 export const adminCategoriesRouter = Router();
 adminCategoriesRouter.use(requireAdmin);
+adminCategoriesRouter.use(requireTrustedOrigin);
 
 function asString(v: unknown): string | null { return typeof v === 'string' && v.trim() ? v.trim() : null; }
 function badRequest(res: Response, message: string, code = 'INVALID_INPUT') {

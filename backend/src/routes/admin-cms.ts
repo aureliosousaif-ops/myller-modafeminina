@@ -2,9 +2,11 @@ import { Router, type Request, type Response } from 'express';
 import { getPrisma } from '../database/prisma.js';
 import { requireAdmin } from '../middlewares/require-admin.js';
 import { requirePermission } from '../middlewares/require-permission.js';
+import { requireTrustedOrigin } from '../middlewares/require-trusted-origin.js';
 
 export const adminCmsRouter = Router();
 adminCmsRouter.use(requireAdmin);
+adminCmsRouter.use(requireTrustedOrigin);
 
 function asString(v: unknown): string | null { return typeof v === 'string' ? v.trim() : null; }
 function asOptString(v: unknown): string | null | undefined { if (v === undefined) return undefined; if (v === null) return null; if (typeof v !== 'string') return undefined; const t=v.trim(); return t.length? t : null; }

@@ -3,9 +3,11 @@ import { z } from "zod";
 import { getPrisma } from "../database/prisma.js";
 import { requireAdmin } from "../middlewares/require-admin.js";
 import { requirePermission } from "../middlewares/require-permission.js";
+import { requireTrustedOrigin } from "../middlewares/require-trusted-origin.js";
 
 export const adminShippingRouter = Router();
 adminShippingRouter.use(requireAdmin);
+adminShippingRouter.use(requireTrustedOrigin);
 
 adminShippingRouter.get(
   "/orders/awaiting-shipping",

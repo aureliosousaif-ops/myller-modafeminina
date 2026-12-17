@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Minha conta | MYLLER</title>
+  <link rel="icon" href="/assets/brand/myller-mark-transparent.png" type="image/png" />
+  <link rel="stylesheet" href="/css/fonts.css" />
+  <link rel="stylesheet" href="/css/main.css" />
+  <link rel="stylesheet" href="/css/checkout.css" />
+  <style>
+    body{background:#0B1017;color:#DCE8EF;margin:0;font-family:var(--font-body,system-ui,sans-serif)}
+    .acc-header{display:flex;justify-content:space-between;align-items:center;padding:18px 24px;border-bottom:1px solid rgba(168,213,234,.12);background:#0B1017;position:sticky;top:0}
+    .acc-brand{color:#DCE8EF;text-decoration:none;font-weight:700;letter-spacing:.18em}
+    .acc-nav a{color:#A8D5EA;text-decoration:none;margin-left:14px;font-size:.95rem}
+    .acc-main{max-width:980px;margin:28px auto;padding:0 16px}
+    .account-card{background:#111821;border:1px solid rgba(168,213,234,.12);border-radius:16px;padding:20px;margin-bottom:16px}
+    .acc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+    .acc-field{display:flex;flex-direction:column;gap:6px;margin-bottom:12px}
+    .acc-field input{background:#0B1017;border:1px solid rgba(168,213,234,.18);color:#DCE8EF;border-radius:10px;padding:12px 14px}
+    .acc-field label{font-size:.92rem;color:#A8D5EA}
+    .acc-row{display:flex;gap:8px;align-items:center}
+    .acc-row input{flex:1}
+    .btn-myller{background:#285C80;color:#fff;border:0;border-radius:10px;padding:12px 16px;cursor:pointer;font-weight:600}
+    .btn-myller:hover{filter:brightness(1.08)}
+    .btn-ghost{background:transparent;color:#A8D5EA;border:1px solid rgba(168,213,234,.2);border-radius:10px;padding:10px 14px;cursor:pointer}
+    .muted{color:#9fb3bf}
+    h1,h2{color:#DCE8EF}
+  </style>
+</head>
+<body>
+  <header class="acc-header">
+    <a class="acc-brand" href="/">MYLLER</a>
+    <nav class="acc-nav"><a href="/">Loja</a><a href="/conta/">Minha conta</a><a href="/admin/">Painel</a></nav>
+  </header>
+  <main class="acc-main">
+    
+    <div id="profileWrap">
+      <p class="muted" style="letter-spacing:.12em">MINHA CONTA</p>
+      <h1>Olá, <span id="helloName">Cliente</span></h1>
+      <div class="acc-grid">
+        <section class="account-card">
+          <h2>Meus dados</h2>
+          <div id="msg"></div>
+          <form id="profileForm">
+            <div class="acc-field"><label for="fullName">Nome</label><input id="fullName" required /></div>
+            <div class="acc-field"><label for="email">E-mail</label><input id="email" type="email" required /></div>
+            <div class="acc-field"><label for="phone">Telefone</label><input id="phone" /></div>
+            <button class="btn-myller" type="submit">Salvar dados</button>
+          </form>
+        </section>
+        <section class="account-card">
+          <h2>Alterar senha</h2>
+          <div id="msgPass"></div>
+          <form id="passwordForm">
+            <div class="acc-field"><label for="currentPassword">Senha atual</label><div class="acc-row"><input id="currentPassword" type="password" required /><button type="button" class="btn-ghost" id="toggleCur">Mostrar</button></div></div>
+            <div class="acc-field"><label for="newPassword">Nova senha</label><div class="acc-row"><input id="newPassword" type="password" required minlength="8" /><button type="button" class="btn-ghost" id="toggleNew">Mostrar</button></div></div>
+            <div class="acc-field"><label for="confirmNewPassword">Confirmar nova senha</label><div class="acc-row"><input id="confirmNewPassword" type="password" required minlength="8" /><button type="button" class="btn-ghost" id="toggleNew2">Mostrar</button></div></div>
+            <button class="btn-myller" type="submit">Alterar senha</button>
+          </form>
+        </section>
+      </div>
+      <div class="account-card">
+        <div style="display:flex;gap:12px;flex-wrap:wrap">
+          <a class="btn-ghost" href="/conta/pedidos/" style="text-decoration:none">Meus pedidos</a>
+          <a class="btn-ghost" href="/conta/enderecos/" style="text-decoration:none">Meus endereços</a>
+          <button class="btn-ghost" id="logoutBtn" type="button">Sair</button>
+        </div>
+      </div>
+    </div>
+
+  </main>
+  <script src="/js/pages/account.js"></script>
+</body>
+</html>

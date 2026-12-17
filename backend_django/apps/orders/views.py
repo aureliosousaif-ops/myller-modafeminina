@@ -1,0 +1,238 @@
+from django.utils import timezone
+from django.db.models import Q
+from rest_framework.decorators import api_view, authentication_classes, permission_classes
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from apps.accounts.authentication import AdminSessionAuthentication
+from apps.accounts.permissions import IsAdminAuthenticated
+from apps.core.security import is_trusted_origin
+from apps.catalog.models import Product, ProductVariant
+from .models import Order, OrderItem, PaymentStatus
+
+
+def _deny(request):
+    if request.method in ("POST","PUT","PATCH","DELETE") and not is_trusted_origin(request):
+        return Response({"success": False, "error": {"code": "FORBIDDEN", "message": "Invalid request origin."}}, status=403)
+    return None
+
+def _perm(request,key):
+    from apps.accounts.permissions import ROLE_PERMISSIONS
+    role=getattr(getattr(request,'user',None),'role',None)
+    return bool(role and role in ROLE_PERMISSIONS.get(key,[]))
+def _forbidden(key):
+    return Response({"success":False,"error":{"code":"FORBIDDEN","message":f"Permission denied: '{key}' requires appropriate role."}}, status=403)
+
+ALLOWED_TRANSITIONS = {
+  'DRAFT': ['AWAITING_SHIPPING', 'CANCELED'],
+  'AWAITING_SHIPPING': ['PENDING', 'CANCELED'],
+  'PENDING': ['CONFIRMED', 'PAID', 'CANCELED', 'PAYMENT_REVIEW'],
+  'CONFIRMED': ['PAID', 'PICKING', 'CANCELED', 'PAYMENT_REVIEW'],
+  'PAID': ['PICKING', 'CANCELED'],
+  'PICKING': ['SHIPPED', 'CANCELED'],
+  'SHIPPED': ['DELIVERED'],
+  'DELIVERED': [],
+  'CANCELED': [],
+  'PAYMENT_REVIEW': ['PENDING', 'PAID', 'CANCELED'],
+}
+
+
+@api_view(["GET"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_orders(request):
+    if not _perm(request,'orders:read'): return _forbidden('orders:read')
+    q=(request.query_params.get('q') or '').strip()
+    status=request.query_params.get('status')
+    payment_status=request.query_params.get('paymentStatus')
+    page=max(1,int(request.query_params.get('page','1') or 1)); page_size=min(100,max(1,int(request.query_params.get('pageSize','20') or 20)))
+    qs=Order.objects.select_related('customer').all()
+    if q: qs=qs.filter(Q(code__icontains=q)|Q(customer__full_name__icontains=q)|Q(customer__email__icontains=q))
+    if status: qs=qs.filter(status=status)
+    if payment_status: qs=qs.filter(payment_status=payment_status)
+    total=qs.count(); items=[]
+    for o in qs.order_by('-created_at')[(page-1)*page_size:page*page_size]:
+        items.append({"id":str(o.id),"code":o.code,"status":o.status,"paymentStatus":o.payment_status,"channel":o.channel,"currency":o.currency,"totalCents":o.total_cents,"subtotalCents":o.subtotal_cents,"shippingCents":o.shipping_cents,"createdAt":o.created_at.isoformat() if o.created_at else None,"customer": ({"id":str(o.customer.id),"fullName":o.customer.full_name,"email":o.customer.email} if o.customer_id else None), "_count":{"items":o.items.count(),"payments":o.payments.count()}})
+    return Response({"success":True,"data":{"items":items,"pagination":{"page":page,"pageSize":page_size,"total":total,"totalPages":max(1,(total+page_size-1)//page_size)}}})
+
+
+@api_view(["GET"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_order_detail(request, order_id):
+    if not _perm(request,'orders:read'): return _forbidden('orders:read')
+    o=Order.objects.select_related('customer','shipping_address').prefetch_related('items__product','items__variant__size','payments','inventory_movements').filter(id=order_id).first()
+    if not o: return Response({"success":False,"error":{"code":"NOT_FOUND","message":"Order not found."}}, status=404)
+    return Response({"success":True,"data":{"order":{
+        "id":str(o.id),"code":o.code,"status":o.status,"channel":o.channel,"currency":o.currency,"subtotalCents":o.subtotal_cents,"discountCents":o.discount_cents,"shippingCents":o.shipping_cents,"totalCents":o.total_cents,"paymentMethod":o.payment_method,"paymentStatus":o.payment_status,"customerNote":o.customer_note,"adminNote":o.admin_note,
+        "shipping": {"recipientName":o.shipping_recipient_name,"phone":o.shipping_phone,"cep":o.shipping_cep,"street":o.shipping_street,"number":o.shipping_number,"complement":o.shipping_complement,"district":o.shipping_district,"city":o.shipping_city,"state":o.shipping_state,"country":o.shipping_country},
+        "customer": ({"id":str(o.customer.id),"fullName":o.customer.full_name,"email":o.customer.email,"phone":o.customer.phone} if o.customer_id else None),
+        "items":[{"id":str(i.id),"productNameSnapshot":i.product_name_snapshot,"sizeSnapshot":i.size_snapshot,"quantity":i.quantity,"unitPriceCents":i.unit_price_cents,"lineTotalCents":i.line_total_cents,"productId":str(i.product_id) if i.product_id else None,"variantId":str(i.variant_id) if i.variant_id else None} for i in o.items.all()],
+        "payments":[{"id":str(p.id),"status":p.status,"method":p.method,"amountCents":p.amount_cents,"createdAt":p.created_at.isoformat() if p.created_at else None} for p in o.payments.all().order_by('-created_at')],
+        "inventoryMovements":[{"id":str(m.id),"type":m.type,"quantity":m.quantity,"createdAt":m.created_at.isoformat() if m.created_at else None} for m in o.inventory_movements.all().order_by('-created_at')[:50]],
+        "createdAt":o.created_at.isoformat() if o.created_at else None,"updatedAt":o.updated_at.isoformat() if o.updated_at else None,
+    }}})
+
+
+@api_view(["PATCH"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_order_status(request, order_id):
+    denied=_deny(request)
+    if denied: return denied
+    if not _perm(request,'orders:update'): return _forbidden('orders:update')
+    data=request.data if isinstance(request.data,dict) else {}
+    new_status = data.get('status')
+    admin_note = data.get('adminNote')
+    if not new_status or new_status not in ALLOWED_TRANSITIONS:
+        # still validate known statuses
+        from apps.orders.models import OrderStatus as OS
+        valid={c[0] for c in OS.choices}
+        if new_status not in valid:
+            return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Status inválido."}}, status=400)
+    o=Order.objects.filter(id=order_id).first()
+    if not o: return Response({"success":False,"error":{"code":"NOT_FOUND","message":"Order not found."}}, status=404)
+    allowed = ALLOWED_TRANSITIONS.get(o.status, [])
+    if new_status not in allowed:
+        return Response({"success":False,"error":{"code":"INVALID_TRANSITION","message":f"Transição inválida: {o.status} -> {new_status}."}}, status=409)
+    if new_status == 'PAID':
+        has_paid = o.payments.filter(status='PAID').exists()
+        if not has_paid:
+            return Response({"success":False,"error":{"code":"PAYMENT_NOT_CONFIRMED","message":"Não é possível marcar como PAID sem pagamento confirmado."}}, status=409)
+    if new_status == 'CANCELED':
+        if o.payment_status == 'PAID':
+            return Response({"success":False,"error":{"code":"PAID_ORDER_CANCEL_BLOCKED","message":"Paid order cannot be canceled automatically here without confirmed refund handling."}}, status=409)
+        paid_payment = o.payments.filter(status='PAID').first()
+        if paid_payment:
+            return Response({"success":False,"error":{"code":"PAID_ORDER_CANCEL_BLOCKED","message":"Order has a confirmed PAID payment; refund/cancel must be handled through payment provider flow."}}, status=409)
+        # Release reservations safely (idempotent). Do not fake refunds.
+        from apps.payments.views import release_reservation
+        payments = list(o.payments.all().order_by('-created_at'))
+        for p in payments:
+            release_reservation(str(o.id), str(p.id), f"release:{p.id}:admin_cancel")
+        o.status='CANCELED'
+        if admin_note is not None: o.admin_note = admin_note
+        o.updated_at=timezone.now(); o.save()
+        return Response({"success":True,"data":{"order":{"id":str(o.id),"code":o.code,"status":o.status,"paymentStatus":o.payment_status},"cancellation":{"reservationReleaseAttempted":True}}})
+    o.status = new_status
+    if admin_note is not None: o.admin_note = admin_note
+    if new_status == 'PAID': o.payment_status='PAID'
+    o.updated_at=timezone.now(); o.save()
+    return Response({"success":True,"data":{"order":{"id":str(o.id),"code":o.code,"status":o.status,"paymentStatus":o.payment_status}}})
+
+
+# ---------------- Public checkout (minimal compatible implementation) ----------------
+@api_view(["GET"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def checkout_config(request):
+    # Sandbox-safe default; reads MP public key from env via settings
+    from django.conf import settings
+    pk = getattr(settings, 'MERCADO_PAGO_PUBLIC_KEY', '') if hasattr(settings,'MERCADO_PAGO_PUBLIC_KEY') else __import__('os').environ.get('MP_PUBLIC_KEY','')
+    return Response({"success":True,"data":{"environment": __import__('os').environ.get('MP_ENVIRONMENT','sandbox'), "publicKey": pk, "enabled": bool(pk), "methods":["PIX","CARD"], "note":"Sandbox only. No real payments in this environment."}})
+
+
+def _ensure_origin(request):
+    if not is_trusted_origin(request):
+        return Response({"success": False, "error": {"code": "FORBIDDEN", "message": "Invalid request origin."}}, status=403)
+    return None
+
+
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def checkout_orders(request):
+    denied=_ensure_origin(request)
+    if denied: return denied
+    data=request.data if isinstance(request.data,dict) else {}
+    customer=(data.get('customer') or {})
+    shipping=(data.get('shippingAddress') or {})
+    items=data.get('items') or []
+    idempotency_key=(data.get('idempotencyKey') or '').strip()
+    pref=data.get('paymentMethodPreference')
+    if not idempotency_key or len(idempotency_key) < 8:
+        return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"idempotencyKey é obrigatório."}}, status=400)
+    if not customer.get('fullName') or not customer.get('email') or not customer.get('phone'):
+        return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Dados do cliente inválidos."}}, status=400)
+    if not shipping.get('cep') or not shipping.get('street') or not shipping.get('number') or not shipping.get('district') or not shipping.get('city') or not shipping.get('state'):
+        return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Endereço inválido."}}, status=400)
+    if not isinstance(items,list) or not items:
+        return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Itens inválidos."}}, status=400)
+    existing=Order.objects.filter(idempotency_key=idempotency_key).prefetch_related('items').first()
+    if existing:
+        # simplified compatibility check
+        if existing.items.count() != len(items):
+            return Response({"success":False,"error":{"code":"IDEMPOTENCY_CONFLICT","message":"Idempotency key reused with different payload."}}, status=409)
+        return Response({"success":True,"data":{"order":_public_order(existing),"idempotent":True,"nextStep":"AWAITING_SHIPPING_QUOTE","message":"Pedido já existia para esta idempotencyKey."}}, status=200)
+    # resolve products/variants
+    from django.db import transaction
+    now=timezone.now()
+    try:
+        with transaction.atomic():
+            subtotal=0; order_items=[]
+            for it in items:
+                ek=(it.get('externalKey') or '').strip(); size_label=str(it.get('size') or '').strip(); qty=int(it.get('quantity') or 0)
+                if not ek or not size_label or qty<=0 or qty>20:
+                    return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Item inválido."}}, status=400)
+                product=Product.objects.filter(external_key=ek, is_active=True).first()
+                if not product: return Response({"success":False,"error":{"code":"INVALID_ITEM","message":f"Produto inválido: {ek}"}}, status=400)
+                variant=ProductVariant.objects.select_related('size').filter(product=product, is_active=True, size__label=size_label).first()
+                if not variant: return Response({"success":False,"error":{"code":"INVALID_ITEM","message":f"Variante inválida: {ek}/{size_label}"}}, status=400)
+                # check stock availability (no reservation)
+                from apps.inventory.models import Inventory
+                inv=Inventory.objects.filter(variant=variant).first()
+                available = ((inv.quantity_on_hand - inv.quantity_reserved) if inv else 0)
+                if available < qty:
+                    return Response({"success":False,"error":{"code":"OUT_OF_STOCK","message":f"Sem estoque para {product.name} ({size_label})."}}, status=409)
+                unit = product.price_pix_cents if pref!='CARD' else (product.price_normal_cents if product.price_normal_cents is not None else None)
+                if unit is None:
+                    return Response({"success":False,"error":{"code":"PRICE_UNAVAILABLE","message":"Preço indisponível para método selecionado."}}, status=400)
+                subtotal += unit*qty
+                order_items.append((product,variant,unit,qty,size_label))
+            code = f"MYL-{timezone.now().strftime('%Y%m%d%H%M%S')}"
+            order=Order.objects.create(code=code, customer=None, status='AWAITING_SHIPPING', channel='WEB', currency='BRL', subtotal_cents=subtotal, discount_cents=0, shipping_cents=None, total_cents=None, payment_method=('CARD' if pref=='CARD' else 'PIX'), payment_status='PENDING', customer_note=None, admin_note=None, idempotency_key=idempotency_key,
+                                       shipping_recipient_name=customer.get('fullName'), shipping_phone=customer.get('phone'), shipping_cep=shipping.get('cep'), shipping_street=shipping.get('street'), shipping_number=shipping.get('number'), shipping_complement=shipping.get('complement'), shipping_district=shipping.get('district'), shipping_city=shipping.get('city'), shipping_state=str(shipping.get('state')).upper(), shipping_country='BR', created_at=now, updated_at=now)
+            for product,variant,unit,qty,size_label in order_items:
+                OrderItem.objects.create(order=order, product=product, variant=variant, product_name_snapshot=product.name, sku_snapshot=None, size_snapshot=size_label, color_snapshot=None, unit_price_cents=unit, quantity=qty, line_total_cents=unit*qty, created_at=now, updated_at=now)
+    except Exception as e:
+        if 'unique' in str(e).lower():
+            existing=Order.objects.filter(idempotency_key=idempotency_key).first()
+            if existing:
+                return Response({"success":True,"data":{"order":_public_order(existing),"idempotent":True,"nextStep":"AWAITING_SHIPPING_QUOTE","message":"Pedido já existia para esta idempotencyKey."}}, status=200)
+        raise
+    return Response({"success":True,"data":{"order":_public_order(order),"nextStep":"AWAITING_SHIPPING_QUOTE","message":"Pedido criado. Aguardando cotação de frete pelo administrador."}}, status=201)
+
+
+def _public_order(o):
+    return {"id":str(o.id),"code":o.code,"status":o.status,"paymentStatus":o.payment_status,"shippingCents":o.shipping_cents,"totalCents":o.total_cents,"subtotalCents":o.subtotal_cents,"currency":o.currency,"paymentMethod":o.payment_method,"createdAt":o.created_at.isoformat() if o.created_at else None}
+
+
+@api_view(["GET"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def checkout_order_detail(request, order_id):
+    o=Order.objects.filter(id=order_id).first()
+    if not o: return Response({"success":False,"error":{"code":"NOT_FOUND","message":"Order not found."}}, status=404)
+    data=_public_order(o); data['canPay']= (o.status != 'AWAITING_SHIPPING' and o.total_cents is not None)
+    return Response({"success":True,"data":{"order":data}})
+
+
+@api_view(["GET"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def checkout_payment_options(request, order_id):
+    o=Order.objects.prefetch_related('items__product').filter(id=order_id).first()
+    if not o: return Response({"success":False,"error":{"code":"NOT_FOUND","message":"Order not found."}}, status=404)
+    if o.status == 'AWAITING_SHIPPING' or o.total_cents is None or o.shipping_cents is None:
+        return Response({"success":False,"error":{"code":"SHIPPING_REQUIRED","message":"Shipping quote required before payment options."}}, status=409)
+    pix_sub=0; card_sub=0; card_ok=True
+    for it in o.items.all():
+        p=it.product
+        if not p: card_ok=False; pix_sub += it.line_total_cents; continue
+        pix_sub += (p.price_pix_cents or 0) * it.quantity
+        if p.price_normal_cents is None: card_ok=False
+        else: card_sub += p.price_normal_cents * it.quantity
+    shipping=o.shipping_cents
+    return Response({"success":True,"data":{"currency":o.currency,"shippingCents":shipping,"options":{
+        "pix":{"available":True,"subtotalCents":pix_sub,"totalCents":pix_sub+shipping},
+        "card": ({"available":True,"subtotalCents":card_sub,"totalCents":card_sub+shipping} if card_ok else {"available":False,"reason":"Preço no cartão indisponível para um ou mais itens."})
+    }}})

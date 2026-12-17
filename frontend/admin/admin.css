@@ -140,3 +140,99 @@ th { color: var(--admin-muted); font-weight: 600; background: #fafcfd; }
   .cards { grid-template-columns: 1fr; }
   .login-card { padding: 24px; }
 }
+
+
+/* MYLLER premium overrides */
+:root{
+  --admin-bg:#0B1017;
+  --admin-surface:#151C23;
+  --admin-surface-2:#1B242D;
+  --admin-line:#242B32;
+  --admin-text:#DCE8EF;
+  --admin-muted:#9AB0BE;
+  --admin-brand:#A8D5EA;
+  --admin-brand-2:#285C80;
+  --admin-danger:#d96c6c;
+  --admin-ok:#6fcf97;
+  --admin-gold:#D5B85A;
+  --admin-shadow:0 14px 40px rgba(0,0,0,.28);
+}
+body{background:radial-gradient(1200px 500px at 10% -10%, rgba(40,92,128,.25), transparent 60%), var(--admin-bg);color:var(--admin-text);}
+.sidebar{background:linear-gradient(180deg,#0B1017 0%, #121922 100%);border-right:1px solid #1f2a33;}
+.sidebar .admin-brand{color:#DCE8EF;}
+.nav-item{color:#B9CAD5;}
+.nav-item:hover{background:rgba(168,213,234,.08);color:#DCE8EF;}
+.nav-item.active{background:rgba(40,92,128,.28);color:#DCE8EF;border-color:rgba(168,213,234,.18);box-shadow:inset 3px 0 0 #A8D5EA;}
+.sidebar-foot{border-top:1px solid #22303a;}
+.mobile-bar{background:#0B1017;border-bottom:1px solid #1f2a33;}
+.topbar{background:rgba(21,28,35,.85);backdrop-filter: blur(8px);border-bottom:1px solid #22303a;}
+.topbar h1{color:#DCE8EF;}
+.card,.panel,.login-card{background:linear-gradient(180deg, rgba(27,36,45,.96), rgba(21,28,35,.96));border:1px solid #24313b;box-shadow:var(--admin-shadow);}
+.card-label{color:#9AB0BE;text-transform:uppercase;letter-spacing:.06em;font-size:.76rem;}
+.card-value{color:#DCE8EF;}
+.card-meta{color:#8ea6b5;}
+.panel-head{border-bottom:1px solid #24313b;}
+.panel-head h2{color:#DCE8EF;}
+th{background:#18222b;color:#A8D5EA;border-bottom:1px solid #24313b;}
+td{border-bottom:1px solid #1f2a33;color:#D5E1E8;}
+tr:hover td{background:rgba(168,213,234,.03);}
+.status{background:#1f2b34;color:#B9CAD5;}
+.status.paid,.status.PAID,.status.APPROVED{background:rgba(111,207,151,.14);color:#8be0ad;}
+.status.pending,.status.PENDING,.status.AWAITING_PAYMENT,.status.AWAITING_SHIPPING{background:rgba(213,184,90,.14);color:#E6CC7A;}
+.status.canceled,.status.CANCELED,.status.FAILED,.status.REJECTED{background:rgba(217,108,108,.14);color:#f0a0a0;}
+.btn-primary{background:linear-gradient(180deg,#2f6a93,#285C80);color:#fff;border-color:#2f6a93;}
+.btn-primary:hover{background:linear-gradient(180deg,#3a7aa6,#2f6a93);}
+.btn-ghost{background:transparent;border-color:#31414d;color:#DCE8EF;}
+.btn-ghost:hover{background:rgba(168,213,234,.08);}
+.input, select.input, textarea.input{background:#0F161D;border:1px solid #2d3a45;color:#DCE8EF;}
+.input:focus{outline:2px solid rgba(168,213,234,.18);border-color:#3f6f91;}
+.label{color:#B9CAD5;}
+.notice{background:rgba(217,108,108,.1);border-color:rgba(217,108,108,.25);color:#f2b8b8;}
+.notice.warn{background:rgba(213,184,90,.1);border-color:rgba(213,184,90,.25);color:#ecd98f;}
+.empty-state,.loading-state{color:#9AB0BE;}
+.login-wrap{background:radial-gradient(800px 400px at 10% 0%, rgba(40,92,128,.35), transparent 60%), #0B1017;}
+.login-card .admin-brand{color:#DCE8EF;}
+.login-sub{color:#9AB0BE;}
+/* Dashboard premium */
+.dash-head{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;flex-wrap:wrap;margin-bottom:20px}
+.dash-kicker{color:#A8D5EA;font-size:.78rem;letter-spacing:.12em;text-transform:uppercase;margin-bottom:6px}
+.dash-title{margin:0;font-size:1.9rem;color:#DCE8EF}
+.dash-sub{margin:6px 0 0;color:#9AB0BE}
+.dash-controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.dash-controls select{background:#0F161D;border:1px solid #2d3a45;color:#DCE8EF;padding:10px 12px;border-radius:10px}
+.kpi-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:14px;margin-bottom:20px}
+.kpi-card{background:linear-gradient(180deg, rgba(27,36,45,.96), rgba(21,28,35,.96));border:1px solid #24313b;border-radius:16px;padding:18px;box-shadow:var(--admin-shadow);min-width:0}
+.kpi-top{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:10px}
+.kpi-icon{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;background:rgba(168,213,234,.1);color:#A8D5EA;font-size:1rem}
+.kpi-label{color:#9AB0BE;font-size:.78rem;text-transform:uppercase;letter-spacing:.05em}
+.kpi-value{font-size:1.6rem;font-weight:700;color:#DCE8EF;line-height:1.1}
+.kpi-meta{margin-top:8px;color:#8ea6b5;font-size:.8rem}
+.kpi-value.gold{color:#E6CC7A}
+.chart-grid{display:grid;grid-template-columns:2fr 1fr;gap:16px;margin-bottom:16px}
+.chart-card{background:linear-gradient(180deg, rgba(27,36,45,.96), rgba(21,28,35,.96));border:1px solid #24313b;border-radius:16px;padding:18px;box-shadow:var(--admin-shadow);min-width:0}
+.chart-card h3{margin:0 0 4px;color:#DCE8EF;font-size:1rem}
+.chart-card p{margin:0 0 14px;color:#9AB0BE;font-size:.85rem}
+.chart-wrap{position:relative;height:280px}
+.chart-wrap.small{height:260px}
+.dash-bottom{display:grid;grid-template-columns:1.6fr 1fr;gap:16px}
+.quick-actions{display:flex;gap:10px;flex-wrap:wrap}
+.quick-actions .btn{padding:.7rem 1rem}
+@media (max-width:1400px){.kpi-grid{grid-template-columns:repeat(3,minmax(0,1fr));}}
+@media (max-width:1100px){.chart-grid,.dash-bottom{grid-template-columns:1fr;}}
+@media (max-width:700px){.kpi-grid{grid-template-columns:1fr;}.dash-title{font-size:1.5rem;}.chart-wrap{height:240px}}
+
+
+/* Admin structure helpers */
+.page-head-row{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;padding:18px 20px;border-bottom:1px solid #24313b}
+.page-head-row h2{margin:0;font-size:1.05rem;color:#DCE8EF}
+.panel > .muted, .panel > p.muted, .panel > h3, .panel > form, .panel > div:not(.panel-head):not(.page-head-row):not(.table-wrap):not(.empty-state):not(.loading-state) {padding-left:20px;padding-right:20px}
+.panel > h3{padding-left:20px;padding-right:20px;color:#DCE8EF}
+.panel > .table-wrap{padding:0}
+#orders-list,#inventory-list,#customers-list,#categories-list,#sizes-list,#cms-banners-list,#cms-pages-list,#payments-list{padding:0 20px 16px}
+#order-detail,#customer-detail,#payment-detail{padding:0 20px 16px}
+#category-form,#size-form,#inventory-move-form,#cms-settings-form,#cms-banner-form,#cms-page-form,#profile-form,#password-form{padding:0 20px 16px}
+
+/* base for standalone btn classes */
+.btn-primary,.btn-ghost,.btn-danger{appearance:none;border:1px solid transparent;border-radius:10px;padding:0.8rem 1rem;font:inherit;font-weight:600;cursor:pointer;transition:transform .08s ease, background .2s ease, border-color .2s ease}
+.btn-danger{background:#b54a4a;color:#fff}
+.btn-danger:hover{background:#c95a5a}

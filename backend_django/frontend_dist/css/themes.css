@@ -1,0 +1,148 @@
+/* MYLLER theme overrides: semantic surfaces over the original visual language. */
+:root {
+  /* Preto profundo da nova identidade de luxo moderno. */
+  --night: #0b1017;
+  --ink: var(--night);
+}
+
+:root:not([data-theme='dark']) body {
+  background: var(--surface);
+  color: var(--text);
+}
+
+:root:not([data-theme='dark']) .section-title::after,
+:root:not([data-theme='dark']) .icon-btn,
+:root:not([data-theme='dark']) .btn--light,
+:root:not([data-theme='dark']) .price__tag {
+  color: var(--night);
+}
+
+:root:not([data-theme='dark']) .section-title::after {
+  background: var(--night);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --white: var(--night);
+  --off: #242b32;
+  --blue-50: #1b3547;
+  --blue-200: #527b91;
+  --gray: #242b32;
+  --ink: #dce8ef;
+  --muted: #a8d5ea;
+  --surface: var(--night);
+  --surface-raised: #242b32;
+  --surface-soft: #1b3547;
+  --text: #dce8ef;
+  --text-muted: #a8d5ea;
+  --border: #527b91;
+  --accent-text: #a8d5ea;
+  --gold: #d5b85a;
+}
+
+:root[data-theme='dark'] body {
+  background: var(--surface);
+  color: var(--text);
+}
+:root[data-theme='dark'] .header,
+:root[data-theme='dark'] .card,
+:root[data-theme='dark'] .perk,
+:root[data-theme='dark'] .pill,
+:root[data-theme='dark'] .qty,
+:root[data-theme='dark'] .cart-layer,
+:root[data-theme='dark'] .qv,
+:root[data-theme='dark'] .qv__close,
+:root[data-theme='dark'] .nl__input {
+  background: var(--surface-raised);
+}
+:root[data-theme='dark'] .header.is-scrolled {
+  background: rgba(11, 16, 23, 0.86);
+}
+:root[data-theme='dark'] .hero,
+:root[data-theme='dark'] .section--tint,
+:root[data-theme='dark'] .about {
+  background: var(--off);
+}
+:root[data-theme='dark'] .card--feature {
+  background: linear-gradient(135deg, var(--surface-raised), var(--blue-50));
+}
+:root[data-theme='dark'] .btn--light {
+  background: var(--surface-soft);
+  color: var(--accent-text);
+}
+:root[data-theme='dark'] .btn--light:hover {
+  background: var(--blue-50);
+}
+:root[data-theme='dark'] .btn--ghost {
+  color: var(--accent-text);
+  border-color: var(--accent-text);
+}
+:root[data-theme='dark'] .logo,
+:root[data-theme='dark'] .eyebrow,
+:root[data-theme='dark'] .hero__title em,
+:root[data-theme='dark'] .about__quote,
+:root[data-theme='dark'] .price__pix,
+:root[data-theme='dark'] .badge-off,
+:root[data-theme='dark'] .section-title::after {
+  color: var(--accent-text);
+}
+:root[data-theme='dark'] .section-title::after {
+  background: var(--accent-text);
+}
+:root[data-theme='dark'] .badge-off {
+  background: var(--blue-50);
+}
+:root[data-theme='dark'] .badge-launch,
+:root[data-theme='dark'] .badge-launch--soft {
+  background: var(--gold);
+  color: var(--night);
+}
+:root[data-theme='dark'] .pill {
+  color: var(--text);
+  border-color: var(--border);
+}
+:root[data-theme='dark'] .nl__input {
+  color: var(--text);
+  border-color: var(--border);
+}
+:root[data-theme='dark'] .cart-layer,
+:root[data-theme='dark'] .qv,
+:root[data-theme='dark'] .qv__close {
+  color: var(--text);
+}
+:root[data-theme='dark'] .toast,
+:root[data-theme='dark'] .tip {
+  color: var(--text);
+}
+:root[data-theme='dark'] .empty {
+  background: var(--surface-raised);
+}
+:root[data-theme='dark'] .ph {
+  background:
+    radial-gradient(circle at 30% 20%, var(--surface-soft) 0%, transparent 55%),
+    linear-gradient(160deg, var(--blue-50), var(--surface-soft));
+}
+:root[data-theme='dark'] .ph--2 {
+  background:
+    radial-gradient(circle at 70% 15%, var(--surface-soft) 0%, transparent 55%),
+    linear-gradient(200deg, var(--off), var(--surface-soft));
+}
+:root[data-theme='dark'] .ph--3 {
+  background:
+    radial-gradient(circle at 40% 80%, var(--surface-soft) 0%, transparent 50%),
+    linear-gradient(140deg, var(--blue-50), var(--blue-200));
+}
+:root[data-theme='dark'] .about__frame {
+  background:
+    radial-gradient(circle at 30% 18%, var(--surface-soft) 0%, transparent 50%),
+    linear-gradient(170deg, var(--blue-50), var(--surface-soft) 70%, var(--blue-200));
+}
+:root[data-theme='dark'] :focus-visible {
+  outline-color: var(--accent-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    scroll-behavior: auto;
+  }
+}

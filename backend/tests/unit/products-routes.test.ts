@@ -84,14 +84,14 @@ describe('products routes (unit, mocked prisma)', () => {
   });
 
   it('POST / rejects missing required fields', async () => {
-    const res = await request(makeApp()).post('/api/v1/admin/products').send({ name: 'X' });
+    const res = await request(makeApp()).post('/api/v1/admin/products').set('sec-fetch-site','same-origin').send({ name: 'X' });
     expect(res.status).toBe(400);
     expect(res.body.success).toBe(false);
   });
 
   it('POST / rejects missing category', async () => {
     prismaMock.category.findUnique.mockResolvedValue(null);
-    const res = await request(makeApp()).post('/api/v1/admin/products').send({
+    const res = await request(makeApp()).post('/api/v1/admin/products').set('sec-fetch-site','same-origin').send({
       name: 'Vestido',
       slug: 'vestido',
       categoryId: '11111111-1111-1111-1111-111111111111',
@@ -104,7 +104,7 @@ describe('products routes (unit, mocked prisma)', () => {
   it('POST / rejects duplicate slug', async () => {
     prismaMock.category.findUnique.mockResolvedValue({ id: 'c1' });
     prismaMock.product.findUnique.mockResolvedValueOnce({ id: 'existing' }); // slug exists
-    const res = await request(makeApp()).post('/api/v1/admin/products').send({
+    const res = await request(makeApp()).post('/api/v1/admin/products').set('sec-fetch-site','same-origin').send({
       name: 'Vestido',
       slug: 'vestido',
       categoryId: 'c1',
@@ -134,7 +134,7 @@ describe('products routes (unit, mocked prisma)', () => {
       variants: [],
     });
 
-    const res = await request(makeApp()).post('/api/v1/admin/products').send({
+    const res = await request(makeApp()).post('/api/v1/admin/products').set('sec-fetch-site','same-origin').send({
       name: 'Vestido',
       slug: 'vestido',
       categoryId: 'c1',
@@ -177,14 +177,14 @@ describe('products routes (unit, mocked prisma)', () => {
 
   it('PATCH /:id returns 404 for missing product', async () => {
     prismaMock.product.findUnique.mockResolvedValue(null);
-    const res = await request(makeApp()).patch('/api/v1/admin/products/p1').send({ name: 'Novo' });
+    const res = await request(makeApp()).patch('/api/v1/admin/products/p1').set('sec-fetch-site','same-origin').send({ name: 'Novo' });
     expect(res.status).toBe(404);
   });
 
   it('PATCH /:id rejects duplicate slug', async () => {
     prismaMock.product.findUnique.mockResolvedValue({ id: 'p1' }); // existing
     prismaMock.product.findFirst.mockResolvedValue({ id: 'other' }); // slug exists
-    const res = await request(makeApp()).patch('/api/v1/admin/products/p1').send({ slug: 'taken' });
+    const res = await request(makeApp()).patch('/api/v1/admin/products/p1').set('sec-fetch-site','same-origin').send({ slug: 'taken' });
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('SLUG_EXISTS');
   });
@@ -196,21 +196,21 @@ describe('products routes (unit, mocked prisma)', () => {
       description: null, pricePixCents: 2000, priceNormalCents: null, isActive: true,
       category: { id: 'c1', name: 'Vestidos', slug: 'vestidos' }, images: [], variants: [],
     });
-    const res = await request(makeApp()).patch('/api/v1/admin/products/p1').send({ name: 'Novo', pricePixCents: 2000 });
+    const res = await request(makeApp()).patch('/api/v1/admin/products/p1').set('sec-fetch-site','same-origin').send({ name: 'Novo', pricePixCents: 2000 });
     expect(res.status).toBe(200);
     expect(res.body.data.name).toBe('Novo');
   });
 
   it('DELETE /:id soft deletes product', async () => {
     prismaMock.product.update.mockResolvedValue({ id: 'p1', name: 'Vestido', slug: 'vestido', isActive: false });
-    const res = await request(makeApp()).delete('/api/v1/admin/products/p1');
+    const res = await request(makeApp()).delete('/api/v1/admin/products/p1').set('sec-fetch-site','same-origin');
     expect(res.status).toBe(200);
     expect(res.body.data.isActive).toBe(false);
   });
 
   it('DELETE /:id returns 404 when missing', async () => {
     prismaMock.product.update.mockRejectedValue({ code: 'P2025' });
-    const res = await request(makeApp()).delete('/api/v1/admin/products/p404');
+    const res = await request(makeApp()).delete('/api/v1/admin/products/p404').set('sec-fetch-site','same-origin');
     expect(res.status).toBe(404);
   });
 
@@ -218,7 +218,7 @@ describe('products routes (unit, mocked prisma)', () => {
     prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => unknown) => fn(prismaMock));
     prismaMock.product.findUnique.mockResolvedValue({ id: 'p1', name: 'Vestido', isActive: true });
     prismaMock.product.update.mockResolvedValue({ id: 'p1', name: 'Vestido', isActive: false });
-    const res = await request(makeApp()).patch('/api/v1/admin/products/p1/toggle');
+    const res = await request(makeApp()).patch('/api/v1/admin/products/p1/toggle').set('sec-fetch-site','same-origin');
     expect(res.status).toBe(200);
     expect(res.body.data.isActive).toBe(false);
   });
@@ -226,7 +226,7 @@ describe('products routes (unit, mocked prisma)', () => {
   it('PATCH /:id/toggle returns 404 when missing', async () => {
     prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => unknown) => fn(prismaMock));
     prismaMock.product.findUnique.mockResolvedValue(null);
-    const res = await request(makeApp()).patch('/api/v1/admin/products/missing/toggle');
+    const res = await request(makeApp()).patch('/api/v1/admin/products/missing/toggle').set('sec-fetch-site','same-origin');
     expect(res.status).toBe(404);
   });
 
@@ -234,6 +234,7 @@ describe('products routes (unit, mocked prisma)', () => {
     prismaMock.product.findUnique.mockResolvedValue({ id: 'p1', _count: { images: 0 } });
     const res = await request(makeApp())
       .post('/api/v1/admin/products/p1/images/upload')
+      .set('sec-fetch-site','same-origin')
       .set('Content-Type', 'text/plain')
       .send('x');
     expect(res.status).toBe(415);
@@ -246,6 +247,7 @@ describe('products routes (unit, mocked prisma)', () => {
     };
     const res = await request(makeApp())
       .post('/api/v1/admin/products/p1/images/upload')
+      .set('sec-fetch-site','same-origin')
       .set('Content-Type', 'image/webp')
       .send(Buffer.from([1, 2, 3]));
     expect(res.status).toBe(201);

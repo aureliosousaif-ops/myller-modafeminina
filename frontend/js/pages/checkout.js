@@ -163,7 +163,7 @@ async function preparePayment() {
   const pref = getFormData().paymentMethodPreference;
   const chosen = pref === 'CARD' ? options.card : options.pix;
   if (!chosen || !chosen.available) {
-    const other = pref === 'CARD' ? options.pix : options.card;
+    const other = null;
     if (other && other.available) {
       showNotice(`Método selecionado indisponível. Motivo: ${chosen?.reason || 'indisponível'}. Você pode criar um novo pedido com outro método.`, 'error');
     } else {
@@ -173,10 +173,10 @@ async function preparePayment() {
   }
 
   $('payment-panel').style.display = 'block';
-  const cardReason = !options.card?.available ? (options.card?.reason || 'Preço de cartão não cadastrado para um ou mais itens.') : '';
-  const note = (!options.card?.available) ? ` Cartão indisponível: ${cardReason}` : '';
+  const cardReason = '';
+  const note = '';
   $('payment-amount-label').textContent = `Total a pagar (${pref}): ${money(chosen.totalCents)} (subtotal ${money(chosen.subtotalCents)} + frete ${money(data.data.shippingCents)}).${note}`;
-  await renderBrick(chosen.totalCents, { pix: !!options.pix?.available, card: !!options.card?.available });
+  await renderBrick(chosen.totalCents, { pix: !!options.pix?.available, card: false });
 }
 
 async function renderBrick(amountCents, optionsAvailable) {
@@ -198,8 +198,8 @@ async function renderBrick(amountCents, optionsAvailable) {
 
   const paymentMethods = { maxInstallments: 12 };
   if (optionsAvailable?.pix) paymentMethods.bankTransfer = 'all';
-  if (optionsAvailable?.card) { paymentMethods.creditCard = 'all'; paymentMethods.debitCard = 'all'; }
-  if (!optionsAvailable?.pix && !optionsAvailable?.card) { paymentMethods.bankTransfer = 'all'; }
+  // Cartão desabilitado para novas compras (histórico preservado)
+  if (!optionsAvailable?.pix) { paymentMethods.bankTransfer = 'all'; }
   const settings = {
     initialization: {
       amount,
@@ -213,7 +213,7 @@ async function renderBrick(amountCents, optionsAvailable) {
       onReady: () => {},
       onSubmit: async ({ selectedPaymentMethod, formData }) => {
         try {
-          const method = selectedPaymentMethod === 'bank_transfer' || selectedPaymentMethod === 'pix' || formData?.payment_method_id === 'pix' ? 'PIX' : 'CARD';
+          const method = 'PIX';
           // Enforce method matches order pricing method
           if (currentOrder && currentOrder.paymentMethod && method !== currentOrder.paymentMethod) {
             showNotice(`Este pedido foi criado para ${currentOrder.paymentMethod}. Gere um novo pedido para pagar com ${method}.`, 'error');

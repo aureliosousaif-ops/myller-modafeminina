@@ -59,7 +59,7 @@ describe('admin inventory routes (unit)', () => {
   });
 
   it('POST /inventory/movements rejects invalid payload', async () => {
-    const res = await request(makeApp()).post('/api/v1/admin/inventory/movements').send({});
+    const res = await request(makeApp()).post('/api/v1/admin/inventory/movements').set('sec-fetch-site','same-origin').send({});
     expect(res.status).toBe(400);
   });
 
@@ -69,7 +69,7 @@ describe('admin inventory routes (unit)', () => {
       id: 'v1', inventory: { id: 'i1', quantityOnHand: 1, quantityReserved: 0, minStock: 0 },
       product: { id: 'p1', name: 'Vestido' }, size: { label: 'M' },
     });
-    const res = await request(makeApp()).post('/api/v1/admin/inventory/movements').send({
+    const res = await request(makeApp()).post('/api/v1/admin/inventory/movements').set('sec-fetch-site','same-origin').send({
       variantId: 'v1', type: 'OUT', quantity: 5,
     });
     expect(res.status).toBe(409);
@@ -84,7 +84,7 @@ describe('admin inventory routes (unit)', () => {
     });
     prismaMock.inventory.update.mockResolvedValue({ id: 'i1', variantId: 'v1', quantityOnHand: 6, quantityReserved: 0, minStock: 0 });
     prismaMock.inventoryMovement.create.mockResolvedValue({ id: 'm1', variantId: 'v1', type: 'IN', quantity: 5, reason: null });
-    const res = await request(makeApp()).post('/api/v1/admin/inventory/movements').send({
+    const res = await request(makeApp()).post('/api/v1/admin/inventory/movements').set('sec-fetch-site','same-origin').send({
       variantId: 'v1', type: 'IN', quantity: 5,
     });
     expect(res.status).toBe(201);

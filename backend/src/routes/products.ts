@@ -2,6 +2,7 @@ import express, { Router, type Request, type Response } from 'express';
 import { getPrisma } from '../database/prisma.js';
 import { requireAdmin } from '../middlewares/require-admin.js';
 import { requirePermission } from '../middlewares/require-permission.js';
+import { requireTrustedOrigin } from '../middlewares/require-trusted-origin.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import {
   deleteStoredProductImage,
@@ -15,6 +16,7 @@ import {
 const productRouter = Router();
 
 productRouter.use(requireAdmin);
+productRouter.use(requireTrustedOrigin);
 
 const PRODUCT_SECTIONS = ['DROP', 'COLECAO'] as const;
 type ProductSection = (typeof PRODUCT_SECTIONS)[number];

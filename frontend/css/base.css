@@ -1,4 +1,6 @@
 /* ---------- 2. BASE ---------- */
+[hidden] { display: none !important; }
+
 *,
 *::before,
 *::after {

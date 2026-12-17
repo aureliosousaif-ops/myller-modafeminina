@@ -1,0 +1,561 @@
+import { CONFIG } from './config.js';
+import { FILTERS, PRODUCTS } from './data/products.js';
+import { store } from './modules/storage.js';
+import { waLink } from './modules/whatsapp.js';
+import { createProductView } from './modules/product-view.js';
+import { createCart } from './modules/cart.js';
+import { initNewsletter } from './modules/newsletter.js';
+import { createCatalog } from './modules/catalog.js';
+import { createOverlayController } from './modules/overlays.js';
+
+/* =========================================================
+   MYLLER — script
+   1. Dados  2. Config  3. Utilitários  4. Overlays
+   5. Header/scrollspy  6. Produtos  7. Filtros  8. Modal
+   9. Sacola  10. Newsletter  11. Reveal  12. Extras  13. Init
+   ========================================================= */
+(function () {
+  'use strict';
+
+  /* ---------- 3. UTILITÁRIOS ---------- */
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const BRL = (n) =>
+    new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(n);
+  const esc = (s) =>
+    String(s).replace(
+      /[&<>"']/g,
+      (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+    );
+  const byId = (id) => PRODUCTS.find((p) => p.id === id);
+  const isReduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const productView = createProductView({ formatCurrency: BRL, escape: esc });
+  const catalog = createCatalog({ products: PRODUCTS, filters: FILTERS });
+
+  /* Toast */
+  let toastTimer;
+  function toast(msg) {
+    const el = $('#toast');
+    el.textContent = msg;
+    el.classList.add('is-show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('is-show'), 2600);
+  }
+
+  /* ---------- 4. OVERLAYS (menu, sacola, modal) ---------- */
+  const { openLayer, closeLayer, closeAllLayers } = createOverlayController({
+    document,
+    window,
+    menuButton: $('#burger'),
+    menuLayer: $('#menuLayer'),
+  });
+
+  /* ---------- 5. HEADER, SCROLLSPY, ÂNCORAS ---------- */
+  const header = $('#header');
+  const navLinks = $$('[data-nav]');
+  let spyCurrent = 'home',
+    atBottom = false;
+
+  function setActive(id) {
+    navLinks.forEach((a) => {
+      const on = a.getAttribute('href') === '#' + id;
+      a.classList.toggle('is-active', on);
+      if (on) a.setAttribute('aria-current', 'location');
+      else a.removeAttribute('aria-current');
+    });
+  }
+  function initScrollspy() {
+    if (!('IntersectionObserver' in window)) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((en) => {
+          if (en.isIntersecting) {
+            spyCurrent = en.target.id;
+            if (!atBottom) setActive(spyCurrent);
+          }
+        });
+      },
+      { rootMargin: '-40% 0px -55% 0px' },
+    );
+    ['home', 'novidades', 'colecoes', 'categorias', 'sobre', 'contato'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) io.observe(el);
+    });
+    setActive('home');
+  }
+
+  let ticking = false;
+  function onScroll() {
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(() => {
+      ticking = false;
+      const y = window.scrollY || window.pageYOffset;
+      header.classList.toggle('is-scrolled', y > 20);
+      $('#toTop').classList.toggle('is-visible', y > 400);
+      const bottom = window.innerHeight + y >= document.documentElement.scrollHeight - 3 && y > 200;
+      if (bottom !== atBottom) {
+        atBottom = bottom;
+        setActive(bottom ? 'contato' : spyCurrent);
+      }
+    });
+  }
+  window.addEventListener('scroll', onScroll, { passive: true });
+
+  /* Âncoras com rolagem suave (e menu/overlays fechando antes) */
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest('a[href^="#"]');
+    if (!a) return;
+    const href = a.getAttribute('href');
+    if (href === '#' || a.hasAttribute('data-placeholder')) {
+      e.preventDefault();
+      if (a.hasAttribute('data-placeholder')) toast('Política de trocas e devoluções em breve.');
+      return;
+    }
+    const target = document.getElementById(href.slice(1));
+    if (!target) return;
+    e.preventDefault();
+    if (a.dataset.filter) setFilter(a.dataset.filter);
+    closeAllLayers();
+    const behavior = isReduced() ? 'auto' : 'smooth';
+    requestAnimationFrame(() => {
+      if (href === '#home') window.scrollTo({ top: 0, behavior });
+      else target.scrollIntoView({ behavior, block: 'start' });
+    });
+    try {
+      history.replaceState(null, '', href);
+    } catch {
+      // History replacement is optional in restricted browsing contexts.
+    }
+  });
+
+  $('#burger').addEventListener('click', () => openLayer($('#menuLayer')));
+  $('#toTop').addEventListener('click', () =>
+    window.scrollTo({ top: 0, behavior: isReduced() ? 'auto' : 'smooth' }),
+  );
+
+  /* ---------- 6. PRODUTOS ---------- */
+  function renderDrop() {
+    const list = catalog.list('drop');
+    $('#dropTrack').innerHTML = list.map((p, i) => productView.card(p, i, 'drop')).join('');
+  }
+  function renderCollection() {
+    const list = catalog.list('colecao');
+    $('#colGrid').innerHTML = list
+      .map((p, i) => productView.card(p, i, i === 0 ? 'feature' : 'row'))
+      .join('');
+  }
+
+  /* delegação: abrir modal pelo card / botão "Adicionar à sacola" */
+  document.addEventListener('click', (e) => {
+    const open = e.target.closest('[data-open]');
+    if (open) {
+      openModal(open.dataset.open);
+      return;
+    }
+    const quick = e.target.closest('[data-quick]');
+    if (quick) openModal(quick.dataset.quick, { hint: true }); // tamanho é obrigatório → abre o modal
+  });
+
+  /* Carrossel: setas */
+  function initCarousel() {
+    const track = $('#dropTrack');
+    const step = (dir) =>
+      track.scrollBy({
+        left: dir * track.clientWidth * 0.8,
+        behavior: isReduced() ? 'auto' : 'smooth',
+      });
+    $('#dropPrev').addEventListener('click', () => step(-1));
+    $('#dropNext').addEventListener('click', () => step(1));
+  }
+
+  /* ---------- 7. FILTROS ---------- */
+  let swapTimer;
+  function buildFilters() {
+    $('#filters').innerHTML = FILTERS.map(
+      (f) =>
+        `<button type="button" class="pill" data-filter-btn="${esc(f)}" aria-pressed="${f === catalog.filter}">${esc(f)}</button>`,
+    ).join('');
+    $('#footerCats').innerHTML = FILTERS.slice(1)
+      .map((f) => `<li><a href="#categorias" data-filter="${esc(f)}">${esc(f)}</a></li>`)
+      .join('');
+  }
+  function renderGrid() {
+    const grid = $('#productGrid');
+    const list = catalog.visibleProducts();
+    const currentFilter = catalog.filter;
+    if (!list.length) {
+      const msg = `Olá! Gostaria de ser avisada quando chegarem novidades em ${currentFilter} na MYLLER.`;
+      grid.innerHTML = `<div class="empty reveal"><svg class="ico" aria-hidden="true"><use href="#i-hanger"/></svg>
+      <h3>Novidades chegando em breve ✨</h3>
+      <p>Ainda não temos peças em ${esc(currentFilter)}, mas logo teremos novidades.</p>
+      <a class="btn btn--primary" href="${waLink(msg)}" target="_blank" rel="noopener noreferrer"><svg class="ico ico--fill" aria-hidden="true"><use href="#i-wa"/></svg>Avise-me pelo WhatsApp</a></div>`;
+      $('#resultsInfo').textContent = 'Nenhuma peça nesta categoria por enquanto.';
+    } else {
+      grid.innerHTML = list.map((p, i) => productView.card(p, i)).join('');
+      $('#resultsInfo').textContent =
+        `${list.length} ${list.length === 1 ? 'peça' : 'peças'} em ${currentFilter === 'Todos' ? 'todas as categorias' : currentFilter}`;
+    }
+    observeReveals(grid);
+  }
+  function setFilter(cat) {
+    if (!catalog.filters.includes(cat)) return;
+    const changed = cat !== catalog.filter;
+    catalog.select(cat);
+    const bar = $('#filters');
+    $$('.pill', bar).forEach((b) => {
+      const on = b.dataset.filterBtn === catalog.filter;
+      b.setAttribute('aria-pressed', String(on));
+      if (on)
+        bar.scrollTo({
+          left: b.offsetLeft - (bar.clientWidth - b.offsetWidth) / 2,
+          behavior: isReduced() ? 'auto' : 'smooth',
+        });
+    });
+    if (!changed) return;
+    const grid = $('#productGrid');
+    grid.classList.add('is-swapping'); // fade out → troca → fade in
+    clearTimeout(swapTimer);
+    swapTimer = setTimeout(() => {
+      renderGrid();
+      grid.classList.remove('is-swapping');
+    }, 300);
+  }
+  $('#filters').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-filter-btn]');
+    if (b) setFilter(b.dataset.filterBtn);
+  });
+
+  /* ---------- 8. MODAL DE VISUALIZAÇÃO RÁPIDA ---------- */
+  const modalLayer = $('#modalLayer');
+  const qvContent = $('#qvContent');
+  const modal = { product: null, size: null, qty: 1 };
+
+  function modalWaText() {
+    const p = modal.product;
+    return (
+      'Olá! Tenho interesse nesta peça da MYLLER:\n\n' +
+      '• Peça: ' +
+      p.name +
+      '\n' +
+      '• Tamanho: ' +
+      (modal.size || '(a definir)') +
+      '\n' +
+      '• Quantidade: ' +
+      modal.qty +
+      '\n' +
+      '• Valor no Pix: ' +
+      BRL(p.pricePix) +
+      (modal.qty > 1 ? ' cada (total ' + BRL(p.pricePix * modal.qty) + ')' : '')
+    );
+  }
+  function updateModalLinks() {
+    const a = $('#qvWa');
+    if (a) a.href = waLink(modalWaText());
+    const out = $('#qvQty');
+    if (out) out.textContent = modal.qty;
+    const minus = $('[data-qv="minus"]');
+    if (minus) minus.disabled = modal.qty <= 1;
+  }
+  function qvMessage(msg, isError) {
+    const w = $('#qvWarn');
+    w.textContent = msg;
+    w.hidden = false;
+    w.setAttribute('role', isError ? 'alert' : 'status');
+    w.classList.toggle('is-error', !!isError);
+    if (isError) {
+      [w, $('.sizes', qvContent)].forEach((el) => {
+        el.classList.remove('shake');
+        void el.offsetWidth;
+        el.classList.add('shake');
+      });
+      const first = $('.sizes input', qvContent);
+      if (first) first.focus({ preventScroll: true });
+    }
+  }
+  function openModal(id, opts) {
+    const p = byId(id);
+    if (!p) return;
+    modal.product = p;
+    modal.size = null;
+    modal.qty = 1;
+    qvContent.innerHTML = `
+    <div class="qv__media">${productView.media(p, PRODUCTS.indexOf(p), true)}</div>
+    <div class="qv__info">
+      <p class="card__cat">${esc(p.category)}</p>
+      <h2 class="qv__title" id="qvTitle">${esc(p.name)}</h2>
+      ${productView.price(p)}
+      <p class="qv__desc">${esc(p.description || '')}</p>
+      <fieldset>
+        <legend>Tamanho</legend>
+        <div class="sizes">
+          ${p.sizes.map((s) => `<label class="size"><input type="radio" name="size" value="${esc(s)}"><span>${esc(s)}</span></label>`).join('')}
+        </div>
+      </fieldset>
+      <p class="qv__warn" id="qvWarn" role="status" hidden></p>
+      <div class="qv__row"><span id="qvQtyLabel">Quantidade</span>
+        <div class="qty" role="group" aria-labelledby="qvQtyLabel">
+          <button type="button" data-qv="minus" aria-label="Diminuir quantidade">−</button>
+          <output id="qvQty" aria-live="polite">1</output>
+          <button type="button" data-qv="plus" aria-label="Aumentar quantidade">+</button>
+        </div>
+      </div>
+      <div class="qv__actions">
+        <button type="button" class="btn btn--primary" data-qv="add">Adicionar à sacola</button>
+        <a class="btn btn--ghost" id="qvWa" href="#contato" target="_blank" rel="noopener noreferrer"><svg class="ico ico--fill" aria-hidden="true"><use href="#i-wa"/></svg>Comprar pelo WhatsApp</a>
+      </div>
+    </div>`;
+    updateModalLinks();
+    if (opts && opts.hint) qvMessage('Escolha o tamanho para adicionar à sacola.', false);
+    openLayer(modalLayer, '.sizes input');
+  }
+  qvContent.addEventListener('change', (e) => {
+    if (e.target.name === 'size') {
+      modal.size = e.target.value;
+      const w = $('#qvWarn');
+      w.hidden = true;
+      w.textContent = '';
+      updateModalLinks();
+    }
+  });
+  qvContent.addEventListener('click', (e) => {
+    const wa = e.target.closest('#qvWa');
+    if (wa) {
+      if (!modal.size) {
+        e.preventDefault();
+        qvMessage('Selecione um tamanho para continuar.', true);
+      }
+      return;
+    }
+    const btn = e.target.closest('[data-qv]');
+    if (!btn) return;
+    const act = btn.dataset.qv;
+    if (act === 'minus') {
+      modal.qty = Math.max(1, modal.qty - 1);
+      updateModalLinks();
+    }
+    if (act === 'plus') {
+      modal.qty = Math.min(10, modal.qty + 1);
+      updateModalLinks();
+    }
+    if (act === 'add') {
+      if (!modal.size) {
+        qvMessage('Selecione um tamanho para continuar.', true);
+        return;
+      }
+      addToCart(modal.product.id, modal.size, modal.qty);
+      closeLayer(modalLayer);
+    }
+  });
+
+  /* ---------- 9. SACOLA ---------- */
+  const cart = createCart({ products: PRODUCTS, storage: store, storageKey: CONFIG.cartKey });
+
+  function addToCart(id, size, qty) {
+    if (!cart.add(id, size, qty)) return;
+    renderCart();
+    const badge = $('#cartCount');
+    badge.classList.remove('bump');
+    void badge.offsetWidth;
+    badge.classList.add('bump');
+    toast('Peça adicionada à sacola');
+  }
+  function renderCart() {
+    const items = cart.items;
+    const count = cart.count();
+    const btn = $('#cartBtn');
+    $('#cartCount').textContent = count > 99 ? '99+' : count;
+    btn.classList.toggle('has-items', count > 0);
+    btn.setAttribute(
+      'aria-label',
+      count ? `Abrir sacola, ${count} ${count === 1 ? 'item' : 'itens'}` : 'Abrir sacola, vazia',
+    );
+    $('#cartSub').textContent = count ? `(${count} ${count === 1 ? 'item' : 'itens'})` : '';
+
+    const body = $('#cartBody'),
+      foot = $('#cartFoot');
+    if (!items.length) {
+      foot.hidden = true;
+      body.innerHTML = `<div class="cart-empty"><svg class="ico" aria-hidden="true"><use href="#i-bag"/></svg>
+      <h3>Sua sacola está vazia</h3><p>Que tal dar uma olhadinha nas nossas peças? Tem muita novidade linda por aqui.</p>
+      <a class="btn btn--primary" href="#categorias">Ver peças</a></div>`;
+      return;
+    }
+    foot.hidden = false;
+    body.innerHTML =
+      '<ul class="cart-list">' +
+      items
+        .map((i) => {
+          const p = byId(i.id);
+          return `<li class="cart-item" data-id="${esc(i.id)}" data-size="${esc(i.size)}">
+      <div class="cart-item__thumb">${productView.cartThumbnail(p)}</div>
+      <div>
+        <p class="cart-item__name">${esc(p.name)}</p>
+        <p class="cart-item__meta">Tamanho: ${esc(i.size)}</p>
+        <p class="cart-item__price">${BRL(p.pricePix * i.qty)} <span class="cart-item__price-note">no Pix</span></p>
+        <div class="qty" role="group" aria-label="Quantidade de ${esc(p.name)}, tamanho ${esc(i.size)}">
+          <button type="button" data-cart="minus" aria-label="Diminuir quantidade" ${i.qty <= 1 ? 'disabled' : ''}>−</button>
+          <output>${i.qty}</output>
+          <button type="button" data-cart="plus" aria-label="Aumentar quantidade">+</button>
+        </div>
+      </div>
+      <button type="button" class="remove" data-cart="remove" aria-label="Remover ${esc(p.name)} tamanho ${esc(i.size)} da sacola"><svg class="ico" aria-hidden="true"><use href="#i-trash"/></svg></button>
+    </li>`;
+        })
+        .join('') +
+      '</ul>';
+    $('#cartTotal').textContent = BRL(cart.total());
+
+    const lines = items.map((i, n) => {
+      const p = byId(i.id);
+      return `${n + 1}. ${p.name} — Tam. ${i.size} — ${i.qty}x — ${BRL(p.pricePix * i.qty)}`;
+    });
+    const msg =
+      'Olá! Gostaria de finalizar meu pedido na MYLLER:\n\n' +
+      lines.join('\n') +
+      '\n\nTotal no Pix: ' +
+      BRL(cart.total()) +
+      '\n\nPode me passar o valor do frete? Obrigada!';
+    $('#checkoutBtn').href = waLink(msg);
+  }
+  $('#cartBody').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-cart]');
+    if (!b) return;
+    const li = b.closest('.cart-item');
+    const act = b.dataset.cart;
+    const id = li.dataset.id;
+    const size = li.dataset.size;
+    if (act === 'plus') cart.change(id, size, 1);
+    if (act === 'minus') cart.change(id, size, -1);
+    if (act === 'remove') cart.remove(id, size);
+    renderCart();
+    if (act === 'remove') {
+      const next = $('.remove', $('#cartBody')) || $('#cartBody a.btn');
+      if (next) next.focus({ preventScroll: true });
+    }
+  });
+  $('#cartBtn').addEventListener('click', () => openLayer($('#cartLayer')));
+
+  /* ---------- 10. NEWSLETTER ---------- */
+  initNewsletter({
+    form: $('#nlForm'),
+    input: $('#nlEmail'),
+    message: $('#nlMsg'),
+    endpoint: CONFIG.newsletterEndpoint,
+    createWhatsAppLink: waLink,
+  });
+
+  /* ---------- 11. REVEAL ON SCROLL ---------- */
+  let revealIO = null;
+  function observeReveals(root) {
+    const els = $$('.reveal:not(.is-visible)', root || document);
+    if (!els.length) return;
+    if (!('IntersectionObserver' in window)) {
+      els.forEach((el) => el.classList.add('is-visible'));
+      return;
+    }
+    if (!revealIO) {
+      revealIO = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((en) => {
+            if (en.isIntersecting) {
+              en.target.classList.add('is-visible');
+              revealIO.unobserve(en.target);
+            } // anima só uma vez
+          });
+        },
+        { threshold: 0.12, rootMargin: '0px 0px -6% 0px' },
+      );
+    }
+    els.forEach((el) => revealIO.observe(el));
+  }
+
+  /* ---------- 12. EXTRAS ---------- */
+  /* Links de WhatsApp com a mensagem padrão (codificada) */
+  $$('a[data-wa]').forEach((a) => {
+    a.href = waLink(a.dataset.waMessage || CONFIG.defaultMsg);
+  });
+  $$('a[data-wa-policy]').forEach((a) => {
+    a.href = waLink(CONFIG.policyMsg);
+  });
+
+  /* ---------- 12b. CONTA DO CLIENTE (navbar) ---------- */
+  function initAccountMenu() {
+    const btn = $('#accountBtn');
+    const dd = $('#accountDropdown');
+    const guest = dd?.querySelector('[data-account-guest]');
+    const auth = dd?.querySelector('[data-account-auth]');
+    const logoutBtn = $('#accountLogoutBtn');
+    if (!btn || !dd) return;
+
+    const close = () => { dd.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
+    const open = () => { dd.hidden = false; btn.setAttribute('aria-expanded', 'true'); };
+    btn.addEventListener('click', (e) => { e.preventDefault(); dd.hidden ? open() : close(); });
+    document.addEventListener('click', (e) => { if (!dd.hidden && !e.target.closest('#accountMenu')) close(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+
+    async function refresh() {
+      try {
+        const res = await fetch('/api/v1/store/auth/me', { credentials: 'include' });
+        const data = await res.json().catch(() => null);
+        const logged = !!(res.ok && data?.success && data?.data?.customer);
+        if (guest) guest.hidden = logged;
+        if (auth) auth.hidden = !logged;
+      } catch {
+        if (guest) guest.hidden = false;
+        if (auth) auth.hidden = true;
+      }
+    }
+
+    logoutBtn?.addEventListener('click', async () => {
+      try {
+        await fetch('/api/v1/store/auth/logout', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' } });
+      } catch {}
+      close();
+      refresh();
+      initAdminNavLink();
+    });
+
+    refresh();
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  }
+
+  /* ---------- 13. ADMIN NAV LINK (visibilidade confirmada pelo backend) ---------- */
+  async function initAdminNavLink() {
+    const links = $$('[data-admin-link]');
+    if (!links.length) return;
+    try {
+      const res = await fetch('/api/v1/admin/auth/me', { credentials: 'include' });
+      const data = await res.json().catch(() => null);
+      const admin = data?.data?.admin;
+      // Visibilidade confirmada pelo backend (sessão + permissão calculada no servidor)
+      const canAccess = !!(res.ok && data?.success && admin && (admin.canAccessAdminPanel === true || (admin.canAccessAdminPanel === undefined && !!admin.role)));
+      links.forEach((el) => {
+        el.hidden = !canAccess;
+        el.setAttribute('aria-hidden', String(!canAccess));
+      });
+    } catch {
+      links.forEach((el) => {
+        el.hidden = true;
+        el.setAttribute('aria-hidden', 'true');
+      });
+    }
+  }
+
+  /* ---------- 14. INIT ---------- */
+  buildFilters();
+  renderDrop();
+  renderCollection();
+  renderGrid();
+  renderCart();
+  initCarousel();
+  initScrollspy();
+  observeReveals(document);
+  initAccountMenu();
+  initAdminNavLink();
+  window.addEventListener('focus', () => { initAdminNavLink(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) initAdminNavLink(); });
+  onScroll();
+  window.__myllerReady = true;
+})();

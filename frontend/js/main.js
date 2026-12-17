@@ -479,7 +479,71 @@ import { createOverlayController } from './modules/overlays.js';
     a.href = waLink(CONFIG.policyMsg);
   });
 
-  /* ---------- 13. INIT ---------- */
+  /* ---------- 12b. CONTA DO CLIENTE (navbar) ---------- */
+  function initAccountMenu() {
+    const btn = $('#accountBtn');
+    const dd = $('#accountDropdown');
+    const guest = dd?.querySelector('[data-account-guest]');
+    const auth = dd?.querySelector('[data-account-auth]');
+    const logoutBtn = $('#accountLogoutBtn');
+    if (!btn || !dd) return;
+
+    const close = () => { dd.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
+    const open = () => { dd.hidden = false; btn.setAttribute('aria-expanded', 'true'); };
+    btn.addEventListener('click', (e) => { e.preventDefault(); dd.hidden ? open() : close(); });
+    document.addEventListener('click', (e) => { if (!dd.hidden && !e.target.closest('#accountMenu')) close(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+
+    async function refresh() {
+      try {
+        const res = await fetch('/api/v1/store/auth/me', { credentials: 'include' });
+        const data = await res.json().catch(() => null);
+        const logged = !!(res.ok && data?.success && data?.data?.customer);
+        if (guest) guest.hidden = logged;
+        if (auth) auth.hidden = !logged;
+      } catch {
+        if (guest) guest.hidden = false;
+        if (auth) auth.hidden = true;
+      }
+    }
+
+    logoutBtn?.addEventListener('click', async () => {
+      try {
+        await fetch('/api/v1/store/auth/logout', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' } });
+      } catch {}
+      close();
+      refresh();
+      initAdminNavLink();
+    });
+
+    refresh();
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  }
+
+  /* ---------- 13. ADMIN NAV LINK (visibilidade confirmada pelo backend) ---------- */
+  async function initAdminNavLink() {
+    const links = $$('[data-admin-link]');
+    if (!links.length) return;
+    try {
+      const res = await fetch('/api/v1/admin/auth/me', { credentials: 'include' });
+      const data = await res.json().catch(() => null);
+      const admin = data?.data?.admin;
+      // Visibilidade confirmada pelo backend (sessão + permissão calculada no servidor)
+      const canAccess = !!(res.ok && data?.success && admin && (admin.canAccessAdminPanel === true || (admin.canAccessAdminPanel === undefined && !!admin.role)));
+      links.forEach((el) => {
+        el.hidden = !canAccess;
+        el.setAttribute('aria-hidden', String(!canAccess));
+      });
+    } catch {
+      links.forEach((el) => {
+        el.hidden = true;
+        el.setAttribute('aria-hidden', 'true');
+      });
+    }
+  }
+
+  /* ---------- 14. INIT ---------- */
   buildFilters();
   renderDrop();
   renderCollection();
@@ -488,6 +552,10 @@ import { createOverlayController } from './modules/overlays.js';
   initCarousel();
   initScrollspy();
   observeReveals(document);
+  initAccountMenu();
+  initAdminNavLink();
+  window.addEventListener('focus', () => { initAdminNavLink(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) initAdminNavLink(); });
   onScroll();
   window.__myllerReady = true;
 })();

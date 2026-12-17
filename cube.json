@@ -1,0 +1,9 @@
+{
+  "name": "myller",
+  "type": "site",
+  "language": "python",
+  "version": "3.12",
+  "memoryMb": 512,
+  "port": 8000,
+  "command": "cd backend_django && python -m pip install -r requirements.txt && python manage.py collectstatic --noinput && gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 1 --threads 2 --timeout 120"
+}

@@ -46,7 +46,7 @@ describe('admin orders/customers/categories (unit)', () => {
 
   it('blocks invalid order status transition', async () => {
     prismaMock.order.findUnique.mockResolvedValue({ id: 'o1', status: 'DELIVERED' });
-    const res = await request(makeApp()).patch('/api/v1/admin/orders/o1/status').send({ status: 'PENDING' });
+    const res = await request(makeApp()).patch('/api/v1/admin/orders/o1/status').set('sec-fetch-site','same-origin').send({ status: 'PENDING' });
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('INVALID_TRANSITION');
   });
@@ -54,7 +54,7 @@ describe('admin orders/customers/categories (unit)', () => {
   it('blocks marking PAID without confirmed payment', async () => {
     prismaMock.order.findUnique.mockResolvedValue({ id: 'o1', status: 'PENDING' });
     prismaMock.payment.findFirst.mockResolvedValue(null);
-    const res = await request(makeApp()).patch('/api/v1/admin/orders/o1/status').send({ status: 'PAID' });
+    const res = await request(makeApp()).patch('/api/v1/admin/orders/o1/status').set('sec-fetch-site','same-origin').send({ status: 'PAID' });
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('PAYMENT_NOT_CONFIRMED');
   });
@@ -76,13 +76,13 @@ describe('admin orders/customers/categories (unit)', () => {
 
   it('creates size', async () => {
     prismaMock.size.create.mockResolvedValue({ id: 's1', label: 'M', sortOrder: 0 });
-    const res = await request(makeApp()).post('/api/v1/admin/sizes').send({ label: 'M' });
+    const res = await request(makeApp()).post('/api/v1/admin/sizes').set('sec-fetch-site','same-origin').send({ label: 'M' });
     expect(res.status).toBe(201);
   });
 
   it('blocks cancel for paid order', async () => {
     prismaMock.order.findUnique.mockResolvedValue({ id: 'o1', status: 'PENDING', paymentStatus: 'PAID' });
-    const res = await request(makeApp()).patch('/api/v1/admin/orders/o1/status').send({ status: 'CANCELED' });
+    const res = await request(makeApp()).patch('/api/v1/admin/orders/o1/status').set('sec-fetch-site','same-origin').send({ status: 'CANCELED' });
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('PAID_ORDER_CANCEL_BLOCKED');
   });

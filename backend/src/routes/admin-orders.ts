@@ -2,11 +2,13 @@ import { Router, type Request, type Response } from 'express';
 import { getPrisma } from '../database/prisma.js';
 import { requireAdmin } from '../middlewares/require-admin.js';
 import { requirePermission } from '../middlewares/require-permission.js';
+import { requireTrustedOrigin } from '../middlewares/require-trusted-origin.js';
 import type { Prisma, OrderStatus } from '../generated/prisma/client.js';
 import { releaseReservation } from './checkout-payments.js';
 
 export const adminOrdersRouter = Router();
 adminOrdersRouter.use(requireAdmin);
+adminOrdersRouter.use(requireTrustedOrigin);
 
 const ORDER_STATUSES = ['DRAFT','AWAITING_SHIPPING','PENDING','CONFIRMED','PAID','PICKING','SHIPPED','DELIVERED','CANCELED','PAYMENT_REVIEW'] as const;
 const ALLOWED_TRANSITIONS: Record<string, readonly string[]> = {

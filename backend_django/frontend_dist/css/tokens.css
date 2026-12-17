@@ -1,0 +1,33 @@
+/* ---------- 1. TOKENS ---------- */
+:root {
+  --blue: #285c80;
+  --blue-dark: #1d435e;
+  --surface-base: #dce8ef;
+  --surface: #dce8ef;
+  --surface-raised: #dce8ef;
+  --surface-soft: #c8dce7;
+  --text: #0b1017;
+  --text-muted: #4b5e6a;
+  --border: #8fb4c8;
+  --accent-text: #285c80;
+  --on-brand: #dce8ef;
+  --on-dark: #dce8ef;
+  --white: var(--surface-base);
+  --off: #dce8ef;
+  --blue-50: #c8dce7;
+  --blue-200: #8fb4c8;
+  --gray: #242b32;
+  --ink: #0b1017;
+  --muted: #4b5e6a;
+  --gold: #d5b85a;
+  --graphite: #242b32;
+
+  --serif: 'Cormorant Garamond', Georgia, serif;
+  --sans: 'Inter', system-ui, sans-serif;
+
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --r-sm: 8px;
+  --r: 14px;
+  --r-lg: 18px;
+  --pad: 20px;
+}

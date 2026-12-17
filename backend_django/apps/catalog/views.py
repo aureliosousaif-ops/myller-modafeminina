@@ -1,0 +1,372 @@
+from rest_framework.decorators import api_view, authentication_classes, permission_classes
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from django.db.models import Q, Count
+from django.utils import timezone
+from apps.accounts.authentication import AdminSessionAuthentication
+from apps.accounts.permissions import IsAdminAuthenticated
+from apps.core.security import is_trusted_origin
+from .models import Category, Product, ProductImage, Size, ProductVariant
+from .slugify import generate_unique_slug
+from django.db import IntegrityError
+
+
+def _deny(request):
+    if request.method in ("POST","PUT","PATCH","DELETE") and not is_trusted_origin(request):
+        return Response({"success": False, "error": {"code": "FORBIDDEN", "message": "Invalid request origin."}}, status=403)
+    return None
+
+def _perm(request, key):
+    from apps.accounts.permissions import ROLE_PERMISSIONS
+    role = getattr(getattr(request,'user',None),'role',None)
+    return bool(role and role in ROLE_PERMISSIONS.get(key, []))
+
+def _forbidden(key):
+    return Response({"success": False, "error": {"code":"FORBIDDEN","message":f"Permission denied: '{key}' requires appropriate role."}}, status=403)
+
+
+@api_view(["GET"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def public_products(request):
+    qs = Product.objects.filter(is_active=True).select_related('category').prefetch_related('images','variants__size','variants__inventory')
+    q = (request.query_params.get('q') or '').strip()
+    section = (request.query_params.get('section') or '').strip()
+    category = (request.query_params.get('category') or '').strip()
+    if q: qs = qs.filter(Q(name__icontains=q)|Q(slug__icontains=q)|Q(external_key__icontains=q))
+    if section: qs = qs.filter(section=section)
+    if category: qs = qs.filter(Q(category__slug=category)|Q(category__id=category))
+    items = []
+    for p in qs.order_by('-created_at'):
+        images = list(p.images.all().order_by('position','created_at'))
+        items.append({
+            "id": str(p.id), "externalKey": p.external_key, "name": p.name, "slug": p.slug,
+            "section": p.section, "description": p.description,
+            "pricePixCents": p.price_pix_cents, "priceNormalCents": p.price_normal_cents,
+            "category": {"id": str(p.category_id), "name": p.category.name, "slug": p.category.slug} if p.category_id else None,
+            "images": [{"id":str(i.id),"url":i.url,"altText":i.alt_text,"position":i.position,"isPrimary":i.is_primary} for i in images],
+            "variants": [{"id":str(v.id),"size":v.size.label if v.size_id else None,"isActive":v.is_active} for v in p.variants.all()],
+        })
+    return Response({"success": True, "data": {"items": items}})
+
+
+@api_view(["GET"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def public_product_detail(request, external_key):
+    p = Product.objects.filter(external_key=external_key, is_active=True).select_related('category').prefetch_related('images','variants__size','variants__inventory').first()
+    if not p: return Response({"success": False, "error": {"code":"NOT_FOUND","message":"Product not found."}}, status=404)
+    images = list(p.images.all().order_by('position','created_at'))
+    return Response({"success": True, "data": {"product": {
+        "id": str(p.id), "externalKey": p.external_key, "name": p.name, "slug": p.slug,
+        "section": p.section, "description": p.description,
+        "pricePixCents": p.price_pix_cents, "priceNormalCents": p.price_normal_cents,
+        "category": {"id": str(p.category_id), "name": p.category.name, "slug": p.category.slug} if p.category_id else None,
+        "images": [{"id":str(i.id),"url":i.url,"altText":i.alt_text,"position":i.position,"isPrimary":i.is_primary} for i in images],
+        "variants": [{"id":str(v.id),"size":v.size.label if v.size_id else None,"isActive":v.is_active,
+                      "inventory": ({"quantityOnHand":v.inventory.quantity_on_hand,"quantityReserved":v.inventory.quantity_reserved,"quantityAvailable":v.inventory.quantity_on_hand-v.inventory.quantity_reserved} if hasattr(v,'inventory') and v.inventory else None)
+                     } for v in p.variants.all()],
+    }}})
+
+
+@api_view(["GET", "POST"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_products(request):
+    denied=_deny(request)
+    if denied: return denied
+    if request.method == 'GET':
+        if not _perm(request,'products:read'): return _forbidden('products:read')
+        qs = Product.objects.select_related('category').prefetch_related('images').annotate(items_count=Count('variants'))
+        q=(request.query_params.get('name') or '').strip()
+        category_id=request.query_params.get('categoryId')
+        section=request.query_params.get('section')
+        is_active=request.query_params.get('isActive')
+        if q: qs = qs.filter(Q(name__icontains=q)|Q(slug__icontains=q))
+        if category_id: qs = qs.filter(category_id=category_id)
+        if section: qs = qs.filter(section=section)
+        if is_active in ('true','false'): qs = qs.filter(is_active=(is_active=='true'))
+        page=max(1,int(request.query_params.get('page','1') or 1)); page_size=min(50,max(1,int(request.query_params.get('pageSize','20') or 20)))
+        total=qs.count()
+        items=[]
+        for p in qs.order_by('-created_at')[(page-1)*page_size:page*page_size]:
+            primary = next((im for im in p.images.all() if im.is_primary), None) or (list(p.images.all())[:1] or [None])[0]
+            items.append({"id":str(p.id),"externalKey":p.external_key,"name":p.name,"slug":p.slug,"section":p.section,"pricePixCents":p.price_pix_cents,"priceNormalCents":p.price_normal_cents,"isActive":p.is_active,"category":({"id":str(p.category.id),"name":p.category.name,"slug":p.category.slug} if p.category_id else None),"primaryImage": ( {"url":primary.url} if primary else None),"variantsCount":getattr(p,'items_count',0),"createdAt":p.created_at.isoformat() if p.created_at else None})
+        return Response({"success":True,"data":{"items":items,"pagination":{"page":page,"pageSize":page_size,"total":total,"totalPages":max(1,(total+page_size-1)//page_size)}}})
+    # POST create
+    if not _perm(request,'products:create'): return _forbidden('products:create')
+    data=request.data if isinstance(request.data,dict) else {}
+    name=(data.get('name') or '').strip(); category_id=data.get('categoryId')
+    if not name or not category_id or data.get('pricePixCents') is None:
+        return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Campos obrigatórios faltando (nome, categoria, preço Pix)."}}, status=400)
+    if not Category.objects.filter(id=category_id).exists():
+        return Response({"success":False,"error":{"code":"INVALID_CATEGORY","message":"Categoria inválida."}}, status=400)
+    # Slug gerado automaticamente no backend (sem preenchimento manual). Colisão tratada com sufixo.
+    now=timezone.now()
+    p=None
+    for _ in range(20):
+        slug = generate_unique_slug(Product, name)
+        external_key=(data.get('externalKey') or slug).strip() or slug
+        if Product.objects.filter(external_key=external_key).exclude(slug=slug).exists():
+            external_key = slug
+        try:
+            p=Product.objects.create(external_key=external_key,name=name,slug=slug,category_id=category_id,description=data.get('description'),section=data.get('section') or 'COLECAO',price_pix_cents=int(data.get('pricePixCents')),price_normal_cents=(int(data['priceNormalCents']) if data.get('priceNormalCents') is not None else None),is_active=bool(data.get('isActive',True)),created_at=now,updated_at=now)
+            break
+        except IntegrityError:
+            p=None
+            continue
+    if p is None:
+        return Response({"success":False,"error":{"code":"CONFLICT","message":"Não foi possível gerar um slug único para o produto."}}, status=409)
+    for idx,img in enumerate(data.get('images') or []):
+        if isinstance(img,dict) and img.get('url'):
+            ProductImage.objects.create(product=p,url=img['url'],local_path=img.get('localPath'),srcset=img.get('srcset'),alt_text=img.get('altText'),position=int(img.get('position',idx)),is_primary=bool(img.get('isPrimary', idx==0)),created_at=now,updated_at=now)
+    for v in (data.get('variants') or []):
+        label=(v.get('sizeLabel') or '').strip()
+        if not label: continue
+        size,_=Size.objects.get_or_create(label=label, defaults={'sort_order':0,'created_at':now,'updated_at':now})
+        ProductVariant.objects.get_or_create(product=p,size=size, defaults={'is_active':bool(v.get('isActive',True)),'created_at':now,'updated_at':now})
+    return Response({"success":True,"data":{"id":str(p.id)}}, status=201)
+
+
+@api_view(["GET","PATCH","DELETE"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_product_detail(request, product_id):
+    denied=_deny(request)
+    if denied: return denied
+    p=Product.objects.filter(id=product_id).select_related('category').prefetch_related('images','variants__size','variants__inventory').first()
+    if not p: return Response({"success":False,"error":{"code":"NOT_FOUND","message":"Product not found."}}, status=404)
+    if request.method=='GET':
+        if not _perm(request,'products:read'): return _forbidden('products:read')
+        return Response({"success":True,"data":{"product":{
+            "id":str(p.id),"externalKey":p.external_key,"name":p.name,"slug":p.slug,"categoryId":str(p.category_id),"description":p.description,"section":p.section,
+            "pricePixCents":p.price_pix_cents,"priceNormalCents":p.price_normal_cents,"isActive":p.is_active,
+            "category":{"id":str(p.category.id),"name":p.category.name,"slug":p.category.slug} if p.category_id else None,
+            "images":[{"id":str(i.id),"url":i.url,"localPath":i.local_path,"altText":i.alt_text,"position":i.position,"isPrimary":i.is_primary} for i in p.images.all().order_by('position','created_at')],
+            "variants":[{"id":str(v.id),"isActive":v.is_active,"size":{"id":str(v.size.id),"label":v.size.label},"inventory":({"quantityOnHand":v.inventory.quantity_on_hand,"quantityReserved":v.inventory.quantity_reserved,"minStock":v.inventory.min_stock} if hasattr(v,'inventory') and v.inventory else None)} for v in p.variants.all().order_by('size__sort_order','size__label')],
+        }}})
+    if request.method=='DELETE':
+        if not _perm(request,'products:delete'): return _forbidden('products:delete')
+        Product.objects.filter(id=p.id).update(is_active=False, updated_at=timezone.now())
+        return Response({"success":True,"data":{"id":str(p.id),"isActive":False}})
+    # PATCH
+    if not _perm(request,'products:update'): return _forbidden('products:update')
+    data=request.data if isinstance(request.data,dict) else {}
+    if 'name' in data: p.name=(data.get('name') or '').strip()
+    # Slug preservado (não alterado em edição) para manter URLs históricas.
+    if 'externalKey' in data:
+        ext=(data.get('externalKey') or '').strip()
+        if ext:
+            p.external_key = ext
+    if 'categoryId' in data:
+        if not Category.objects.filter(id=data['categoryId']).exists(): return Response({"success":False,"error":{"code":"INVALID_CATEGORY","message":"Categoria inválida."}}, status=400)
+        p.category_id=data['categoryId']
+    if 'description' in data: p.description=data.get('description')
+    if 'section' in data: p.section=data.get('section') or p.section
+    if 'pricePixCents' in data: p.price_pix_cents=int(data['pricePixCents'])
+    if 'priceNormalCents' in data: p.price_normal_cents=(int(data['priceNormalCents']) if data.get('priceNormalCents') is not None else None)
+    if 'isActive' in data: p.is_active=bool(data['isActive'])
+    p.updated_at=timezone.now(); p.save()
+    if 'images' in data:
+        ProductImage.objects.filter(product=p).delete()
+        now=timezone.now()
+        for idx,img in enumerate(data.get('images') or []):
+            if isinstance(img,dict) and img.get('url'):
+                ProductImage.objects.create(product=p,url=img['url'],local_path=img.get('localPath'),srcset=img.get('srcset'),alt_text=img.get('altText'),position=int(img.get('position',idx)),is_primary=bool(img.get('isPrimary', idx==0)),created_at=now,updated_at=now)
+    if 'variants' in data:
+        # replace variants (simple approach)
+        now=timezone.now()
+        keep_ids=[]
+        for v in (data.get('variants') or []):
+            label=(v.get('sizeLabel') or '').strip()
+            if not label: continue
+            size,_=Size.objects.get_or_create(label=label, defaults={'sort_order':0,'created_at':now,'updated_at':now})
+            obj, _ = ProductVariant.objects.get_or_create(product=p,size=size, defaults={'is_active':bool(v.get('isActive',True)),'created_at':now,'updated_at':now})
+            obj.is_active=bool(v.get('isActive',True)); obj.updated_at=now; obj.save(update_fields=['is_active','updated_at'])
+            keep_ids.append(obj.id)
+        if keep_ids:
+            ProductVariant.objects.filter(product=p).exclude(id__in=keep_ids).delete()
+    return Response({"success":True,"data":{"id":str(p.id)}})
+
+
+@api_view(["PATCH"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_product_toggle(request, product_id):
+    denied=_deny(request)
+    if denied: return denied
+    if not _perm(request,'products:toggle'): return _forbidden('products:toggle')
+    p=Product.objects.filter(id=product_id).first()
+    if not p: return Response({"success":False,"error":{"code":"NOT_FOUND","message":"Product not found."}}, status=404)
+    p.is_active = not p.is_active; p.updated_at=timezone.now(); p.save(update_fields=['is_active','updated_at'])
+    return Response({"success":True,"data":{"id":str(p.id),"isActive":p.is_active}})
+
+
+from django.http import JsonResponse
+from django.views.decorators.csrf import csrf_exempt
+
+def _authenticate_admin_request(request):
+    from apps.accounts.authentication import AdminSessionAuthentication
+    try:
+        auth = AdminSessionAuthentication().authenticate(request)
+    except Exception:
+        return None, JsonResponse({"success": False, "error": {"code": "UNAUTHORIZED", "message": "Invalid or expired session."}}, status=401)
+    if not auth:
+        return None, JsonResponse({"success": False, "error": {"code": "UNAUTHORIZED", "message": "Authentication required."}}, status=401)
+    request.user = auth[0]
+    return auth[0], None
+
+@csrf_exempt
+def admin_product_image_upload(request, product_id):
+    if request.method != 'POST':
+        return JsonResponse({"success": False, "error": {"code": "METHOD_NOT_ALLOWED", "message": "Method not allowed."}}, status=405)
+    denied=_deny(request)
+    if denied:
+        return JsonResponse(denied.data, status=denied.status_code)
+    user, err = _authenticate_admin_request(request)
+    if err: return err
+    if not _perm(request,'products:update'):
+        r=_forbidden('products:update'); return JsonResponse(r.data, status=r.status_code)
+    p=Product.objects.filter(id=product_id).first()
+    if not p: return JsonResponse({"success":False,"error":{"code":"NOT_FOUND","message":"Product not found."}}, status=404)
+
+    import os
+    from django.conf import settings
+    from apps.core.storage import get_product_image_storage
+
+    # Compatibility: frontend sends raw binary body (image/*) like Express express.raw().
+    content_type = (request.content_type or '').split(';')[0].strip().lower()
+    raw = b''
+    filename = 'upload.bin'
+    if content_type in ('image/jpeg','image/png','image/webp'):
+        raw = request.body or b''
+        ext = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' }.get(content_type, '.bin')
+        filename = f"upload{ext}"
+    else:
+        f = request.FILES.get('file') or request.FILES.get('image')
+        if not f:
+            return JsonResponse({"success":False,"error":{"code":"UNSUPPORTED_MEDIA_TYPE","message":"Tipo de arquivo não suportado. Use image/jpeg, image/png ou image/webp."}}, status=415)
+        filename = f.name or filename
+        content_type = (getattr(f, 'content_type', '') or '').lower()
+        if content_type not in ('image/jpeg','image/png','image/webp'):
+            return JsonResponse({"success":False,"error":{"code":"UNSUPPORTED_MEDIA_TYPE","message":"Tipo de arquivo não suportado. Use image/jpeg, image/png ou image/webp."}}, status=415)
+        raw = b''.join(chunk for chunk in f.chunks())
+
+    max_bytes = int(getattr(settings, 'PRODUCT_IMAGE_MAX_BYTES', 5*1024*1024))
+    max_count = int(getattr(settings, 'PRODUCT_IMAGE_MAX_COUNT', 8))
+    if not raw:
+        return JsonResponse({"success":False,"error":{"code":"INVALID_INPUT","message":"Arquivo vazio."}}, status=400)
+    if len(raw) > max_bytes:
+        return JsonResponse({"success":False,"error":{"code":"PAYLOAD_TOO_LARGE","message":"Arquivo excede o limite de 5MB."}}, status=413)
+
+    count = ProductImage.objects.filter(product=p).count()
+    if count >= max_count:
+        return JsonResponse({"success":False,"error":{"code":"LIMIT_REACHED","message":f"Limite de {max_count} imagens por produto."}}, status=409)
+
+    # Save to configured storage backend (local dev / persistent mounted volume / S3-compatible).
+    try:
+        stored = get_product_image_storage().save(content=raw, content_type=content_type, filename=filename)
+    except Exception:
+        return JsonResponse({"success":False,"error":{"code":"STORAGE_ERROR","message":"Falha ao armazenar imagem."}}, status=500)
+
+    now=timezone.now()
+    try:
+        img = ProductImage.objects.create(product=p,url=stored.url,local_path=stored.local_path,srcset=None,alt_text=None,position=count,is_primary=(count==0),created_at=now,updated_at=now)
+    except Exception:
+        # DB failed after storage write; best-effort cleanup of orphan file/object.
+        try:
+            get_product_image_storage().delete(storage_key=stored.storage_key, local_path=stored.local_path, url=stored.url)
+        except Exception:
+            pass
+        return JsonResponse({"success":False,"error":{"code":"DB_ERROR","message":"Falha ao salvar metadados da imagem."}}, status=500)
+
+    return JsonResponse({"success":True,"data":{"id":str(img.id),"productId":str(p.id),"url":img.url,"localPath":img.local_path,"srcset":img.srcset,"altText":img.alt_text,"position":img.position,"isPrimary":img.is_primary,"createdAt":img.created_at.isoformat() if img.created_at else None,"updatedAt":img.updated_at.isoformat() if img.updated_at else None}}, status=201)
+
+
+@api_view(["DELETE"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_product_image_delete(request, product_id, image_id):
+    denied=_deny(request)
+    if denied: return denied
+    if not _perm(request,'products:update'): return _forbidden('products:update')
+    img = ProductImage.objects.filter(id=image_id, product_id=product_id).first()
+    if not img: return Response({"success":False,"error":{"code":"NOT_FOUND","message":"Image not found."}}, status=404)
+    # DB-first: confirm DB deletion before physical/object cleanup.
+    url, local_path = img.url, img.local_path
+    img.delete()
+    try:
+        from apps.core.storage import get_product_image_storage
+        get_product_image_storage().delete(local_path=local_path, url=url)
+    except Exception:
+        # Orphan cleanup failure should not make DB deletion look failed.
+        pass
+    return Response({"success":True,"data":{"deleted":True}})
+
+
+@api_view(["GET","POST"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_categories(request):
+    denied=_deny(request)
+    if denied: return denied
+    if request.method=='GET':
+        if not _perm(request,'categories:read'): return _forbidden('categories:read')
+        items=[]
+        for c in Category.objects.annotate(productsCount=Count('products')).order_by('sort_order','name'):
+            items.append({"id":str(c.id),"name":c.name,"slug":c.slug,"sortOrder":c.sort_order,"isActive":c.is_active,"_count":{"products":getattr(c,'productsCount',0)}})
+        return Response({"success":True,"data":{"items":items}})
+    if not _perm(request,'categories:write'): return _forbidden('categories:write')
+    data=request.data if isinstance(request.data,dict) else {}
+    name=(data.get('name') or '').strip()
+    if not name: return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Nome da categoria é obrigatório."}}, status=400)
+    if Category.objects.filter(name=name).exists(): return Response({"success":False,"error":{"code":"CONFLICT","message":"Categoria já existe."}}, status=400)
+    now=timezone.now()
+    c=None
+    for _ in range(20):
+        slug = generate_unique_slug(Category, name)
+        try:
+            c=Category.objects.create(name=name,slug=slug,sort_order=int(data.get('sortOrder') or 0),is_active=bool(data.get('isActive',True)),created_at=now,updated_at=now)
+            break
+        except IntegrityError:
+            c=None
+            continue
+    if c is None:
+        return Response({"success":False,"error":{"code":"CONFLICT","message":"Não foi possível gerar um slug único para a categoria."}}, status=409)
+    return Response({"success":True,"data":{"id":str(c.id),"name":c.name,"slug":c.slug,"sortOrder":c.sort_order,"isActive":c.is_active}}, status=201)
+
+
+@api_view(["PATCH"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_category_detail(request, category_id):
+    denied=_deny(request)
+    if denied: return denied
+    if not _perm(request,'categories:write'): return _forbidden('categories:write')
+    c=Category.objects.filter(id=category_id).first()
+    if not c: return Response({"success":False,"error":{"code":"NOT_FOUND","message":"Category not found."}}, status=404)
+    data=request.data if isinstance(request.data,dict) else {}
+    if 'name' in data: c.name=(data.get('name') or '').strip()
+    # Slug preservado para não quebrar URLs históricas.
+    if 'sortOrder' in data: c.sort_order=int(data.get('sortOrder') or 0)
+    if 'isActive' in data: c.is_active=bool(data.get('isActive'))
+    c.updated_at=timezone.now(); c.save()
+    return Response({"success":True,"data":{"id":str(c.id),"name":c.name,"slug":c.slug,"sortOrder":c.sort_order,"isActive":c.is_active}})
+
+
+@api_view(["GET","POST"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_sizes(request):
+    denied=_deny(request)
+    if denied: return denied
+    if request.method=='GET':
+        if not _perm(request,'categories:read'): return _forbidden('categories:read')
+        items=[{"id":str(s.id),"label":s.label,"sortOrder":s.sort_order,"_count":{"variants":s.variants.count()}} for s in Size.objects.all().order_by('sort_order','label')]
+        return Response({"success":True,"data":{"items":items}})
+    if not _perm(request,'categories:write'): return _forbidden('categories:write')
+    data=request.data if isinstance(request.data,dict) else {}
+    label=(data.get('label') or '').strip()
+    if not label: return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"label é obrigatório."}}, status=400)
+    now=timezone.now(); s,_=Size.objects.get_or_create(label=label, defaults={'sort_order':int(data.get('sortOrder') or 0),'created_at':now,'updated_at':now})
+    return Response({"success":True,"data":{"id":str(s.id),"label":s.label,"sortOrder":s.sort_order}}, status=201)

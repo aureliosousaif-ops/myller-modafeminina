@@ -1,0 +1,46 @@
+import uuid
+from django.db import models
+from apps.catalog.models import ProductVariant
+from apps.orders.models import Order
+from apps.payments.models import Payment
+from apps.accounts.models import AdminUser
+
+
+class InventoryMovementType(models.TextChoices):
+    IN = "IN", "IN"
+    OUT = "OUT", "OUT"
+    RESERVE = "RESERVE", "RESERVE"
+    RELEASE = "RELEASE", "RELEASE"
+    ADJUSTMENT_IN = "ADJUSTMENT_IN", "ADJUSTMENT_IN"
+    ADJUSTMENT_OUT = "ADJUSTMENT_OUT", "ADJUSTMENT_OUT"
+
+
+class Inventory(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    variant = models.OneToOneField(ProductVariant, db_column="variant_id", on_delete=models.CASCADE, related_name="inventory")
+    quantity_on_hand = models.IntegerField(default=0)
+    quantity_reserved = models.IntegerField(default=0)
+    min_stock = models.IntegerField(default=0)
+    created_at = models.DateTimeField()
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        managed = False
+        db_table = "inventory"
+
+
+class InventoryMovement(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    variant = models.ForeignKey(ProductVariant, db_column="variant_id", on_delete=models.PROTECT, related_name="inventory_movements")
+    order = models.ForeignKey(Order, db_column="order_id", null=True, blank=True, on_delete=models.SET_NULL, related_name="inventory_movements")
+    payment = models.ForeignKey(Payment, db_column="payment_id", null=True, blank=True, on_delete=models.SET_NULL, related_name="inventory_movements")
+    type = models.TextField(choices=InventoryMovementType.choices)
+    quantity = models.IntegerField()
+    reason = models.TextField(null=True, blank=True)
+    created_by_admin_user = models.ForeignKey(AdminUser, db_column="created_by_admin_user_id", null=True, blank=True, on_delete=models.SET_NULL, related_name="inventory_movements")
+    idempotency_key = models.CharField(max_length=191, unique=True, null=True, blank=True)
+    created_at = models.DateTimeField()
+
+    class Meta:
+        managed = False
+        db_table = "inventory_movements"

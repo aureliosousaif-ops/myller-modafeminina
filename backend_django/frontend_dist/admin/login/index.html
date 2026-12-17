@@ -1,0 +1,35 @@
+﻿<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Login administrativo | MYLLER</title>
+    <meta name="robots" content="noindex,nofollow" />
+    <link rel="icon" href="/assets/brand/myller-mark-transparent.png" type="image/png" />
+    <link rel="stylesheet" href="/css/fonts.css" />
+    <link rel="stylesheet" href="/admin/admin.css" />
+  </head>
+  <body>
+    <main class="login-wrap">
+      <section class="login-card" aria-labelledby="login-title">
+        <p class="admin-brand">MYLLER</p>
+        <p class="login-sub">Acesso administrativo</p>
+        <h1 id="login-title" style="font-size:1.1rem;margin:0 0 18px;font-weight:600;">Entrar no painel</h1>
+        <form id="login-form" novalidate>
+          <div class="field">
+            <label class="label" for="email">E-mail</label>
+            <input class="input" id="email" name="email" type="email" autocomplete="username" required />
+          </div>
+          <div class="field">
+            <label class="label" for="password">Senha</label>
+            <input class="input" id="password" name="password" type="password" autocomplete="current-password" required />
+          </div>
+          <p id="login-error" class="error-msg" role="status" aria-live="polite"></p>
+          <button class="btn btn-primary" id="login-submit" type="submit">Entrar</button>
+        </form>
+        <p class="muted" style="margin-top:18px;font-size:.82rem;text-align:center;">Área restrita. Uso exclusivo da equipe MYLLER.</p>
+      </section>
+    </main>
+    <script type="module" src="/admin/login.js"></script>
+  </body>
+</html>

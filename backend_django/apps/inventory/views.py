@@ -1,0 +1,94 @@
+from django.utils import timezone
+from django.db import transaction
+from django.db.models import Q
+from rest_framework.decorators import api_view, authentication_classes, permission_classes
+from rest_framework.response import Response
+from apps.accounts.authentication import AdminSessionAuthentication
+from apps.accounts.permissions import IsAdminAuthenticated
+from apps.core.security import is_trusted_origin
+from apps.catalog.models import ProductVariant
+from .models import Inventory, InventoryMovement
+
+
+def _deny(request):
+    if request.method in ("POST","PUT","PATCH","DELETE") and not is_trusted_origin(request):
+        return Response({"success": False, "error": {"code": "FORBIDDEN", "message": "Invalid request origin."}}, status=403)
+    return None
+
+def _perm(request,key):
+    from apps.accounts.permissions import ROLE_PERMISSIONS
+    role=getattr(getattr(request,'user',None),'role',None)
+    return bool(role and role in ROLE_PERMISSIONS.get(key,[]))
+def _forbidden(key):
+    return Response({"success":False,"error":{"code":"FORBIDDEN","message":f"Permission denied: '{key}' requires appropriate role."}}, status=403)
+
+
+@api_view(["GET"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_inventory(request):
+    if not _perm(request,'inventory:read'): return _forbidden('inventory:read')
+    q=(request.query_params.get('q') or '').strip()
+    low_stock = (request.query_params.get('lowStock') or '').lower() == 'true'
+    page=max(1,int(request.query_params.get('page','1') or 1)); page_size=min(100,max(1,int(request.query_params.get('pageSize','20') or 20)))
+    qs=ProductVariant.objects.select_related('product','size','inventory').all()
+    if q:
+        qs=qs.filter(Q(product__name__icontains=q)|Q(product__slug__icontains=q)|Q(size__label__icontains=q))
+    rows=[]
+    for v in qs.order_by('product__name','size__sort_order'):
+        inv = getattr(v,'inventory',None)
+        on_hand = inv.quantity_on_hand if inv else 0
+        reserved = inv.quantity_reserved if inv else 0
+        min_stock = inv.min_stock if inv else 0
+        available = on_hand - reserved
+        is_low = available <= min_stock
+        if low_stock and not is_low: continue
+        rows.append({"variantId":str(v.id),"productId":str(v.product_id),"productName":v.product.name,"productSlug":v.product.slug,"sizeId":str(v.size_id),"sizeLabel":v.size.label,"quantityOnHand":on_hand,"quantityReserved":reserved,"quantityAvailable":available,"minStock":min_stock,"lowStock":is_low})
+    total=len(rows)
+    paged=rows[(page-1)*page_size:page*page_size]
+    return Response({"success":True,"data":{"items":paged,"pagination":{"page":page,"pageSize":page_size,"total":total,"totalPages":max(1,(total+page_size-1)//page_size)}}})
+
+
+@api_view(["GET","POST"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_inventory_movements(request):
+    denied=_deny(request)
+    if denied: return denied
+    if request.method=='GET':
+        if not _perm(request,'inventory:read'): return _forbidden('inventory:read')
+        variant_id=request.query_params.get('variantId')
+        page=max(1,int(request.query_params.get('page','1') or 1)); page_size=min(100,max(1,int(request.query_params.get('pageSize','20') or 20)))
+        qs=InventoryMovement.objects.select_related('variant__product','variant__size','created_by_admin_user').all().order_by('-created_at')
+        if variant_id: qs=qs.filter(variant_id=variant_id)
+        total=qs.count(); items=[]
+        for m in qs[(page-1)*page_size:page*page_size]:
+            items.append({"id":str(m.id),"type":m.type,"quantity":m.quantity,"reason":m.reason,"createdAt":m.created_at.isoformat() if m.created_at else None,
+                          "variant":{"id":str(m.variant_id),"sizeLabel":m.variant.size.label if m.variant and m.variant.size_id else None,"product":{"id":str(m.variant.product_id),"name":m.variant.product.name,"slug":m.variant.product.slug} if m.variant else None},
+                          "createdByAdmin":{"id":str(m.created_by_admin_user_id),"name":m.created_by_admin_user.name} if m.created_by_admin_user_id else None})
+        return Response({"success":True,"data":{"items":items,"pagination":{"page":page,"pageSize":page_size,"total":total,"totalPages":max(1,(total+page_size-1)//page_size)}}})
+    # POST
+    if not _perm(request,'inventory:write'): return _forbidden('inventory:write')
+    data=request.data if isinstance(request.data,dict) else {}
+    variant_id=data.get('variantId'); mtype=data.get('type'); reason=(data.get('reason') or '').strip() or None
+    try: qty=int(data.get('quantity'))
+    except Exception: qty=0
+    if not variant_id or mtype not in ('IN','OUT','ADJUSTMENT_IN','ADJUSTMENT_OUT') or qty <= 0:
+        return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Dados inválidos."}}, status=400)
+    if mtype in ('ADJUSTMENT_IN','ADJUSTMENT_OUT') and not reason:
+        return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Motivo é obrigatório para ajustes."}}, status=400)
+    variant=ProductVariant.objects.filter(id=variant_id).select_related('product').first()
+    if not variant: return Response({"success":False,"error":{"code":"NOT_FOUND","message":"Variant not found."}}, status=404)
+    with transaction.atomic():
+        inv, _ = Inventory.objects.select_for_update().get_or_create(variant=variant, defaults={'quantity_on_hand':0,'quantity_reserved':0,'min_stock':int(data.get('minStock') or 0),'created_at':timezone.now(),'updated_at':timezone.now()})
+        if data.get('minStock') is not None:
+            inv.min_stock=int(data.get('minStock') or 0)
+        delta = qty if mtype in ('IN','ADJUSTMENT_IN') else -qty
+        new_on_hand = inv.quantity_on_hand + delta
+        if new_on_hand < 0:
+            return Response({"success":False,"error":{"code":"NEGATIVE_STOCK","message":"Movimento resultaria em estoque negativo."}}, status=409)
+        if new_on_hand < inv.quantity_reserved:
+            return Response({"success":False,"error":{"code":"BELOW_RESERVED","message":"Movimento deixaria estoque abaixo do reservado."}}, status=409)
+        inv.quantity_on_hand = new_on_hand; inv.updated_at=timezone.now(); inv.save()
+        mv=InventoryMovement.objects.create(variant=variant, order=None, payment=None, type=mtype, quantity=qty, reason=reason, created_by_admin_user_id=getattr(request.user,'id',None), idempotency_key=None, created_at=timezone.now())
+    return Response({"success":True,"data":{"movement":{"id":str(mv.id),"type":mv.type,"quantity":mv.quantity},"inventory":{"variantId":str(variant.id),"quantityOnHand":inv.quantity_on_hand,"quantityReserved":inv.quantity_reserved,"quantityAvailable":inv.quantity_on_hand-inv.quantity_reserved,"minStock":inv.min_stock}}}, status=201)
