@@ -20,8 +20,8 @@ const envSchema = z.object({
     emptyToUndefined,
     z.string().min(32, 'ADMIN_SESSION_SECRET must be at least 32 characters').optional(),
   ),
-  // Mercado Pago (Sandbox only in this stage). Optional at boot/health.
-  MP_ENVIRONMENT: z.preprocess(emptyToUndefined, z.enum(['sandbox']).optional()),
+  // Mercado Pago: sandbox por padrão. Produção só quando explicitamente configurada.
+  MP_ENVIRONMENT: z.preprocess(emptyToUndefined, z.enum(['sandbox', 'production']).optional()),
   MP_PUBLIC_KEY: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
   MP_ACCESS_TOKEN: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
   MP_WEBHOOK_SECRET: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
@@ -78,42 +78,41 @@ function readEnv(name: string): string | undefined {
 }
 
 export function getMercadoPagoPublicConfig() {
-  const mpEnv = readEnv('MP_ENVIRONMENT');
+  const mpEnv = readEnv('MP_ENVIRONMENT') === 'production' ? 'production' : 'sandbox';
   const publicKey = readEnv('MP_PUBLIC_KEY');
-  if (mpEnv !== 'sandbox') {
-    return { enabled: false, environment: 'sandbox' as const, publicKey: null as string | null, reason: 'MP_ENVIRONMENT must be sandbox in this stage.' };
-  }
+  // Safe default: only enabled when explicitly configured with required key.
   return {
     enabled: Boolean(publicKey),
-    environment: 'sandbox' as const,
+    environment: mpEnv as 'sandbox' | 'production',
     publicKey: publicKey ?? null,
     reason: publicKey ? null : 'MP_PUBLIC_KEY is not configured.',
   };
 }
 
-export function assertMercadoPagoSandboxReady(): { accessToken: string; publicKey: string; webhookSecret?: string; notificationUrl?: string } {
-  const mpEnv = readEnv('MP_ENVIRONMENT');
+export function assertMercadoPagoReady(): { accessToken: string; publicKey: string; webhookSecret?: string; notificationUrl?: string; environment: 'sandbox' | 'production' } {
+  const mpEnv = readEnv('MP_ENVIRONMENT') === 'production' ? 'production' : 'sandbox';
   const publicKey = readEnv('MP_PUBLIC_KEY');
   const accessToken = readEnv('MP_ACCESS_TOKEN');
   const webhookSecret = readEnv('MP_WEBHOOK_SECRET');
   const notificationUrl = readEnv('MP_NOTIFICATION_URL');
-  if (mpEnv !== 'sandbox') {
-    throw new Error('Mercado Pago payments are disabled: MP_ENVIRONMENT must be set to sandbox.');
-  }
   const missing: string[] = [];
   if (!publicKey) missing.push('MP_PUBLIC_KEY');
   if (!accessToken) missing.push('MP_ACCESS_TOKEN');
   if (missing.length) {
-    throw new Error(`Mercado Pago sandbox is not configured. Missing: ${missing.join(', ')}`);
+    throw new Error(`Mercado Pago ${mpEnv} is not configured. Missing: ${missing.join(', ')}`);
   }
-  const cfg: { accessToken: string; publicKey: string; webhookSecret?: string; notificationUrl?: string } = {
+  const cfg: { accessToken: string; publicKey: string; webhookSecret?: string; notificationUrl?: string; environment: 'sandbox' | 'production' } = {
     accessToken: accessToken as string,
     publicKey: publicKey as string,
+    environment: mpEnv,
   };
   if (webhookSecret) cfg.webhookSecret = webhookSecret;
   if (notificationUrl) cfg.notificationUrl = notificationUrl;
   return cfg;
 }
+
+// Backward-compatible alias (legacy name used by existing code).
+export const assertMercadoPagoSandboxReady = assertMercadoPagoReady;
 
 export function getCronSecret(): string {
   const secret = readEnv('CRON_SECRET');

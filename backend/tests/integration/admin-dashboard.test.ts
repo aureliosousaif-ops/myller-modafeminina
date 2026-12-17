@@ -58,8 +58,17 @@ describe('Admin dashboard', () => {
     const cookie = await loginCookie();
     prismaMock.adminUser.findUnique.mockResolvedValue({ id: admin.id, name: admin.name, email: admin.email, role: admin.role, isActive: true });
     prismaMock.product.count.mockResolvedValueOnce(6).mockResolvedValueOnce(5);
-    prismaMock.order.count.mockResolvedValueOnce(10).mockResolvedValueOnce(3).mockResolvedValueOnce(2);
+    // order.count sequence: totalOrders, pendingPaymentOrders, paidOrders, shippedOrders, canceledOrders, recentOrdersCount
+    prismaMock.order.count
+      .mockResolvedValueOnce(10)
+      .mockResolvedValueOnce(3)
+      .mockResolvedValueOnce(4)
+      .mockResolvedValueOnce(1)
+      .mockResolvedValueOnce(2)
+      .mockResolvedValueOnce(2);
     prismaMock.order.aggregate.mockResolvedValue({ _sum: { totalCents: 159900 } });
+    (prismaMock as any).customer = { count: vi.fn().mockResolvedValue(7) };
+    (prismaMock as any).inventory = { count: vi.fn().mockResolvedValue(2) };
 
     const res = await request(app).get('/api/v1/admin/dashboard/summary').set('Cookie', cookie);
     expect(res.status).toBe(200);
@@ -69,8 +78,12 @@ describe('Admin dashboard', () => {
       activeProducts: 5,
       totalOrders: 10,
       pendingPaymentOrders: 3,
+      paidOrders: 4,
+      shippedOrders: 1,
+      canceledOrders: 2,
       paidRevenueCents: 159900,
       recentOrdersCount: 2,
+      totalCustomers: 7,
     });
   });
 

@@ -20,9 +20,12 @@
         <nav class="nav" aria-label="Menu administrativo">
           <button class="nav-item active" data-view="overview" type="button">Visão geral</button>
           <button class="nav-item" data-view="shipping" type="button">Frete</button>
-          <button class="nav-item" data-view="products" type="button" disabled>Produtos <span class="nav-badge">Em breve</span></button>
-          <button class="nav-item" data-view="orders" type="button" disabled>Pedidos <span class="nav-badge">Em breve</span></button>
-          <button class="nav-item" data-view="inventory" type="button" disabled>Estoque <span class="nav-badge">Em breve</span></button>
+          <button class="nav-item" data-view="products" type="button">Produtos</button>
+          <button class="nav-item" data-view="orders" type="button">Pedidos</button>
+          <button class="nav-item" data-view="inventory" type="button">Estoque</button>
+          <button class="nav-item" data-view="customers" type="button">Clientes</button>
+          <button class="nav-item" data-view="categories" type="button">Categorias</button>
+          <button class="nav-item" data-view="cms" type="button">CMS</button>
         </nav>
         <div class="sidebar-foot">
           <div class="sidebar-user">
@@ -46,13 +49,18 @@
           <div id="global-notice" class="notice" style="display:none;"></div>
 
           <section id="view-overview">
-            <div class="cards" id="summary-cards">
+                        <div class="cards" id="summary-cards">
               <article class="card"><div class="card-label">Total de produtos</div><div class="card-value" id="metric-total-products">—</div></article>
               <article class="card"><div class="card-label">Produtos ativos</div><div class="card-value" id="metric-active-products">—</div></article>
               <article class="card"><div class="card-label">Total de pedidos</div><div class="card-value" id="metric-total-orders">—</div></article>
               <article class="card"><div class="card-label">Aguardando pagamento</div><div class="card-value" id="metric-pending-payment">—</div></article>
-              <article class="card"><div class="card-label">Receita (pedidos pagos)</div><div class="card-value" id="metric-paid-revenue">—</div><div class="card-meta">Soma de pedidos pagos (sem duplicar pagamentos)</div></article>
+              <article class="card"><div class="card-label">Pedidos pagos</div><div class="card-value" id="metric-paid-orders">—</div></article>
+              <article class="card"><div class="card-label">Receita confirmada (pagos)</div><div class="card-value" id="metric-paid-revenue">—</div><div class="card-meta">Soma de pedidos pagos</div></article>
+              <article class="card"><div class="card-label">Enviados</div><div class="card-value" id="metric-shipped-orders">—</div></article>
+              <article class="card"><div class="card-label">Cancelados</div><div class="card-value" id="metric-canceled-orders">—</div></article>
+              <article class="card"><div class="card-label">Clientes</div><div class="card-value" id="metric-total-customers">—</div></article>
               <article class="card"><div class="card-label">Pedidos recentes (7 dias)</div><div class="card-value" id="metric-recent-count">—</div></article>
+            </div></article>
             </div>
 
             <section class="panel">
@@ -108,10 +116,179 @@
             </div>
           </section>
 
+          <section id="view-orders" style="display:none;">
+            <div class="card">
+              <div class="page-head-row">
+                <h2>Pedidos</h2>
+                <button class="btn-ghost" type="button" id="refresh-orders">Atualizar</button>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0;">
+                <input id="orders-q" placeholder="Buscar código/cliente" style="padding:10px;border:1px solid #cfdbe3;border-radius:10px;min-width:220px;" />
+                <select id="orders-status" style="padding:10px;border:1px solid #cfdbe3;border-radius:10px;">
+                  <option value="">Todos status</option>
+                  <option value="AWAITING_SHIPPING">AWAITING_SHIPPING</option>
+                  <option value="PENDING">PENDING</option>
+                  <option value="PAID">PAID</option>
+                  <option value="PICKING">PICKING</option>
+                  <option value="SHIPPED">SHIPPED</option>
+                  <option value="DELIVERED">DELIVERED</option>
+                  <option value="CANCELED">CANCELED</option>
+                  <option value="PAYMENT_REVIEW">PAYMENT_REVIEW</option>
+                </select>
+                <button class="btn-primary" type="button" id="orders-search">Buscar</button>
+              </div>
+              <div id="orders-list" class="muted">Carregando...</div>
+              <div id="order-detail" style="margin-top:16px;"></div>
+            </div>
+          </section>
+
+          <section id="view-inventory" style="display:none;">
+            <div class="card">
+              <div class="page-head-row">
+                <h2>Estoque</h2>
+                <button class="btn-ghost" type="button" id="refresh-inventory">Atualizar</button>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0;">
+                <input id="inventory-q" placeholder="Buscar produto/tamanho" style="padding:10px;border:1px solid #cfdbe3;border-radius:10px;min-width:220px;" />
+                <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="inventory-low" /> Só baixo/zerado</label>
+                <button class="btn-primary" type="button" id="inventory-search">Buscar</button>
+              </div>
+              <div id="inventory-list" class="muted">Carregando...</div>
+              <h3 style="margin-top:20px;">Movimentação manual</h3>
+              <form id="inventory-move-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;align-items:end;">
+                <label>Variant ID<input id="inv-variant-id" required style="width:100%;padding:10px;border:1px solid #cfdbe3;border-radius:10px;" /></label>
+                <label>Tipo<select id="inv-type" style="width:100%;padding:10px;border:1px solid #cfdbe3;border-radius:10px;"><option value="IN">IN</option><option value="OUT">OUT</option><option value="ADJUSTMENT_IN">ADJUSTMENT_IN</option><option value="ADJUSTMENT_OUT">ADJUSTMENT_OUT</option></select></label>
+                <label>Quantidade<input id="inv-qty" type="number" min="1" value="1" required style="width:100%;padding:10px;border:1px solid #cfdbe3;border-radius:10px;" /></label>
+                <label>Motivo<input id="inv-reason" style="width:100%;padding:10px;border:1px solid #cfdbe3;border-radius:10px;" placeholder="Obrigatório para ajuste" /></label>
+                <button class="btn-primary" type="submit">Registrar</button>
+              </form>
+              <div id="inventory-move-msg" class="muted" style="margin-top:8px;"></div>
+            </div>
+          </section>
+
+          <section id="view-customers" style="display:none;">
+            <div class="card">
+              <div class="page-head-row">
+                <h2>Clientes</h2>
+                <button class="btn-ghost" type="button" id="refresh-customers">Atualizar</button>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0;">
+                <input id="customers-q" placeholder="Buscar nome/email/telefone" style="padding:10px;border:1px solid #cfdbe3;border-radius:10px;min-width:220px;" />
+                <button class="btn-primary" type="button" id="customers-search">Buscar</button>
+              </div>
+              <div id="customers-list" class="muted">Carregando...</div>
+              <div id="customer-detail" style="margin-top:16px;"></div>
+            </div>
+          </section>
+
+          <section id="view-categories" style="display:none;">
+            <div class="card">
+              <div class="page-head-row">
+                <h2>Categorias e Tamanhos</h2>
+                <button class="btn-ghost" type="button" id="refresh-categories">Atualizar</button>
+              </div>
+              <div id="categories-list" class="muted">Carregando...</div>
+              <h3 style="margin-top:16px;">Nova categoria</h3>
+              <form id="category-form" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;">
+                <label>Nome<input id="cat-name" required style="padding:10px;border:1px solid #cfdbe3;border-radius:10px;" /></label>
+                <label>Slug<input id="cat-slug" required style="padding:10px;border:1px solid #cfdbe3;border-radius:10px;" /></label>
+                <button class="btn-primary" type="submit">Criar</button>
+              </form>
+              <div id="category-msg" class="muted" style="margin-top:8px;"></div>
+              <h3 style="margin-top:20px;">Tamanhos</h3>
+              <div id="sizes-list" class="muted">Carregando...</div>
+              <form id="size-form" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:8px;">
+                <label>Label<input id="size-label" required style="padding:10px;border:1px solid #cfdbe3;border-radius:10px;" /></label>
+                <button class="btn-primary" type="submit">Criar tamanho</button>
+              </form>
+              <div id="size-msg" class="muted" style="margin-top:8px;"></div>
+            </div>
+          </section>
+
+          <section id="view-cms" style="display:none;">
+            <div class="card">
+              <div class="page-head-row"><h2>CMS</h2><button class="btn-ghost" type="button" id="refresh-cms">Atualizar</button></div>
+              <p class="muted" style="margin:8px 0;">Gerencia configurações públicas, banners e páginas. Publicação reflete em /api/v1/public/content (loja consome quando integrada).</p>
+              <h3>Configurações do site</h3>
+              <form id="cms-settings-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;">
+                <label>Nome da marca<input id="cms-brandName" style="width:100%;padding:10px;border:1px solid #cfdbe3;border-radius:10px;" /></label>
+                <label>Logo URL<input id="cms-logoUrl" style="width:100%;padding:10px;border:1px solid #cfdbe3;border-radius:10px;" /></label>
+                <label>Favicon URL<input id="cms-faviconUrl" style="width:100%;padding:10px;border:1px solid #cfdbe3;border-radius:10px;" /></label>
+                <label>Instagram URL<input id="cms-instagramUrl" style="width:100%;padding:10px;border:1px solid #cfdbe3;border-radius:10px;" /></label>
+                <label>WhatsApp URL<input id="cms-whatsappUrl" style="width:100%;padding:10px;border:1px solid #cfdbe3;border-radius:10px;" /></label>
+                <label>Email contato<input id="cms-contactEmail" style="width:100%;padding:10px;border:1px solid #cfdbe3;border-radius:10px;" /></label>
+                <label style="grid-column:1/-1;">Texto rodapé<input id="cms-footerText" style="width:100%;padding:10px;border:1px solid #cfdbe3;border-radius:10px;" /></label>
+                <label style="grid-column:1/-1;">Aviso topo<input id="cms-announcementText" style="width:100%;padding:10px;border:1px solid #cfdbe3;border-radius:10px;" /></label>
+                <div><button class="btn-primary" type="submit">Salvar configurações</button></div>
+              </form>
+              <div id="cms-settings-msg" class="muted" style="margin:8px 0;"></div>
+
+              <h3 style="margin-top:16px;">Banners da home</h3>
+              <div id="cms-banners-list" class="muted">Carregando...</div>
+              <form id="cms-banner-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin-top:8px;">
+                <label>Imagem URL<input id="cms-banner-imageUrl" required style="width:100%;padding:10px;border:1px solid #cfdbe3;border-radius:10px;" /></label>
+                <label>Título<input id="cms-banner-title" style="width:100%;padding:10px;border:1px solid #cfdbe3;border-radius:10px;" /></label>
+                <label>Link<input id="cms-banner-linkUrl" style="width:100%;padding:10px;border:1px solid #cfdbe3;border-radius:10px;" /></label>
+                <label>Posição<input id="cms-banner-position" type="number" value="0" style="width:100%;padding:10px;border:1px solid #cfdbe3;border-radius:10px;" /></label>
+                <label style="display:flex;align-items:center;gap:6px;"><input id="cms-banner-publish" type="checkbox" checked /> Publicar</label>
+                <div><button class="btn-primary" type="submit">Adicionar banner</button></div>
+              </form>
+              <div id="cms-banner-msg" class="muted" style="margin:8px 0;"></div>
+
+              <h3 style="margin-top:16px;">Páginas institucionais</h3>
+              <div id="cms-pages-list" class="muted">Carregando...</div>
+              <form id="cms-page-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;margin-top:8px;">
+                <label>Slug<input id="cms-page-slug" required placeholder="sobre" style="width:100%;padding:10px;border:1px solid #cfdbe3;border-radius:10px;" /></label>
+                <label>Título<input id="cms-page-title" required style="width:100%;padding:10px;border:1px solid #cfdbe3;border-radius:10px;" /></label>
+                <label style="grid-column:1/-1;">Conteúdo<textarea id="cms-page-content" rows="4" style="width:100%;padding:10px;border:1px solid #cfdbe3;border-radius:10px;"></textarea></label>
+                <label style="display:flex;align-items:center;gap:6px;"><input id="cms-page-publish" type="checkbox" /> Publicar</label>
+                <div><button class="btn-primary" type="submit">Salvar página</button></div>
+              </form>
+              <div id="cms-page-msg" class="muted" style="margin:8px 0;"></div>
+            </div>
+          </section>
+
           <section id="view-future" style="display:none;">
             <div class="panel">
               <div class="panel-head"><h2 id="future-title">Módulo</h2></div>
               <div class="empty-state">Este módulo estará disponível em uma etapa futura. Nenhuma ação operacional foi habilitada nesta versão.</div>
+            </div>
+          </section>
+
+          <section id="view-products" style="display:none;">
+            <div class="panel">
+              <div class="panel-head">
+                <h2 id="products-title">Produtos</h2>
+              </div>
+              <div style="display:flex; gap:16px; align-items:center; margin-bottom:20px;">
+                <button class="btn btn-primary" id="btn-novo-produto">Novo Produto</button>
+                <input type="text" id="filter-name" placeholder="Filtrar por nome" style="padding: 0.85rem 0.9rem; border-radius: 10px; border: 1px solid #cfdbe3; background: #fff; font: inherit; color: var(--admin-text);" />
+                <select id="filter-status" style="padding: 0.85rem 0.9rem; border-radius: 10px; border: 1px solid #cfdbe3; background: #fff; font: inherit; color: var(--admin-text);">
+                  <option value="todos">Todos</option>
+                  <option value="ativo">Ativo</option>
+                  <option value="inativo">Inativo</option>
+                </select>
+              </div>
+              <p class="muted" style="margin: 0 0 12px 0; font-size: 0.9rem;">Upload real de imagens disponível via API (POST /api/v1/admin/products/:id/images/upload, multipart/form-data ou binário image/*). No formulário, use URLs ou envie arquivo após salvar.</p>
+              <div id="products-table-wrap" style="overflow-x: auto; min-width: 720px;">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Imagem</th>
+                      <th>Nome</th>
+                      <th>Categoria</th>
+                      <th>Preço Pix</th>
+                      <th>Preço Normal</th>
+                      <th>Estoque</th>
+                      <th>Status</th>
+                      <th>Ações</th>
+                    </tr>
+                  </thead>
+                  <tbody id="products-tbody"></tbody>
+                </table>
+              </div>
+              <div id="products-pagination" style="margin-top: 16px; display: flex; gap: 8px; flex-wrap: wrap;"></div>
+              <div id="products-empty" style="display: block; text-align: center; color: var(--admin-muted); padding: 32px 20px;">Nenhum produto encontrado.</div>
             </div>
           </section>
         </div>

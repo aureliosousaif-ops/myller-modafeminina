@@ -785,5 +785,40 @@
     <script type="module" src="js/main.js"></script>
     <script type="module" src="js/modules/theme.js"></script>
     <script type="module" src="js/modules/scroll-effects.js"></script>
+    <script type="module">
+      (async function applyCmsContent(){
+        try {
+          const res = await fetch('/api/v1/public/content', { headers: { 'Accept': 'application/json' } });
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data?.success) return;
+          const { settings, banners, pages } = data.data || {};
+          if (settings?.announcementText) {
+            const bar = document.createElement('div');
+            bar.textContent = settings.announcementText;
+            bar.style.cssText = 'background:#D5B85A;color:#0B1017;padding:8px 12px;text-align:center;font-weight:600;';
+            document.body.prepend(bar);
+          }
+          if (settings?.brandName) document.title = settings.brandName + ' — Moda Feminina';
+          if (settings?.footerText) {
+            const footer = document.querySelector('footer .container p, footer p');
+            if (footer) footer.textContent = settings.footerText;
+          }
+          if (Array.isArray(banners) && banners.length > 0) {
+            const hero = document.querySelector('.hero__copy');
+            const first = banners[0];
+            if (hero && first?.title) {
+              const h1 = hero.querySelector('h1');
+              if (h1) h1.textContent = first.title;
+            }
+            if (hero && first?.subtitle) {
+              const sub = hero.querySelector('.hero__sub');
+              if (sub) sub.textContent = first.subtitle;
+            }
+          }
+          // expose for debugging/manual inspection
+          window.__MYLLER_CMS__ = { settings, banners, pages };
+        } catch (_) { /* CMS content optional; static fallback remains */ }
+      })();
+    </script>
   </body>
 </html>

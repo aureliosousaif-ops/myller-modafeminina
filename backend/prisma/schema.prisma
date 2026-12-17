@@ -352,3 +352,55 @@ model InventoryMovement {
   @@index([createdAt])
   @@map("inventory_movements")
 }
+
+/// Configurações globais do site (singleton por chave "default").
+model SiteSetting {
+  id               String   @id @default(uuid()) @db.Uuid
+  key              String   @unique @default("default")
+  brandName        String?  @map("brand_name")
+  logoUrl          String?  @map("logo_url")
+  faviconUrl       String?  @map("favicon_url")
+  primaryColor     String?  @map("primary_color")
+  secondaryColor   String?  @map("secondary_color")
+  accentColor      String?  @map("accent_color")
+  instagramUrl     String?  @map("instagram_url")
+  whatsappUrl      String?  @map("whatsapp_url")
+  contactEmail     String?  @map("contact_email")
+  footerText       String?  @map("footer_text")
+  announcementText String?  @map("announcement_text")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  @@map("site_settings")
+}
+
+model HomeBanner {
+  id          String    @id @default(uuid()) @db.Uuid
+  title       String?
+  subtitle    String?
+  imageUrl    String    @map("image_url")
+  linkUrl     String?   @map("link_url")
+  buttonLabel String?   @map("button_label")
+  position    Int       @default(0)
+  isActive    Boolean   @default(true) @map("is_active")
+  publishedAt DateTime? @map("published_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@index([isActive, position])
+  @@map("home_banners")
+}
+
+model CmsPage {
+  id          String    @id @default(uuid()) @db.Uuid
+  slug        String    @unique
+  title       String
+  content     String
+  isPublished Boolean   @default(false) @map("is_published")
+  publishedAt DateTime? @map("published_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@index([isPublished])
+  @@map("cms_pages")
+}
