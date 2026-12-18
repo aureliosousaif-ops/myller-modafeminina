@@ -51,11 +51,13 @@ def _env(name: str, default: str = "") -> str:
 
 
 def get_mp_config():
-    env = (_env("MP_ENVIRONMENT", "sandbox") or "sandbox").lower()
-    if env not in ("sandbox", "production"):
-        env = "sandbox"
-    access_token = _env("MERCADO_PAGO_ACCESS_TOKEN") or _env("MP_ACCESS_TOKEN")
-    public_key = _env("MERCADO_PAGO_PUBLIC_KEY") or _env("MP_PUBLIC_KEY")
+    # Painel (cifrado e validado) quando houver; senão as variáveis de ambiente de sempre.
+    from .provider_settings import get_effective_config
+
+    eff = get_effective_config()
+    env = eff.environment if eff.environment in ("sandbox", "production") else "sandbox"
+    access_token = eff.access_token
+    public_key = eff.public_key
     if env == "production":
         # Safety: this project stage must use sandbox only.
         raise MercadoPagoConfigError("MP_ENVIRONMENT=production is not allowed in this project stage.")

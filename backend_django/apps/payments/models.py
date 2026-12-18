@@ -34,3 +34,55 @@ class Payment(models.Model):
             models.CheckConstraint(condition=models.Q(method__in=[c[0] for c in PaymentMethod.choices]), name="chk_payments_method"),
             models.CheckConstraint(condition=models.Q(status__in=[c[0] for c in PaymentStatus.choices]), name="chk_payments_status"),
         ]
+
+
+class PaymentProviderSetting(models.Model):
+    """Credenciais do provedor guardadas pelo painel (cifradas com Fernet).
+
+    Só valem para os pagamentos depois de um teste de conexão bem-sucedido
+    (``validated_at``); qualquer troca de credencial zera a validação e o
+    sistema volta a usar as variáveis de ambiente até um novo teste.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    provider = models.CharField(max_length=32, unique=True)
+    environment = models.CharField(max_length=16, default="sandbox")
+    access_token_enc = models.TextField(null=True, blank=True)
+    access_token_hint = models.CharField(max_length=32, blank=True, default="")
+    public_key_enc = models.TextField(null=True, blank=True)
+    public_key_hint = models.CharField(max_length=32, blank=True, default="")
+    webhook_secret_enc = models.TextField(null=True, blank=True)
+    webhook_secret_hint = models.CharField(max_length=32, blank=True, default="")
+    validated_at = models.DateTimeField(null=True, blank=True)
+    last_test_at = models.DateTimeField(null=True, blank=True)
+    last_test_result = models.CharField(max_length=32, blank=True, default="")
+    updated_by = models.ForeignKey(
+        "accounts.AdminUser", db_column="updated_by_id", null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="+",
+    )
+    created_at = models.DateTimeField()
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        managed = True
+        db_table = "payment_provider_settings"
+
+
+class PaymentSettingAudit(models.Model):
+    """Quem mexeu na configuração e o quê. Nunca guarda valores de credenciais."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    provider = models.CharField(max_length=32)
+    action = models.CharField(max_length=32)
+    detail = models.CharField(max_length=200, blank=True, default="")
+    actor = models.ForeignKey(
+        "accounts.AdminUser", db_column="actor_id", null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="+",
+    )
+    actor_name = models.CharField(max_length=191, blank=True, default="")
+    created_at = models.DateTimeField()
+
+    class Meta:
+        managed = True
+        db_table = "payment_setting_audits"
+        indexes = [models.Index(fields=["provider", "-created_at"], name="pay_set_audit_prov_idx")]

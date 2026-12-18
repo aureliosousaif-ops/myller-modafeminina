@@ -525,6 +525,15 @@ const VIEWS = [
     render: renderCms,
   },
   {
+    id: 'mercadopago',
+    label: 'Mercado Pago',
+    icon: 'pix',
+    perm: 'integrations:manage',
+    group: 'Configurações',
+    subtitle: 'Integrações › credenciais do PIX, teste de conexão e registro de alterações.',
+    render: renderMercadoPago,
+  },
+  {
     id: 'profile',
     label: 'Meu perfil',
     icon: 'user',
@@ -2568,6 +2577,137 @@ async function openTextEditor(item, { canWrite, canPublish }, onChanged) {
       toast('Versão colocada como rascunho.');
       drawer.close();
       onChanged();
+    }),
+  );
+}
+
+/* ---------- Integrações › Mercado Pago ---------- */
+const MP_FIELDS = [
+  ['accessToken', 'access-token', 'Access Token', 'Credencial secreta de teste. Começa com TEST-.'],
+  ['publicKey', 'public-key', 'Public Key', 'Chave pública de teste usada no checkout. Começa com TEST-.'],
+  ['webhookSecret', 'webhook-secret', 'Webhook Secret', 'Assinatura secreta das notificações (painel do Mercado Pago › Webhooks).'],
+];
+const MP_SOURCE = {
+  panel: ['Credenciais do painel', 'ok'],
+  env: ['Variáveis da hospedagem', 'info'],
+  none: ['Nenhuma credencial', 'warn'],
+};
+
+async function renderMercadoPago(root, alive) {
+  const res = await api('/api/v1/admin/settings/mercadopago');
+  if (!alive()) return;
+  if (!res.ok) {
+    root.innerHTML = errorState(res.error, 'mp-retry');
+    $('#mp-retry')?.addEventListener('click', () => renderMercadoPago(root, alive));
+    return;
+  }
+  drawMercadoPago(root, res.data, alive);
+}
+
+function drawMercadoPago(root, d, alive, lastTest) {
+  const p = d.panel;
+  const [srcLabel, srcTone] = MP_SOURCE[d.source] || [d.source, ''];
+  const ready = d.encryptionReady;
+  const hasPanel = p.accessToken.configured || p.publicKey.configured;
+  const testTone = (r) => (r === 'OK' ? 'ok' : r === 'INCOMPLETE' || r === 'TEMPORARY_FAILURE' ? 'warn' : 'danger');
+  const envList = [
+    ['Access Token', d.env.accessToken],
+    ['Public Key', d.env.publicKey],
+    ['Webhook Secret', d.env.webhookSecret],
+  ]
+    .map(([l, ok]) => `<li><div class="grow"><div class="title">${esc(l)}</div></div><span class="badge ${ok ? 'ok' : ''}">${ok ? 'Configurada' : 'Não configurada'}</span></li>`)
+    .join('');
+
+  root.innerHTML = `
+    ${lastTest ? `<div class="notice ${testTone(lastTest.result) === 'ok' ? 'info' : testTone(lastTest.result) === 'warn' ? 'warn' : 'danger'}" role="status">${icon(lastTest.result === 'OK' ? 'check' : 'alert')}<div><strong>${esc(lastTest.message)}</strong>${lastTest.source === 'panel' ? (lastTest.result === 'OK' ? 'As credenciais do painel passaram a valer para os pagamentos.' : 'Os pagamentos continuam usando a configuração anterior.') : 'Teste feito com as variáveis da hospedagem.'}</div></div>` : ''}
+    ${d.panelUndecryptable ? `<div class="notice danger">${icon('alert')}<div><strong>Credenciais do painel ilegíveis</strong>A chave de criptografia do servidor está ausente ou foi trocada. Os pagamentos estão usando as variáveis da hospedagem. Restaure a chave ou salve e teste as credenciais de novo.</div></div>` : ''}
+    ${ready ? '' : `<div class="notice warn">${icon('alert')}<div><strong>Criptografia não configurada</strong>Para salvar credenciais aqui, crie a variável MYLLER_SETTINGS_ENCRYPTION_KEY na hospedagem. Enquanto isso, a central é só leitura e os pagamentos usam as variáveis da hospedagem.</div></div>`}
+    <section class="panel">
+      <div class="panel-head"><div><h2>Situação</h2><p>Nenhum valor secreto é exibido: só se está configurado.</p></div></div>
+      <div class="panel-body">
+        <dl class="dl">
+          <div><dt>Em uso nos pagamentos</dt><dd><span class="badge ${srcTone}">${esc(srcLabel)}</span></dd></div>
+          <div><dt>Ambiente</dt><dd>${esc(d.effectiveEnvironment === 'production' ? 'Produção' : 'Sandbox (teste)')}</dd></div>
+          <div><dt>Último teste</dt><dd>${p.lastTestAt ? `<span class="badge ${testTone(p.lastTestResult)}">${esc(d.testResults[p.lastTestResult] || '—')}</span> ${esc(fmtDate(p.lastTestAt))}` : 'Nunca testado'}</dd></div>
+          <div><dt>Última alteração</dt><dd>${p.updatedAt && hasPanel ? `${esc(fmtDate(p.updatedAt))}${p.updatedBy ? ` por ${esc(p.updatedBy)}` : ''}` : '—'}</dd></div>
+          <div><dt>URL do webhook</dt><dd class="mono small">${esc(d.webhookUrl)}</dd></div>
+        </dl>
+        <div class="form-actions"><button class="btn btn-ghost" type="button" id="mp-test">${icon('refresh')}Testar conexão com Mercado Pago</button></div>
+        <p class="hint muted small">O teste só consulta a conta no Mercado Pago. Nenhum pagamento é criado. ${hasPanel ? 'Credenciais do painel só passam a valer depois de um teste com sucesso.' : 'Sem credenciais no painel, o teste usa as variáveis da hospedagem.'}</p>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><div><h2>Credenciais no painel</h2><p>Guardadas cifradas no servidor. Para trocar, cole o novo valor; campos vazios mantêm o que já está salvo.</p></div></div>
+      <form class="panel-body form-grid" id="mp-form" autocomplete="off">
+        <label class="field span-2"><span>Ambiente</span><select class="select" id="mp-env" ${ready ? '' : 'disabled'}>
+          <option value="sandbox" selected>Sandbox (teste)</option>
+          <option value="production" disabled>Produção (ainda não liberada)</option>
+        </select></label>
+        ${MP_FIELDS.map(([k, slug, label, help]) => {
+          const st = p[k];
+          return `<div class="field span-2">
+            <span>${esc(label)} ${st.configured ? `<span class="badge ok">Configurada</span> <span class="mono small">${esc(st.hint)}</span>` : '<span class="badge">Não configurada</span>'}</span>
+            <div style="display:flex;gap:8px;align-items:center">
+              <input class="input mono" id="mp-${slug}" type="password" autocomplete="new-password" spellcheck="false" placeholder="${st.configured ? 'Cole um novo valor para substituir' : 'Cole o valor'}" ${ready ? '' : 'disabled'} />
+              ${st.configured ? `<button class="btn btn-danger btn-sm" type="button" data-mp-remove="${slug}" data-label="${esc(label)}">Remover</button>` : ''}
+            </div>
+            <span class="hint muted small">${esc(help)}</span>
+          </div>`;
+        }).join('')}
+        ${ready ? '<div class="form-actions span-2"><button class="btn btn-primary" type="submit" id="mp-save">Salvar credenciais</button></div>' : ''}
+      </form>
+    </section>
+    <div class="grid-2-even">
+      <section class="panel">
+        <div class="panel-head"><div><h2>Variáveis da hospedagem</h2><p>Valem enquanto o painel não tiver credenciais testadas.</p></div></div>
+        <ul class="list">${envList}</ul>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><div><h2>Registro de alterações</h2><p>Sem valores de credenciais.</p></div></div>
+        ${d.audit.length ? `<ul class="list">${d.audit.map((a) => `<li><div class="grow"><div class="title">${esc(a.detail)}</div><div class="cell-sub muted small">${esc(a.actorName || 'Sistema')} · ${esc(fmtDate(a.createdAt))}</div></div></li>`).join('')}</ul>` : stateBox('empty', 'Nenhuma alteração ainda')}
+      </section>
+    </div>`;
+
+  const redraw = (data, test) => alive() && drawMercadoPago(root, data, alive, test);
+  $('#mp-test').addEventListener('click', async (e) => {
+    setBusy(e.currentTarget, true);
+    const r = await api('/api/v1/admin/settings/mercadopago/test', { method: 'POST' });
+    setBusy(e.currentTarget, false);
+    if (!r.ok) return toast(r.error, 'err');
+    redraw(r.data, r.data.test);
+  });
+  $('#mp-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = { environment: $('#mp-env').value };
+    MP_FIELDS.forEach(([k, slug]) => {
+      const v = $(`#mp-${slug}`).value.trim();
+      if (v) body[k] = v;
+    });
+    const btn = $('#mp-save');
+    setBusy(btn, true);
+    const r = await api('/api/v1/admin/settings/mercadopago', { method: 'PUT', body });
+    setBusy(btn, false);
+    MP_FIELDS.forEach(([, slug]) => ($(`#mp-${slug}`).value = ''));
+    if (!r.ok) return toast(r.error, 'err');
+    toast('Credenciais salvas. Teste a conexão para elas passarem a valer.');
+    redraw(r.data);
+  });
+  $$('[data-mp-remove]', root).forEach((b) =>
+    b.addEventListener('click', async () => {
+      const ok = await confirmDialog({
+        title: `Remover ${b.dataset.label}?`,
+        text:
+          b.dataset.mpRemove === 'webhook-secret'
+            ? 'As notificações passam a ser conferidas com o segredo das variáveis da hospedagem, se houver. Sem nenhum, os pagamentos não são confirmados automaticamente.'
+            : 'As credenciais do painel deixam de valer e os pagamentos voltam a usar as variáveis da hospedagem. Sem elas, o PIX fica indisponível.',
+        okLabel: 'Remover',
+        danger: true,
+      });
+      if (!ok) return;
+      const r = await api(`/api/v1/admin/settings/mercadopago/credentials/${b.dataset.mpRemove}`, { method: 'DELETE' });
+      if (!r.ok) return toast(r.error, 'err');
+      toast('Credencial removida.');
+      redraw(r.data);
     }),
   );
 }

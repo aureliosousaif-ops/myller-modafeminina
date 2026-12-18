@@ -339,7 +339,7 @@ def create_payment(request, order_id):
                 payment = Payment.objects.create(
                     order=order, provider='MERCADOPAGO', method=method, status='PENDING', amount_cents=amount_cents,
                     external_id=None, idempotency_key=idempotency_key, generated_at=now, expires_at=expires_at,
-                    paid_at=None, metadata={"reservationMinutes": RESERVATION_MINUTES, "environment": os.environ.get("MP_ENVIRONMENT", "sandbox")},
+                    paid_at=None, metadata={"reservationMinutes": RESERVATION_MINUTES, "environment": _effective_environment()},
                     created_at=now, updated_at=now,
                 )
                 Order.objects.filter(id=order.id).update(payment_method=method, payment_status='PENDING', updated_at=now)
@@ -452,6 +452,11 @@ def payment_status(request, payment_id):
     return Response({"success": True, "data": {"payment": _public_payment(p)}})
 
 
+def _effective_environment():
+    from .provider_settings import get_effective_config
+    return get_effective_config().environment
+
+
 @api_view(["POST"])
 @authentication_classes([])
 @permission_classes([AllowAny])
@@ -459,7 +464,8 @@ def mercadopago_webhook(request):
     x_signature = request.headers.get('x-signature')
     x_request_id = request.headers.get('x-request-id')
     data_id = str(request.query_params.get('data.id') or (request.data.get('data', {}) or {}).get('id') or '')
-    secret = os.environ.get('MERCADO_PAGO_WEBHOOK_SECRET') or os.environ.get('MP_WEBHOOK_SECRET')
+    from .provider_settings import get_effective_config
+    secret = get_effective_config().webhook_secret
     valid = verify_webhook_signature(x_signature=x_signature, x_request_id=x_request_id, data_id=data_id or None, secret=secret)
     if not valid:
         return Response({"success": False, "error": {"code": "INVALID_SIGNATURE", "message": "Invalid webhook signature."}}, status=401)

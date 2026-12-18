@@ -23,6 +23,8 @@ ROLE_PERMISSIONS = {
     "content:read": ["ADMIN", "MANAGER"],
     "content:write": ["ADMIN", "MANAGER"],
     "content:publish": ["ADMIN"],
+    # Credenciais de integrações (Mercado Pago): só ADMIN (proprietária/desenvolvedor).
+    "integrations:manage": ["ADMIN"],
 }
 
 

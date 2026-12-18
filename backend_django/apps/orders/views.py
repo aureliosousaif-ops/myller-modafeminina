@@ -147,8 +147,10 @@ def checkout_config(request):
     from django.conf import settings
     import os
     # Mesmos nomes aceitos por apps/payments/mercadopago.get_mp_config (chave pública não é segredo).
-    pk = os.environ.get('MERCADO_PAGO_PUBLIC_KEY') or os.environ.get('MP_PUBLIC_KEY') or ''
-    environment = (os.environ.get('MP_ENVIRONMENT') or 'sandbox').lower()
+    from apps.payments.provider_settings import get_effective_config
+    eff = get_effective_config()
+    pk = eff.public_key or ''
+    environment = (eff.environment or 'sandbox').lower()
     if environment not in ('sandbox', 'production'):
         environment = 'sandbox'
     return Response({"success":True,"data":{"environment": environment, "publicKey": pk, "enabled": bool(pk), "methods":["PIX"], "note":"Novas compras somente por PIX."}})
