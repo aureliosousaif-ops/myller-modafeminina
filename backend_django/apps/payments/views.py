@@ -1,6 +1,7 @@
 import json
 import os
 import hmac
+from apps.core.pagination import parse_page
 from datetime import timedelta
 
 from django.utils import timezone
@@ -124,6 +125,73 @@ def release_reservation(order_id, payment_id, movement_key_prefix):
         return {"released": not (len(normalized) > 0 and already == len(normalized)), "alreadyReleased": (len(normalized) > 0 and already == len(normalized))}
 
 
+class StockConsumptionError(RuntimeError):
+    pass
+
+
+def _order_quantities_by_variant(order_id):
+    totals = {}
+    for item in Order.objects.get(id=order_id).items.all().values('variant_id', 'quantity'):
+        if item.get('variant_id'):
+            key = str(item['variant_id'])
+            totals[key] = totals.get(key, 0) + int(item['quantity'])
+    return dict(sorted(totals.items()))
+
+
+def consume_reservation(order_id, payment_id, reason='Venda confirmada: PIX aprovado'):
+    """Baixa definitiva do estoque de um pagamento aprovado (idempotente).
+
+    A reserva feita na criação do PIX vira saída: quantity_on_hand e quantity_reserved
+    diminuem juntos e fica registrada uma movimentação OUT por tamanho, com chave
+    "sale:<pagamento>:<variação>". Chamar de novo para o mesmo pagamento não baixa duas
+    vezes. Se a reserva já tinha sido liberada (ex.: PIX expirado), nada é baixado:
+    o pedido vai para revisão manual por outro caminho.
+    """
+    quantities = _order_quantities_by_variant(order_id)
+    consumed, skipped = 0, 0
+    with transaction.atomic():
+        Payment.objects.select_for_update().filter(id=payment_id).first()
+        for variant_id, qty in quantities.items():
+            key = f"sale:{payment_id}:{variant_id}"
+            if InventoryMovement.objects.filter(idempotency_key=key).exists():
+                skipped += 1
+                continue
+            if InventoryMovement.objects.filter(payment_id=payment_id, variant_id=variant_id, type='RELEASE').exists():
+                raise StockConsumptionError('RESERVATION_ALREADY_RELEASED')
+            inv = Inventory.objects.select_for_update().filter(variant_id=variant_id).first()
+            if not inv or inv.quantity_reserved < qty or inv.quantity_on_hand < qty:
+                raise StockConsumptionError('RESERVATION_CONSUME_INCONSISTENCY')
+            now = timezone.now()
+            InventoryMovement.objects.create(
+                variant_id=variant_id, order_id=order_id, payment_id=payment_id, type='OUT', quantity=qty,
+                reason=reason, created_by_admin_user=None, idempotency_key=key, created_at=now,
+            )
+            inv.quantity_on_hand -= qty
+            inv.quantity_reserved -= qty
+            inv.updated_at = now
+            inv.save(update_fields=['quantity_on_hand', 'quantity_reserved', 'updated_at'])
+            consumed += 1
+    return {"consumed": consumed, "alreadyConsumed": skipped}
+
+
+def stock_was_consumed(payment_id):
+    return InventoryMovement.objects.filter(payment_id=payment_id, type='OUT', idempotency_key__startswith=f"sale:{payment_id}:").exists()
+
+
+def _consume_or_flag(order_id, payment_id):
+    """Baixa o estoque; se não for possível, marca o pedido para revisão sem perder o pagamento."""
+    try:
+        consume_reservation(order_id, payment_id)
+        return True
+    except StockConsumptionError as exc:
+        Order.objects.filter(id=order_id).update(
+            status='PAYMENT_REVIEW',
+            admin_note=f'Pagamento aprovado, mas a baixa automática do estoque falhou ({exc}). Conferir o estoque.',
+            updated_at=timezone.now(),
+        )
+        return False
+
+
 def expire_payment_by_id(payment_id):
     now = timezone.now()
     with transaction.atomic():
@@ -157,8 +225,7 @@ def admin_payments(request):
         qs = qs.filter(method=method)
     if q:
         qs = qs.filter(Q(external_id__icontains=q) | Q(order__code__icontains=q))
-    page = max(1, int(request.query_params.get('page', '1') or 1))
-    page_size = min(100, max(1, int(request.query_params.get('pageSize', '20') or 20)))
+    page, page_size = parse_page(request, default_size=20, max_size=100)
     total = qs.count()
     items = []
     for p in qs[(page - 1) * page_size:page * page_size]:
@@ -328,6 +395,7 @@ def create_payment(request, order_id):
 
         if mapped['payment_status'] == 'PAID':
             Order.objects.filter(id=order.id).update(payment_status='PAID', status='PAID', updated_at=timezone.now())
+            _consume_or_flag(order.id, payment.id)
         elif is_final_failure(mapped['payment_status']):
             release_reservation(order.id, payment.id, f"release:{payment.id}:failed")
             Order.objects.filter(id=order.id).update(payment_status=mapped['payment_status'], updated_at=timezone.now())
@@ -396,6 +464,13 @@ def mercadopago_webhook(request):
     if not valid:
         return Response({"success": False, "error": {"code": "INVALID_SIGNATURE", "message": "Invalid webhook signature."}}, status=401)
 
+    # Só notificações de pagamento interessam; outros tópicos (ex.: merchant_order) são
+    # confirmados sem processamento para o Mercado Pago não reenviar indefinidamente.
+    body = request.data if isinstance(request.data, dict) else {}
+    topic = str(request.query_params.get('type') or request.query_params.get('topic') or body.get('type') or body.get('topic') or 'payment')
+    if topic != 'payment':
+        return Response({"success": True, "data": {"ignored": True, "topic": topic[:40]}}, status=200)
+
     try:
         mp_payment = mp_get_payment(data_id)
     except Exception:
@@ -454,6 +529,29 @@ def mercadopago_webhook(request):
     if local.status == 'EXPIRED' and mapped['payment_status'] != 'PAID':
         return Response({"success": True, "data": {"ignored": True, "expired": True}}, status=200)
 
+    if local.status == 'PAID' and mapped['payment_status'] == 'REFUNDED':
+        # Estorno/chargeback de um PIX já pago: registra no pagamento e manda o pedido para
+        # revisão. O estoque só volta automaticamente se o pedido ainda não foi enviado.
+        md = dict(local.metadata or {}); md.update({'mpStatus': status, 'refundedAt': timezone.now().isoformat()})
+        Payment.objects.filter(id=local.id, status='PAID').update(status='REFUNDED', metadata=md, updated_at=timezone.now())
+        order_status = Order.objects.filter(id=local.order_id).values_list('status', flat=True).first()
+        stock_note = 'estoque não alterado (pedido já enviado)'
+        if stock_was_consumed(local.id):
+            # A venda já deu baixa no estoque; devolver a peça depende de conferência física.
+            stock_note = 'estoque já baixado na venda; registrar entrada manual se a peça voltar'
+        elif order_status not in ('SHIPPED', 'DELIVERED'):
+            try:
+                release_reservation(local.order_id, local.id, f"release:{local.id}:refunded")
+                stock_note = 'reserva de estoque liberada'
+            except Exception:
+                stock_note = 'falha ao liberar a reserva; conferir estoque'
+        Order.objects.filter(id=local.order_id).update(
+            payment_status='REFUNDED', status='PAYMENT_REVIEW',
+            admin_note=f'Pagamento estornado no Mercado Pago ({status}); {stock_note}. Revisão manual necessária.',
+            updated_at=timezone.now(),
+        )
+        return Response({"success": True, "data": {"review": True, "refunded": True}}, status=200)
+
     md = dict(local.metadata or {}); md.update({'mpStatus': status})
     if local.status == 'PENDING':
         # conditional transition
@@ -467,6 +565,7 @@ def mercadopago_webhook(request):
 
     if mapped['payment_status'] == 'PAID':
         Order.objects.filter(id=local.order_id).update(payment_status='PAID', status='PAID', updated_at=timezone.now())
+        _consume_or_flag(local.order_id, local.id)
     elif is_final_failure(mapped['payment_status']) or mapped['payment_status'] == 'REFUNDED':
         release_reservation(local.order_id, local.id, f"release:{local.id}:{mapped['payment_status'].lower()}")
         Order.objects.filter(id=local.order_id).update(payment_status=mapped['payment_status'], updated_at=timezone.now())

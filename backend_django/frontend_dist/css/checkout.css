@@ -16,12 +16,13 @@ body.checkout-page  {
   z-index:10;
 }
 .checkout-brand  {
-   font-family:"Cormorant Garamond", Georgia, serif;
-  font-size:28px;
-  letter-spacing:.08em;
-  color:#18343a;
-  text-decoration:none;
-  font-weight:600;
+  display:block;
+  width:104px;
+  height:35px;
+  color:#285C80;
+  background-color:currentColor;
+  -webkit-mask:url('../assets/brand/myller-wordmark-white.png') center/contain no-repeat;
+  mask:url('../assets/brand/myller-wordmark-white.png') center/contain no-repeat;
 }
 .checkout-badge  {
    font-size:12px;

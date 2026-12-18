@@ -69,6 +69,9 @@ def _admin_payload(admin: AdminUser):
         "name": admin.name,
         "role": admin.role,
         "canAccessAdminPanel": can_access_admin,
+        # Lista informativa para a interface esconder ações; a autorização real
+        # continua sendo verificada em cada endpoint do backend.
+        "permissions": sorted(k for k, roles in ROLE_PERMISSIONS.items() if admin.role in roles),
     }
 
 

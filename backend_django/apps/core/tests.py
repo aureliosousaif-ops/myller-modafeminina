@@ -116,6 +116,8 @@ class ApiContractTests(TestCase):
         data = opts.json()['data']
         self.assertTrue(data['options']['pix']['available'])
         self.assertEqual(data['options']['pix']['totalCents'], data['options']['pix']['subtotalCents'] + data['shippingCents'])
+        # Novas compras somente por PIX: cartão nunca é oferecido.
+        self.assertFalse(data['options']['card']['available'])
 
     def test_cms_public_content(self):
         now = timezone.now()

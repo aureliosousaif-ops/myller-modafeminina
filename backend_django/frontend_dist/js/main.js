@@ -530,7 +530,8 @@ import { createOverlayController } from './modules/overlays.js';
       const data = await res.json().catch(() => null);
       const admin = data?.data?.admin;
       // Visibilidade confirmada pelo backend (sessão + permissão calculada no servidor)
-      const canAccess = !!(res.ok && data?.success && admin && (admin.canAccessAdminPanel === true || (admin.canAccessAdminPanel === undefined && !!admin.role)));
+      // Só aparece quando o servidor confirma explicitamente o acesso ao painel.
+      const canAccess = !!(res.ok && data?.success && admin && admin.canAccessAdminPanel === true);
       links.forEach((el) => {
         el.hidden = !canAccess;
         el.setAttribute('aria-hidden', String(!canAccess));

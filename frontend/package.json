@@ -5,7 +5,7 @@
   "scripts": {
     "test": "node tests/quality.mjs",
     "format:check": "prettier --check index.html css js tests scripts eslint.config.js package.json",
-    "lint:js": "eslint js scripts",
+    "lint:js": "eslint js scripts admin",
     "lint:css": "stylelint \"css/**/*.css\"",
     "lint:html": "html-validate index.html",
     "lint": "npm run lint:js && npm run lint:css && npm run lint:html",

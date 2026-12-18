@@ -27,7 +27,13 @@ class IsAdminAuthenticated(BasePermission):
 
     def has_permission(self, request, view):
         user = getattr(request, "user", None)
-        return bool(user and getattr(user, "is_authenticated", False) and getattr(user, "role", None))
+        # Só perfis administrativos reais (ADMIN/MANAGER/OPERATOR); uma sessão de
+        # cliente (role "CUSTOMER") nunca passa por aqui.
+        return bool(
+            user
+            and getattr(user, "is_authenticated", False)
+            and getattr(user, "role", None) in ROLE_PERMISSIONS.get("dashboard:view", [])
+        )
 
 
 class HasAdminPermission(BasePermission):

@@ -1,6 +1,6 @@
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 from django.utils import timezone
-from django.db.models import Sum, Count, Q
+from django.db.models import Sum, Count, Q, F
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.response import Response
 from apps.accounts.authentication import AdminSessionAuthentication
@@ -19,6 +19,36 @@ def _check(request, key):
     return None
 
 
+def _low_stock_count():
+    """Mesma regra da tela de Estoque: disponível (físico - reservado) <= mínimo.
+
+    Variantes ativas de produtos ativos; variante sem registro de estoque conta como baixa.
+    """
+    from apps.catalog.models import ProductVariant
+    qs = ProductVariant.objects.filter(is_active=True, product__is_active=True)
+    return qs.filter(
+        Q(inventory__isnull=True)
+        | Q(inventory__quantity_on_hand__lte=F('inventory__quantity_reserved') + F('inventory__min_stock'))
+    ).count()
+
+
+def _orders_by_day(days):
+    """Série diária no fuso da loja, agregada em Python (não depende das tabelas de fuso do MySQL)."""
+    tz = timezone.get_current_timezone()
+    today = timezone.localdate()
+    start_day = today - timedelta(days=days - 1)
+    start = timezone.make_aware(datetime.combine(start_day, time.min), tz)
+    buckets = {start_day + timedelta(days=i): {"orders": 0, "paidRevenueCents": 0} for i in range(days)}
+    rows = Order.objects.filter(created_at__gte=start).values_list('created_at', 'payment_status', 'total_cents')
+    for created_at, payment_status, total_cents in rows.iterator():
+        day = timezone.localtime(created_at, tz).date()
+        if day in buckets:
+            buckets[day]["orders"] += 1
+            if payment_status == 'PAID' and total_cents:
+                buckets[day]["paidRevenueCents"] += int(total_cents)
+    return [{"date": d.isoformat(), **v} for d, v in sorted(buckets.items())]
+
+
 @api_view(["GET"])
 @authentication_classes([AdminSessionAuthentication])
 @permission_classes([IsAdminAuthenticated])
@@ -27,19 +57,31 @@ def summary(request):
     if denied: return denied
     now = timezone.now()
     seven_days_ago = now - timedelta(days=7)
+    try:
+        days = int(request.query_params.get("days", "30"))
+    except (TypeError, ValueError):
+        days = 30
+    if days not in (7, 30, 90):
+        days = 30
     paid_revenue = Order.objects.filter(payment_status='PAID', total_cents__isnull=False).aggregate(s=Sum('total_cents'))['s'] or 0
+    series = _orders_by_day(days)
     data = {
         "totalProducts": Product.objects.count(),
         "activeProducts": Product.objects.filter(is_active=True).count(),
         "totalOrders": Order.objects.count(),
-        "pendingPaymentOrders": Order.objects.filter(payment_status='PENDING').count(),
+        "pendingPaymentOrders": Order.objects.filter(payment_status='PENDING').exclude(status__in=['CANCELED', 'AWAITING_SHIPPING']).count(),
+        "awaitingShippingOrders": Order.objects.filter(status='AWAITING_SHIPPING').count(),
         "paidOrders": Order.objects.filter(payment_status='PAID').count(),
         "shippedOrders": Order.objects.filter(status='SHIPPED').count(),
         "canceledOrders": Order.objects.filter(status='CANCELED').count(),
         "paidRevenueCents": int(paid_revenue),
         "recentOrdersCount": Order.objects.filter(created_at__gte=seven_days_ago).count(),
         "totalCustomers": Customer.objects.count(),
-        "lowStockCount": Inventory.objects.filter(quantity_on_hand__lte=5).count(),
+        "lowStockCount": _low_stock_count(),
+        "periodDays": days,
+        "periodOrders": sum(d["orders"] for d in series),
+        "periodPaidRevenueCents": sum(d["paidRevenueCents"] for d in series),
+        "ordersByDay": series,
     }
     return Response({"success": True, "data": data})
 

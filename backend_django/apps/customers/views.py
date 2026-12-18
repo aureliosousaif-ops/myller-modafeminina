@@ -1,4 +1,5 @@
 from django.db.models import Q, Count
+from apps.core.pagination import parse_page
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.response import Response
 from apps.accounts.authentication import AdminSessionAuthentication
@@ -19,7 +20,7 @@ def _forbidden(key):
 def admin_customers(request):
     if not _perm(request,'customers:read'): return _forbidden('customers:read')
     q=(request.query_params.get('q') or '').strip()
-    page=max(1,int(request.query_params.get('page','1') or 1)); page_size=min(100,max(1,int(request.query_params.get('pageSize','20') or 20)))
+    page, page_size = parse_page(request, default_size=20, max_size=100)
     qs=Customer.objects.all()
     if q: qs=qs.filter(Q(full_name__icontains=q)|Q(email__icontains=q)|Q(phone__icontains=q))
     total=qs.count()

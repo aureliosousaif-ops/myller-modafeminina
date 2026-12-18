@@ -1,7 +1,9 @@
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
-from django.db.models import Q, Count
+from django.db.models import Q, Count, Sum
+from django.db import transaction
+from apps.core.pagination import parse_page, pagination_payload
 from django.utils import timezone
 from apps.accounts.authentication import AdminSessionAuthentication
 from apps.accounts.permissions import IsAdminAuthenticated
@@ -77,7 +79,11 @@ def admin_products(request):
     if denied: return denied
     if request.method == 'GET':
         if not _perm(request,'products:read'): return _forbidden('products:read')
-        qs = Product.objects.select_related('category').prefetch_related('images').annotate(items_count=Count('variants'))
+        qs = Product.objects.select_related('category').prefetch_related('images').annotate(
+            items_count=Count('variants', distinct=True),
+            stock_on_hand=Sum('variants__inventory__quantity_on_hand'),
+            stock_reserved=Sum('variants__inventory__quantity_reserved'),
+        )
         q=(request.query_params.get('name') or '').strip()
         category_id=request.query_params.get('categoryId')
         section=request.query_params.get('section')
@@ -86,13 +92,13 @@ def admin_products(request):
         if category_id: qs = qs.filter(category_id=category_id)
         if section: qs = qs.filter(section=section)
         if is_active in ('true','false'): qs = qs.filter(is_active=(is_active=='true'))
-        page=max(1,int(request.query_params.get('page','1') or 1)); page_size=min(50,max(1,int(request.query_params.get('pageSize','20') or 20)))
+        page, page_size = parse_page(request, default_size=20, max_size=50)
         total=qs.count()
         items=[]
         for p in qs.order_by('-created_at')[(page-1)*page_size:page*page_size]:
             primary = next((im for im in p.images.all() if im.is_primary), None) or (list(p.images.all())[:1] or [None])[0]
-            items.append({"id":str(p.id),"externalKey":p.external_key,"name":p.name,"slug":p.slug,"section":p.section,"pricePixCents":p.price_pix_cents,"priceNormalCents":p.price_normal_cents,"isActive":p.is_active,"category":({"id":str(p.category.id),"name":p.category.name,"slug":p.category.slug} if p.category_id else None),"primaryImage": ( {"url":primary.url} if primary else None),"variantsCount":getattr(p,'items_count',0),"createdAt":p.created_at.isoformat() if p.created_at else None})
-        return Response({"success":True,"data":{"items":items,"pagination":{"page":page,"pageSize":page_size,"total":total,"totalPages":max(1,(total+page_size-1)//page_size)}}})
+            items.append({"id":str(p.id),"externalKey":p.external_key,"name":p.name,"slug":p.slug,"section":p.section,"pricePixCents":p.price_pix_cents,"priceNormalCents":p.price_normal_cents,"isActive":p.is_active,"category":({"id":str(p.category.id),"name":p.category.name,"slug":p.category.slug} if p.category_id else None),"primaryImage": ( {"url":primary.url} if primary else None),"primaryImageUrl": (primary.url if primary else None),"variantsCount":getattr(p,'items_count',0),"stockOnHand":int(getattr(p,'stock_on_hand',None) or 0),"stockAvailable":int((getattr(p,'stock_on_hand',None) or 0)-(getattr(p,'stock_reserved',None) or 0)),"createdAt":p.created_at.isoformat() if p.created_at else None})
+        return Response({"success":True,"data":{"items":items,"pagination":pagination_payload(page,page_size,total)}})
     # POST create
     if not _perm(request,'products:create'): return _forbidden('products:create')
     data=request.data if isinstance(request.data,dict) else {}
@@ -101,8 +107,21 @@ def admin_products(request):
         return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Campos obrigatórios faltando (nome, categoria, preço Pix)."}}, status=400)
     if not Category.objects.filter(id=category_id).exists():
         return Response({"success":False,"error":{"code":"INVALID_CATEGORY","message":"Categoria inválida."}}, status=400)
+    prices, price_error = _clean_prices(data, require_pix=True)
+    if price_error: return price_error
+    section_error = _clean_section(data)
+    if section_error: return section_error
     # Slug gerado automaticamente no backend (sem preenchimento manual). Colisão tratada com sufixo.
     now=timezone.now()
+    p=None
+    with transaction.atomic():
+        p = _create_product_with_children(data, name, category_id, prices, now)
+    if p is None:
+        return Response({"success":False,"error":{"code":"CONFLICT","message":"Não foi possível gerar um slug único para o produto."}}, status=409)
+    return Response({"success":True,"data":{"id":str(p.id)}}, status=201)
+
+
+def _create_product_with_children(data, name, category_id, prices, now):
     p=None
     for _ in range(20):
         slug = generate_unique_slug(Product, name)
@@ -110,22 +129,73 @@ def admin_products(request):
         if Product.objects.filter(external_key=external_key).exclude(slug=slug).exists():
             external_key = slug
         try:
-            p=Product.objects.create(external_key=external_key,name=name,slug=slug,category_id=category_id,description=data.get('description'),section=data.get('section') or 'COLECAO',price_pix_cents=int(data.get('pricePixCents')),price_normal_cents=(int(data['priceNormalCents']) if data.get('priceNormalCents') is not None else None),is_active=bool(data.get('isActive',True)),created_at=now,updated_at=now)
+            with transaction.atomic():
+                p=Product.objects.create(external_key=external_key,name=name,slug=slug,category_id=category_id,description=data.get('description'),section=data.get('section') or 'COLECAO',price_pix_cents=prices['pricePixCents'],price_normal_cents=prices.get('priceNormalCents'),is_active=bool(data.get('isActive',True)),created_at=now,updated_at=now)
             break
         except IntegrityError:
             p=None
             continue
     if p is None:
-        return Response({"success":False,"error":{"code":"CONFLICT","message":"Não foi possível gerar um slug único para o produto."}}, status=409)
+        return None
     for idx,img in enumerate(data.get('images') or []):
         if isinstance(img,dict) and img.get('url'):
-            ProductImage.objects.create(product=p,url=img['url'],local_path=img.get('localPath'),srcset=img.get('srcset'),alt_text=img.get('altText'),position=int(img.get('position',idx)),is_primary=bool(img.get('isPrimary', idx==0)),created_at=now,updated_at=now)
+            ProductImage.objects.create(product=p,url=img['url'],local_path=img.get('localPath'),srcset=img.get('srcset'),alt_text=img.get('altText'),position=_safe_int(img.get('position'),idx),is_primary=bool(img.get('isPrimary', idx==0)),created_at=now,updated_at=now)
     for v in (data.get('variants') or []):
         label=(v.get('sizeLabel') or '').strip()
         if not label: continue
         size,_=Size.objects.get_or_create(label=label, defaults={'sort_order':0,'created_at':now,'updated_at':now})
         ProductVariant.objects.get_or_create(product=p,size=size, defaults={'is_active':bool(v.get('isActive',True)),'created_at':now,'updated_at':now})
-    return Response({"success":True,"data":{"id":str(p.id)}}, status=201)
+    return p
+
+
+def _safe_int(value, default):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _invalid(message, code="INVALID_INPUT"):
+    return Response({"success":False,"error":{"code":code,"message":message}}, status=400)
+
+
+def _parse_cents(value):
+    if isinstance(value, bool):
+        raise ValueError
+    if isinstance(value, float):
+        if value != int(value):
+            raise ValueError
+        value = int(value)
+    cents = int(str(value).strip())
+    if cents < 0 or cents > 100_000_000:
+        raise ValueError
+    return cents
+
+
+def _clean_prices(data, require_pix=False):
+    out = {}
+    if 'pricePixCents' in data or require_pix:
+        try:
+            out['pricePixCents'] = _parse_cents(data.get('pricePixCents'))
+        except (TypeError, ValueError):
+            return None, _invalid("Preço Pix inválido. Informe um valor em centavos maior ou igual a zero.")
+    if 'priceNormalCents' in data:
+        raw = data.get('priceNormalCents')
+        if raw is None or raw == '':
+            out['priceNormalCents'] = None
+        else:
+            try:
+                out['priceNormalCents'] = _parse_cents(raw)
+            except (TypeError, ValueError):
+                return None, _invalid("Preço normal inválido.")
+    return out, None
+
+
+def _clean_section(data):
+    from .models import ProductSection
+    if 'section' in data and data.get('section') and data.get('section') not in [c[0] for c in ProductSection.choices]:
+        return _invalid("Seção inválida.")
+    return None
 
 
 @api_view(["GET","PATCH","DELETE"])
@@ -152,6 +222,20 @@ def admin_product_detail(request, product_id):
     # PATCH
     if not _perm(request,'products:update'): return _forbidden('products:update')
     data=request.data if isinstance(request.data,dict) else {}
+    if 'name' in data and not (data.get('name') or '').strip():
+        return _invalid("Nome do produto é obrigatório.")
+    prices, price_error = _clean_prices(data)
+    if price_error: return price_error
+    section_error = _clean_section(data)
+    if section_error: return section_error
+    if 'categoryId' in data and not Category.objects.filter(id=data.get('categoryId')).exists():
+        return Response({"success":False,"error":{"code":"INVALID_CATEGORY","message":"Categoria inválida."}}, status=400)
+    with transaction.atomic():
+        _apply_product_patch(p, data, prices)
+    return Response({"success":True,"data":{"id":str(p.id)}})
+
+
+def _apply_product_patch(p, data, prices):
     if 'name' in data: p.name=(data.get('name') or '').strip()
     # Slug preservado (não alterado em edição) para manter URLs históricas.
     if 'externalKey' in data:
@@ -159,12 +243,11 @@ def admin_product_detail(request, product_id):
         if ext:
             p.external_key = ext
     if 'categoryId' in data:
-        if not Category.objects.filter(id=data['categoryId']).exists(): return Response({"success":False,"error":{"code":"INVALID_CATEGORY","message":"Categoria inválida."}}, status=400)
         p.category_id=data['categoryId']
     if 'description' in data: p.description=data.get('description')
     if 'section' in data: p.section=data.get('section') or p.section
-    if 'pricePixCents' in data: p.price_pix_cents=int(data['pricePixCents'])
-    if 'priceNormalCents' in data: p.price_normal_cents=(int(data['priceNormalCents']) if data.get('priceNormalCents') is not None else None)
+    if 'pricePixCents' in prices: p.price_pix_cents=prices['pricePixCents']
+    if 'priceNormalCents' in prices: p.price_normal_cents=prices['priceNormalCents']
     if 'isActive' in data: p.is_active=bool(data['isActive'])
     p.updated_at=timezone.now(); p.save()
     if 'images' in data:
@@ -172,7 +255,7 @@ def admin_product_detail(request, product_id):
         now=timezone.now()
         for idx,img in enumerate(data.get('images') or []):
             if isinstance(img,dict) and img.get('url'):
-                ProductImage.objects.create(product=p,url=img['url'],local_path=img.get('localPath'),srcset=img.get('srcset'),alt_text=img.get('altText'),position=int(img.get('position',idx)),is_primary=bool(img.get('isPrimary', idx==0)),created_at=now,updated_at=now)
+                ProductImage.objects.create(product=p,url=img['url'],local_path=img.get('localPath'),srcset=img.get('srcset'),alt_text=img.get('altText'),position=_safe_int(img.get('position'),idx),is_primary=bool(img.get('isPrimary', idx==0)),created_at=now,updated_at=now)
     if 'variants' in data:
         # replace variants (simple approach)
         now=timezone.now()
@@ -184,9 +267,10 @@ def admin_product_detail(request, product_id):
             obj, _ = ProductVariant.objects.get_or_create(product=p,size=size, defaults={'is_active':bool(v.get('isActive',True)),'created_at':now,'updated_at':now})
             obj.is_active=bool(v.get('isActive',True)); obj.updated_at=now; obj.save(update_fields=['is_active','updated_at'])
             keep_ids.append(obj.id)
+        # Variantes fora da lista são DESATIVADAS, nunca apagadas: apagar removeria o
+        # estoque (CASCADE) e falharia/perderia vínculo com movimentações e pedidos.
         if keep_ids:
-            ProductVariant.objects.filter(product=p).exclude(id__in=keep_ids).delete()
-    return Response({"success":True,"data":{"id":str(p.id)}})
+            ProductVariant.objects.filter(product=p, is_active=True).exclude(id__in=keep_ids).update(is_active=False, updated_at=now)
 
 
 @api_view(["PATCH"])

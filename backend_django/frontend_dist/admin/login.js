@@ -3,21 +3,32 @@ const email = document.getElementById('email');
 const password = document.getElementById('password');
 const errorEl = document.getElementById('login-error');
 const submit = document.getElementById('login-submit');
+const pwToggle = document.getElementById('pw-toggle');
 
-function setError(msg) { errorEl.textContent = msg || ''; }
+function setError(msg) {
+  errorEl.textContent = msg || '';
+}
+
 function setLoading(loading) {
   submit.disabled = loading;
-  submit.textContent = loading ? 'Entrando...' : 'Entrar';
+  submit.classList.toggle('is-busy', loading);
 }
+
+pwToggle.addEventListener('click', () => {
+  const show = password.type === 'password';
+  password.type = show ? 'text' : 'password';
+  pwToggle.textContent = show ? 'Ocultar' : 'Mostrar';
+  pwToggle.setAttribute('aria-pressed', String(show));
+  pwToggle.setAttribute('aria-label', show ? 'Ocultar senha' : 'Mostrar senha');
+  password.focus();
+});
 
 async function checkSession() {
   try {
     const res = await fetch('/api/v1/admin/auth/me', { credentials: 'include' });
-    if (res.ok) {
-      window.location.replace('/admin/');
-    }
+    if (res.ok) window.location.replace('/admin/');
   } catch {
-    // ignore - show login
+    // sem sessão: mostra o formulário
   }
 }
 
@@ -28,10 +39,12 @@ form.addEventListener('submit', async (e) => {
   const passwordValue = password.value;
   if (!emailValue || !passwordValue) {
     setError('Informe e-mail e senha.');
+    (emailValue ? password : email).focus();
     return;
   }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailValue)) {
     setError('Informe um e-mail válido.');
+    email.focus();
     return;
   }
   setLoading(true);
@@ -44,8 +57,12 @@ form.addEventListener('submit', async (e) => {
     });
     const data = await res.json().catch(() => null);
     if (!res.ok || !data?.success) {
-      const msg = data?.error?.message || 'Não foi possível entrar. Verifique os dados.';
-      setError(msg);
+      setError(
+        res.status === 429
+          ? 'Muitas tentativas. Aguarde alguns minutos e tente novamente.'
+          : data?.error?.message || 'Não foi possível entrar. Verifique os dados.',
+      );
+      password.select();
       return;
     }
     window.location.replace('/admin/');

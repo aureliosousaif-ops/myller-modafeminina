@@ -257,3 +257,175 @@ class PaymentFlowTests(PaymentsBase):
         self.assertEqual(res2.json()['error']['code'], 'OUT_OF_STOCK')
         self.inv.refresh_from_db()
         self.assertEqual(self.inv.quantity_reserved, 1)
+
+
+@override_settings(SECURE_SSL_REDIRECT=False)
+class MercadoPagoAuditFixTests(PaymentsBase):
+    """Correções da auditoria do Mercado Pago (dez/2026)."""
+
+    def _post_webhook(self, data_id, mp_payload, query='', secret='whsec'):
+        headers = self._sig_headers(secret, data_id)
+        with patch.dict(os.environ, {'MERCADO_PAGO_WEBHOOK_SECRET': secret}):
+            with patch('apps.payments.views.mp_get_payment') as gp:
+                gp.return_value = mp_payload
+                res = self.client.post(f'/api/v1/payments/webhooks/mercadopago?data.id={data_id}{query}', data='{}', content_type='application/json', **headers)
+                return res, gp
+
+    def test_non_payment_topic_is_acknowledged_without_provider_call(self):
+        res, gp = self._post_webhook('999', {}, query='&type=merchant_order')
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.json()['data']['ignored'])
+        gp.assert_not_called()
+
+    def test_refund_of_paid_pix_marks_payment_refunded_and_order_for_review(self):
+        now = timezone.now()
+        p = Payment.objects.create(order=self.order, provider='MERCADOPAGO', method='PIX', status='PAID', amount_cents=1000, external_id='321', idempotency_key='idem-refund', generated_at=now, expires_at=now+timedelta(minutes=10), paid_at=now, metadata={}, created_at=now, updated_at=now)
+        Order.objects.filter(id=self.order.id).update(status='PAID', payment_status='PAID')
+        self.inv.quantity_reserved = 1; self.inv.save()
+        InventoryMovement.objects.create(variant=self.variant, order=self.order, payment=p, type='RESERVE', quantity=1, reason='r', idempotency_key='reserve:refund', created_at=now)
+        res, _ = self._post_webhook('321', {'id': 321, 'status': 'refunded', 'external_reference': str(self.order.id), 'transaction_amount': 10.0, 'currency_id': 'BRL'})
+        self.assertEqual(res.status_code, 200)
+        p.refresh_from_db(); self.order.refresh_from_db(); self.inv.refresh_from_db()
+        self.assertEqual(p.status, 'REFUNDED')
+        self.assertEqual(self.order.payment_status, 'REFUNDED')
+        self.assertEqual(self.order.status, 'PAYMENT_REVIEW')
+        self.assertEqual(self.inv.quantity_reserved, 0)
+
+    def test_refund_after_shipping_keeps_stock_untouched(self):
+        now = timezone.now()
+        p = Payment.objects.create(order=self.order, provider='MERCADOPAGO', method='PIX', status='PAID', amount_cents=1000, external_id='322', idempotency_key='idem-refund-2', generated_at=now, expires_at=now+timedelta(minutes=10), paid_at=now, metadata={}, created_at=now, updated_at=now)
+        Order.objects.filter(id=self.order.id).update(status='SHIPPED', payment_status='PAID')
+        self.inv.quantity_reserved = 1; self.inv.save()
+        res, _ = self._post_webhook('322', {'id': 322, 'status': 'charged_back', 'external_reference': str(self.order.id), 'transaction_amount': 10.0, 'currency_id': 'BRL'})
+        self.assertEqual(res.status_code, 200)
+        p.refresh_from_db(); self.inv.refresh_from_db()
+        self.assertEqual(p.status, 'REFUNDED')
+        self.assertEqual(self.inv.quantity_reserved, 1)
+
+    def test_checkout_config_accepts_both_public_key_names_and_hides_secrets(self):
+        with patch.dict(os.environ, {'MERCADO_PAGO_PUBLIC_KEY': 'TEST-pub-key', 'MP_PUBLIC_KEY': '', 'MP_ENVIRONMENT': 'sandbox', 'MERCADO_PAGO_ACCESS_TOKEN': 'TEST-secret-token'}):
+            data = self.client.get('/api/v1/checkout/config').json()['data']
+        self.assertEqual(data['publicKey'], 'TEST-pub-key')
+        self.assertTrue(data['enabled'])
+        self.assertEqual(data['methods'], ['PIX'])
+        self.assertNotIn('TEST-secret-token', json.dumps(data))
+
+
+@override_settings(SECURE_SSL_REDIRECT=False)
+class StockConsumptionOnApprovalTests(PaymentsBase):
+    """Aprovação do PIX transforma a reserva em saída (baixa definitiva, uma única vez)."""
+
+    def _pending_payment_with_reservation(self, external_id, qty=1):
+        now = timezone.now()
+        p = Payment.objects.create(order=self.order, provider='MERCADOPAGO', method='PIX', status='PENDING', amount_cents=1000, external_id=external_id, idempotency_key=f'idem-{external_id}', generated_at=now, expires_at=now + timedelta(minutes=10), metadata={}, created_at=now, updated_at=now)
+        self.inv.quantity_reserved = qty; self.inv.save()
+        InventoryMovement.objects.create(variant=self.variant, order=self.order, payment=None, type='RESERVE', quantity=qty, reason='r', idempotency_key=f'reserve:{external_id}', created_at=now)
+        return p
+
+    def _webhook(self, data_id, status, secret='whsec'):
+        headers = self._sig_headers(secret, data_id)
+        with patch.dict(os.environ, {'MERCADO_PAGO_WEBHOOK_SECRET': secret}):
+            with patch('apps.payments.views.mp_get_payment') as gp:
+                gp.return_value = {'id': int(data_id), 'status': status, 'external_reference': str(self.order.id), 'transaction_amount': 10.0, 'currency_id': 'BRL'}
+                return self.client.post(f'/api/v1/payments/webhooks/mercadopago?data.id={data_id}', data='{}', content_type='application/json', **headers)
+
+    def test_approval_turns_reservation_into_sale_once(self):
+        p = self._pending_payment_with_reservation('501')
+        self.assertEqual(self._webhook('501', 'approved').status_code, 200)
+        self.assertEqual(self._webhook('501', 'approved').status_code, 200)  # reenvio do Mercado Pago
+        self.inv.refresh_from_db(); self.order.refresh_from_db()
+        self.assertEqual((self.inv.quantity_on_hand, self.inv.quantity_reserved), (9, 0))
+        outs = InventoryMovement.objects.filter(type='OUT', payment=p)
+        self.assertEqual(outs.count(), 1)
+        self.assertEqual(outs.first().order_id, self.order.id)
+        self.assertEqual(self.order.status, 'PAID')
+
+    def test_consume_reservation_is_idempotent_when_called_directly(self):
+        from apps.payments.views import consume_reservation
+        p = self._pending_payment_with_reservation('502')
+        self.assertEqual(consume_reservation(self.order.id, p.id)['consumed'], 1)
+        self.assertEqual(consume_reservation(self.order.id, p.id), {'consumed': 0, 'alreadyConsumed': 1})
+        self.inv.refresh_from_db()
+        self.assertEqual((self.inv.quantity_on_hand, self.inv.quantity_reserved), (9, 0))
+
+    def test_items_of_same_size_are_summed(self):
+        from apps.payments.views import consume_reservation
+        now = timezone.now()
+        OrderItem.objects.create(order=self.order, product=self.product, variant=self.variant, product_name_snapshot='Produto', size_snapshot='M', unit_price_cents=1000, quantity=2, line_total_cents=2000, created_at=now, updated_at=now)
+        p = self._pending_payment_with_reservation('503', qty=3)
+        consume_reservation(self.order.id, p.id)
+        self.inv.refresh_from_db()
+        self.assertEqual((self.inv.quantity_on_hand, self.inv.quantity_reserved), (7, 0))
+        self.assertEqual(InventoryMovement.objects.get(type='OUT', payment=p).quantity, 3)
+
+    def test_inconsistent_reservation_keeps_payment_and_flags_order(self):
+        p = self._pending_payment_with_reservation('504')
+        self.inv.quantity_reserved = 0; self.inv.save()  # reserva sumiu (ajuste manual, por exemplo)
+        self.assertEqual(self._webhook('504', 'approved').status_code, 200)
+        p.refresh_from_db(); self.order.refresh_from_db(); self.inv.refresh_from_db()
+        self.assertEqual(p.status, 'PAID')
+        self.assertEqual(self.order.payment_status, 'PAID')
+        self.assertEqual(self.order.status, 'PAYMENT_REVIEW')
+        self.assertEqual(self.inv.quantity_on_hand, 10)
+        self.assertFalse(InventoryMovement.objects.filter(type='OUT', payment=p).exists())
+
+    def test_late_approval_after_release_does_not_consume(self):
+        from apps.payments.views import expire_payment_by_id
+        p = self._pending_payment_with_reservation('505')
+        Payment.objects.filter(id=p.id).update(expires_at=timezone.now() - timedelta(minutes=1))
+        expire_payment_by_id(p.id)
+        self.assertEqual(self._webhook('505', 'approved').status_code, 200)
+        self.inv.refresh_from_db(); self.order.refresh_from_db()
+        self.assertEqual((self.inv.quantity_on_hand, self.inv.quantity_reserved), (10, 0))
+        self.assertEqual(self.order.status, 'PAYMENT_REVIEW')
+        self.assertFalse(InventoryMovement.objects.filter(type='OUT', payment=p).exists())
+
+    def test_refund_after_sale_does_not_return_stock_automatically(self):
+        p = self._pending_payment_with_reservation('506')
+        self._webhook('506', 'approved')
+        self.assertEqual(self._webhook('506', 'refunded').status_code, 200)
+        p.refresh_from_db(); self.order.refresh_from_db(); self.inv.refresh_from_db()
+        self.assertEqual(p.status, 'REFUNDED')
+        self.assertEqual(self.order.status, 'PAYMENT_REVIEW')
+        self.assertEqual((self.inv.quantity_on_hand, self.inv.quantity_reserved), (9, 0))
+        self.assertIn('entrada manual', self.order.admin_note)
+
+
+@override_settings(SECURE_SSL_REDIRECT=False)
+class ConsumePaidReservationsCommandTests(PaymentsBase):
+    def _old_paid_order(self, external_id):
+        now = timezone.now()
+        p = Payment.objects.create(order=self.order, provider='MERCADOPAGO', method='PIX', status='PAID', amount_cents=1000, external_id=external_id, idempotency_key=f'idem-old-{external_id}', generated_at=now, expires_at=now + timedelta(minutes=10), paid_at=now, metadata={}, created_at=now, updated_at=now)
+        Order.objects.filter(id=self.order.id).update(status='PAID', payment_status='PAID')
+        self.inv.quantity_reserved = 1; self.inv.save()
+        InventoryMovement.objects.create(variant=self.variant, order=self.order, payment=None, type='RESERVE', quantity=1, reason='r', idempotency_key=f'reserve:old:{external_id}', created_at=now)
+        return p
+
+    def _run(self, *args):
+        from io import StringIO
+        from django.core.management import call_command
+        out = StringIO()
+        call_command('consume_paid_reservations', *args, stdout=out, stderr=out)
+        return out.getvalue()
+
+    def test_default_run_only_lists(self):
+        self._old_paid_order('701')
+        out = self._run()
+        self.assertIn(str(self.order.id), out)
+        self.inv.refresh_from_db()
+        self.assertEqual((self.inv.quantity_on_hand, self.inv.quantity_reserved), (10, 1))
+
+    def test_apply_requires_explicit_orders(self):
+        from django.core.management.base import CommandError
+        self._old_paid_order('702')
+        with self.assertRaises(CommandError):
+            self._run('--apply')
+        self.inv.refresh_from_db()
+        self.assertEqual(self.inv.quantity_on_hand, 10)
+
+    def test_apply_consumes_named_order_once(self):
+        self._old_paid_order('703')
+        self._run('--apply', '--order', str(self.order.id))
+        self.inv.refresh_from_db()
+        self.assertEqual((self.inv.quantity_on_hand, self.inv.quantity_reserved), (9, 0))
+        self.assertIn('Nenhum pedido', self._run())

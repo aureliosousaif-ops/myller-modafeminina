@@ -1,4 +1,5 @@
 from django.utils import timezone
+from apps.core.pagination import parse_page
 from django.db import transaction
 from django.db.models import Q
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
@@ -30,7 +31,7 @@ def admin_inventory(request):
     if not _perm(request,'inventory:read'): return _forbidden('inventory:read')
     q=(request.query_params.get('q') or '').strip()
     low_stock = (request.query_params.get('lowStock') or '').lower() == 'true'
-    page=max(1,int(request.query_params.get('page','1') or 1)); page_size=min(100,max(1,int(request.query_params.get('pageSize','20') or 20)))
+    page, page_size = parse_page(request, default_size=20, max_size=100)
     qs=ProductVariant.objects.select_related('product','size','inventory').all()
     if q:
         qs=qs.filter(Q(product__name__icontains=q)|Q(product__slug__icontains=q)|Q(size__label__icontains=q))
@@ -58,7 +59,7 @@ def admin_inventory_movements(request):
     if request.method=='GET':
         if not _perm(request,'inventory:read'): return _forbidden('inventory:read')
         variant_id=request.query_params.get('variantId')
-        page=max(1,int(request.query_params.get('page','1') or 1)); page_size=min(100,max(1,int(request.query_params.get('pageSize','20') or 20)))
+        page, page_size = parse_page(request, default_size=20, max_size=100)
         qs=InventoryMovement.objects.select_related('variant__product','variant__size','created_by_admin_user').all().order_by('-created_at')
         if variant_id: qs=qs.filter(variant_id=variant_id)
         total=qs.count(); items=[]
@@ -79,6 +80,20 @@ def admin_inventory_movements(request):
         return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Motivo é obrigatório para ajustes."}}, status=400)
     variant=ProductVariant.objects.filter(id=variant_id).select_related('product').first()
     if not variant: return Response({"success":False,"error":{"code":"NOT_FOUND","message":"Variant not found."}}, status=404)
+    # Chave opcional enviada pelo painel: o mesmo envio repetido (clique duplo, reenvio após
+    # falha de rede) não baixa o estoque duas vezes.
+    raw_key=str(data.get('idempotencyKey') or '').strip()
+    idem_key=None
+    if raw_key:
+        if not (8 <= len(raw_key) <= 120):
+            return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Chave de idempotência inválida."}}, status=400)
+        idem_key=f"admin:{raw_key}"
+        previous=InventoryMovement.objects.filter(idempotency_key=idem_key).first()
+        if previous:
+            if str(previous.variant_id)!=str(variant.id) or previous.type!=mtype or previous.quantity!=qty:
+                return Response({"success":False,"error":{"code":"IDEMPOTENCY_CONFLICT","message":"Esta movimentação já foi registrada com outros dados."}}, status=409)
+            cur=Inventory.objects.filter(variant=variant).first()
+            return Response({"success":True,"data":{"idempotent":True,"movement":{"id":str(previous.id),"type":previous.type,"quantity":previous.quantity},"inventory":{"variantId":str(variant.id),"quantityOnHand":cur.quantity_on_hand,"quantityReserved":cur.quantity_reserved,"quantityAvailable":cur.quantity_on_hand-cur.quantity_reserved,"minStock":cur.min_stock}}}, status=200)
     with transaction.atomic():
         inv, _ = Inventory.objects.select_for_update().get_or_create(variant=variant, defaults={'quantity_on_hand':0,'quantity_reserved':0,'min_stock':int(data.get('minStock') or 0),'created_at':timezone.now(),'updated_at':timezone.now()})
         if data.get('minStock') is not None:
@@ -90,5 +105,5 @@ def admin_inventory_movements(request):
         if new_on_hand < inv.quantity_reserved:
             return Response({"success":False,"error":{"code":"BELOW_RESERVED","message":"Movimento deixaria estoque abaixo do reservado."}}, status=409)
         inv.quantity_on_hand = new_on_hand; inv.updated_at=timezone.now(); inv.save()
-        mv=InventoryMovement.objects.create(variant=variant, order=None, payment=None, type=mtype, quantity=qty, reason=reason, created_by_admin_user_id=getattr(request.user,'id',None), idempotency_key=None, created_at=timezone.now())
+        mv=InventoryMovement.objects.create(variant=variant, order=None, payment=None, type=mtype, quantity=qty, reason=reason, created_by_admin_user_id=getattr(request.user,'id',None), idempotency_key=idem_key, created_at=timezone.now())
     return Response({"success":True,"data":{"movement":{"id":str(mv.id),"type":mv.type,"quantity":mv.quantity},"inventory":{"variantId":str(variant.id),"quantityOnHand":inv.quantity_on_hand,"quantityReserved":inv.quantity_reserved,"quantityAvailable":inv.quantity_on_hand-inv.quantity_reserved,"minStock":inv.min_stock}}}, status=201)

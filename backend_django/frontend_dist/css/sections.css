@@ -39,14 +39,14 @@
   width: 100%;
   height: 100%;
   background-color: currentColor;
-  -webkit-mask-image: url('../assets/brand/myller-mark-transparent.png');
-  mask-image: url('../assets/brand/myller-mark-transparent.png');
+  -webkit-mask-image: url('../assets/brand/myller-mark.png');
+  mask-image: url('../assets/brand/myller-mark.png');
   -webkit-mask-repeat: no-repeat;
   mask-repeat: no-repeat;
   -webkit-mask-position: center;
   mask-position: center;
-  -webkit-mask-size: 165%;
-  mask-size: 165%;
+  -webkit-mask-size: contain;
+  mask-size: contain;
 }
 .nav {
   margin-left: auto;

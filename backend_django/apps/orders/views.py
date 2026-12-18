@@ -2,7 +2,8 @@ import secrets
 
 from django.utils import timezone
 from django.db import IntegrityError
-from django.db.models import Q
+from django.db.models import Q, Count
+from apps.core.pagination import parse_page, pagination_payload
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -47,15 +48,15 @@ def admin_orders(request):
     q=(request.query_params.get('q') or '').strip()
     status=request.query_params.get('status')
     payment_status=request.query_params.get('paymentStatus')
-    page=max(1,int(request.query_params.get('page','1') or 1)); page_size=min(100,max(1,int(request.query_params.get('pageSize','20') or 20)))
-    qs=Order.objects.select_related('customer').all()
-    if q: qs=qs.filter(Q(code__icontains=q)|Q(customer__full_name__icontains=q)|Q(customer__email__icontains=q))
+    page, page_size = parse_page(request, default_size=20, max_size=100)
+    qs=Order.objects.select_related('customer').annotate(items_total=Count('items', distinct=True), payments_total=Count('payments', distinct=True))
+    if q: qs=qs.filter(Q(code__icontains=q)|Q(customer__full_name__icontains=q)|Q(customer__email__icontains=q)|Q(shipping_recipient_name__icontains=q))
     if status: qs=qs.filter(status=status)
     if payment_status: qs=qs.filter(payment_status=payment_status)
     total=qs.count(); items=[]
     for o in qs.order_by('-created_at')[(page-1)*page_size:page*page_size]:
-        items.append({"id":str(o.id),"code":o.code,"status":o.status,"paymentStatus":o.payment_status,"channel":o.channel,"currency":o.currency,"totalCents":o.total_cents,"subtotalCents":o.subtotal_cents,"shippingCents":o.shipping_cents,"createdAt":o.created_at.isoformat() if o.created_at else None,"customer": ({"id":str(o.customer.id),"fullName":o.customer.full_name,"email":o.customer.email} if o.customer_id else None), "_count":{"items":o.items.count(),"payments":o.payments.count()}})
-    return Response({"success":True,"data":{"items":items,"pagination":{"page":page,"pageSize":page_size,"total":total,"totalPages":max(1,(total+page_size-1)//page_size)}}})
+        items.append({"id":str(o.id),"code":o.code,"status":o.status,"paymentStatus":o.payment_status,"channel":o.channel,"currency":o.currency,"totalCents":o.total_cents,"subtotalCents":o.subtotal_cents,"shippingCents":o.shipping_cents,"createdAt":o.created_at.isoformat() if o.created_at else None,"recipientName":o.shipping_recipient_name,"shippingCity":o.shipping_city,"shippingState":o.shipping_state,"customer": ({"id":str(o.customer.id),"fullName":o.customer.full_name,"email":o.customer.email} if o.customer_id else None), "_count":{"items":o.items_total,"payments":o.payments_total}})
+    return Response({"success":True,"data":{"items":items,"pagination":pagination_payload(page,page_size,total)}})
 
 
 @api_view(["GET"])
@@ -70,10 +71,24 @@ def admin_order_detail(request, order_id):
         "shipping": {"recipientName":o.shipping_recipient_name,"phone":o.shipping_phone,"cep":o.shipping_cep,"street":o.shipping_street,"number":o.shipping_number,"complement":o.shipping_complement,"district":o.shipping_district,"city":o.shipping_city,"state":o.shipping_state,"country":o.shipping_country},
         "customer": ({"id":str(o.customer.id),"fullName":o.customer.full_name,"email":o.customer.email,"phone":o.customer.phone} if o.customer_id else None),
         "items":[{"id":str(i.id),"productNameSnapshot":i.product_name_snapshot,"sizeSnapshot":i.size_snapshot,"quantity":i.quantity,"unitPriceCents":i.unit_price_cents,"lineTotalCents":i.line_total_cents,"productId":str(i.product_id) if i.product_id else None,"variantId":str(i.variant_id) if i.variant_id else None} for i in o.items.all()],
-        "payments":[{"id":str(p.id),"status":p.status,"method":p.method,"amountCents":p.amount_cents,"createdAt":p.created_at.isoformat() if p.created_at else None} for p in o.payments.all().order_by('-created_at')],
+        "payments":[{"id":str(p.id),"status":p.status,"method":p.method,"amountCents":p.amount_cents,"createdAt":p.created_at.isoformat() if p.created_at else None,"paidAt":p.paid_at.isoformat() if p.paid_at else None,"expiresAt":p.expires_at.isoformat() if p.expires_at else None} for p in o.payments.all().order_by('-created_at')],
         "inventoryMovements":[{"id":str(m.id),"type":m.type,"quantity":m.quantity,"createdAt":m.created_at.isoformat() if m.created_at else None} for m in o.inventory_movements.all().order_by('-created_at')[:50]],
         "createdAt":o.created_at.isoformat() if o.created_at else None,"updatedAt":o.updated_at.isoformat() if o.updated_at else None,
+        "allowedTransitions": _effective_transitions(o, list(o.payments.all())),
     }}})
+
+
+def _effective_transitions(order, payments):
+    """Transições que o PATCH de status realmente aceita para este pedido (mesmas regras do endpoint)."""
+    has_paid_payment = any(p.status == 'PAID' for p in payments)
+    result = []
+    for target in ALLOWED_TRANSITIONS.get(order.status, []):
+        if target == 'PAID' and not has_paid_payment:
+            continue
+        if target == 'CANCELED' and (order.payment_status == 'PAID' or has_paid_payment):
+            continue
+        result.append(target)
+    return result
 
 
 @api_view(["PATCH"])
@@ -103,10 +118,10 @@ def admin_order_status(request, order_id):
             return Response({"success":False,"error":{"code":"PAYMENT_NOT_CONFIRMED","message":"Não é possível marcar como PAID sem pagamento confirmado."}}, status=409)
     if new_status == 'CANCELED':
         if o.payment_status == 'PAID':
-            return Response({"success":False,"error":{"code":"PAID_ORDER_CANCEL_BLOCKED","message":"Paid order cannot be canceled automatically here without confirmed refund handling."}}, status=409)
+            return Response({"success":False,"error":{"code":"PAID_ORDER_CANCEL_BLOCKED","message":"Pedido pago não pode ser cancelado por aqui: o estorno precisa ser feito no Mercado Pago."}}, status=409)
         paid_payment = o.payments.filter(status='PAID').first()
         if paid_payment:
-            return Response({"success":False,"error":{"code":"PAID_ORDER_CANCEL_BLOCKED","message":"Order has a confirmed PAID payment; refund/cancel must be handled through payment provider flow."}}, status=409)
+            return Response({"success":False,"error":{"code":"PAID_ORDER_CANCEL_BLOCKED","message":"Pedido com pagamento confirmado: o estorno ou cancelamento precisa ser feito no Mercado Pago."}}, status=409)
         # Release reservations safely (idempotent). Do not fake refunds.
         from apps.payments.views import release_reservation
         payments = list(o.payments.all().order_by('-created_at'))
@@ -130,8 +145,13 @@ def admin_order_status(request, order_id):
 def checkout_config(request):
     # Sandbox-safe default; reads MP public key from env via settings
     from django.conf import settings
-    pk = getattr(settings, 'MERCADO_PAGO_PUBLIC_KEY', '') if hasattr(settings,'MERCADO_PAGO_PUBLIC_KEY') else __import__('os').environ.get('MP_PUBLIC_KEY','')
-    return Response({"success":True,"data":{"environment": __import__('os').environ.get('MP_ENVIRONMENT','sandbox'), "publicKey": pk, "enabled": bool(pk), "methods":["PIX"], "note":"Novas compras somente por PIX."}})
+    import os
+    # Mesmos nomes aceitos por apps/payments/mercadopago.get_mp_config (chave pública não é segredo).
+    pk = os.environ.get('MERCADO_PAGO_PUBLIC_KEY') or os.environ.get('MP_PUBLIC_KEY') or ''
+    environment = (os.environ.get('MP_ENVIRONMENT') or 'sandbox').lower()
+    if environment not in ('sandbox', 'production'):
+        environment = 'sandbox'
+    return Response({"success":True,"data":{"environment": environment, "publicKey": pk, "enabled": bool(pk), "methods":["PIX"], "note":"Novas compras somente por PIX."}})
 
 
 def _ensure_origin(request):
@@ -235,15 +255,14 @@ def checkout_payment_options(request, order_id):
     if not o: return Response({"success":False,"error":{"code":"NOT_FOUND","message":"Order not found."}}, status=404)
     if o.status == 'AWAITING_SHIPPING' or o.total_cents is None or o.shipping_cents is None:
         return Response({"success":False,"error":{"code":"SHIPPING_REQUIRED","message":"Shipping quote required before payment options."}}, status=409)
-    pix_sub=0; card_sub=0; card_ok=True
+    pix_sub=0
     for it in o.items.all():
         p=it.product
-        if not p: card_ok=False; pix_sub += it.line_total_cents; continue
+        if not p: pix_sub += it.line_total_cents; continue
         pix_sub += (p.price_pix_cents or 0) * it.quantity
-        if p.price_normal_cents is None: card_ok=False
-        else: card_sub += p.price_normal_cents * it.quantity
     shipping=o.shipping_cents
     return Response({"success":True,"data":{"currency":o.currency,"shippingCents":shipping,"options":{
         "pix":{"available":True,"subtotalCents":pix_sub,"totalCents":pix_sub+shipping},
-        "card": ({"available":True,"subtotalCents":card_sub,"totalCents":card_sub+shipping} if card_ok else {"available":False,"reason":"Preço no cartão indisponível para um ou mais itens."})
+        # Novas compras somente por PIX; o histórico de pagamentos com cartão continua no banco.
+        "card": {"available":False,"reason":"Novas compras aceitam somente PIX."}
     }}})
