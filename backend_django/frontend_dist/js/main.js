@@ -1,12 +1,12 @@
-import { CONFIG } from './config.js';
-import { ALL_FILTER, fetchCatalog } from './modules/catalog-api.js';
-import { store } from './modules/storage.js';
-import { waLink } from './modules/whatsapp.js';
-import { createProductView } from './modules/product-view.js';
-import { createCart } from './modules/cart.js';
-import { initNewsletter } from './modules/newsletter.js';
-import { createCatalog } from './modules/catalog.js';
-import { createOverlayController } from './modules/overlays.js';
+import { CONFIG } from './config.js?v=b0f1048ea4';
+import { ALL_FILTER, fetchCatalog } from './modules/catalog-api.js?v=bc387654e5';
+import { store } from './modules/storage.js?v=253307ea73';
+import { waLink } from './modules/whatsapp.js?v=af413551b0';
+import { createProductView } from './modules/product-view.js?v=93f7ea67e8';
+import { createCart } from './modules/cart.js?v=2b946ae414';
+import { initNewsletter } from './modules/newsletter.js?v=fdfbe28e03';
+import { createCatalog } from './modules/catalog.js?v=632e274d55';
+import { createOverlayController } from './modules/overlays.js?v=cb2c8a94a7';
 
 /* =========================================================
    MYLLER — script

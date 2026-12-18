@@ -1,4 +1,4 @@
-import { contentReady } from './site-content.js';
+import { contentReady } from './site-content.js?v=d21fd680a0';
 
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 

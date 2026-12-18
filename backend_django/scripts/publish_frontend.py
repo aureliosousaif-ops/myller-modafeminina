@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import argparse
 import filecmp
+import hashlib
+import re
 import shutil
 from pathlib import Path
 
@@ -95,6 +97,95 @@ def same_file(src: Path, dst: Path) -> bool:
     return filecmp.cmp(src, dst, shallow=False)
 
 
+# ---------------------------------------------------------------- versões
+# A CDN da Cube guarda .js/.css no navegador por 4 horas, mesmo com no-cache.
+# Cada referência local a .js/.css ganha ?v=<hash do conteúdo>: arquivo novo,
+# endereço novo. O hash de um arquivo inclui as referências já carimbadas dos
+# que ele importa, então uma mudança num módulo muda também quem o importa.
+_JS_IMPORT = re.compile(r"""((?:\bfrom|\bimport)\s*\(?\s*)(['"])(\.{1,2}/[^'"?#]+\.m?js)(?:\?v=[0-9a-f]+)?\2""")
+_CSS_IMPORT = re.compile(r"""(@import\s+url\(\s*)(['"]?)(\.{1,2}/[^'")?#]+\.css)(?:\?v=[0-9a-f]+)?\2(\s*\))""")
+_HTML_REF = re.compile(r"""(\b(?:src|href)=)(["'])((?!https?:|//|data:)[^"'?#]+\.(?:m?js|css))(?:\?v=[0-9a-f]+)?\2""")
+
+
+def _read(path: Path) -> str:
+    return path.read_bytes().decode("utf-8")  # mantém CRLF/LF como está
+
+
+def _write(path: Path, text: str) -> None:
+    path.write_bytes(text.encode("utf-8"))
+
+
+def _resolve(dst: Path, base_file: Path, ref: str) -> Path:
+    if ref.startswith("/"):
+        return (dst / ref.lstrip("/")).resolve()
+    return (base_file.parent / ref).resolve()
+
+
+def stamp_versions(dst: Path) -> list[str]:
+    """Carimba ?v=hash nas referências locais; devolve os arquivos alterados."""
+    memo: dict[Path, str] = {}
+    changed: list[str] = []
+    visiting: set[Path] = set()
+
+    def stamped_text(path: Path) -> str:
+        text = _read(path)
+        pattern = _JS_IMPORT if path.suffix in (".js", ".mjs") else _CSS_IMPORT
+
+        def repl(m):
+            target = _resolve(dst, path, m.group(3))
+            if not target.is_file():
+                return m.group(0)
+            tail = m.group(4) if pattern is _CSS_IMPORT else ""
+            return f"{m.group(1)}{m.group(2)}{m.group(3)}?v={version(target)}{m.group(2)}{tail}"
+        return pattern.sub(repl, text)
+
+    def version(path: Path) -> str:
+        if path in memo:
+            return memo[path]
+        if path in visiting:  # import circular: usa o conteúdo cru
+            return hashlib.sha256(path.read_bytes()).hexdigest()[:10]
+        visiting.add(path)
+        text = stamped_text(path)
+        visiting.discard(path)
+        if text != _read(path):
+            _write(path, text)
+            changed.append(path.relative_to(dst).as_posix())
+        memo[path] = hashlib.sha256(text.encode("utf-8")).hexdigest()[:10]
+        return memo[path]
+
+    for code in sorted(list(dst.rglob("*.js")) + list(dst.rglob("*.mjs")) + list(dst.rglob("*.css"))):
+        version(code.resolve())
+    for html in sorted(dst.rglob("*.html")):
+        text = _read(html)
+
+        def html_repl(m, html=html):
+            target = _resolve(dst, html, m.group(3))
+            if not target.is_file():
+                return m.group(0)
+            return f"{m.group(1)}{m.group(2)}{m.group(3)}?v={version(target.resolve())}{m.group(2)}"
+        new = _HTML_REF.sub(html_repl, text)
+        if new != text:
+            _write(html, new)
+            changed.append(html.relative_to(dst).as_posix())
+    return changed
+
+
+def _strip_versions(text: str) -> str:
+    return re.sub(r"\?v=[0-9a-f]{10}(?=['\")])", "", text)
+
+
+def same_published(src: Path, dst: Path) -> bool:
+    """Igual ao fonte, desconsiderando os carimbos ?v= do destino."""
+    if same_file(src, dst):
+        return True
+    if src.suffix not in (".js", ".mjs", ".css", ".html") or not dst.is_file():
+        return False
+    try:
+        return _strip_versions(_read(dst)) == _read(src)
+    except UnicodeDecodeError:
+        return False
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Publish frontend files to backend_django/frontend_dist")
     parser.add_argument("--dry-run", action="store_true", help="Report actions without copying")
@@ -134,7 +225,7 @@ def main() -> int:
             conflicts.append(f"{rel} (destination is directory)")
             continue
         if d.exists():
-            if same_file(s, d):
+            if same_published(s, d):
                 unchanged.append(str(rel))
             else:
                 updated.append(str(rel))
@@ -146,6 +237,8 @@ def main() -> int:
             if not args.dry_run:
                 d.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(s, d)
+
+    stamped = [] if args.dry_run else stamp_versions(dst)
 
     # unknown destination files (not deleted)
     unknown = []
@@ -168,6 +261,7 @@ def main() -> int:
     print(f"conflicts:{len(conflicts)}")
     print(f"ignored_top_level:{len(ignored)}")
     print(f"unknown_dest_files(not deleted):{len(unknown)}")
+    print(f"version_stamped:{len(stamped)}")
 
     def show(label, items, limit=20):
         if not items:
