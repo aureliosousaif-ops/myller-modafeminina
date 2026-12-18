@@ -45,6 +45,8 @@ const ICONS = {
   ticket:
     '<path d="M3 8a2 2 0 0 0 2-2h14a2 2 0 0 0 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 0-2 2H5a2 2 0 0 0-2-2v-2a2 2 0 0 0 0-4zM10 9l4 6M10 9h.01M14 15h.01"/>',
   money: '<path d="M3 6h18v12H3zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6M6 9h.01M18 15h.01"/>',
+  chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  download: '<path d="M12 4v12M7 11l5 5 5-5M4 20h16"/>',
 };
 
 function icon(name, cls = '') {
@@ -446,6 +448,15 @@ const VIEWS = [
     render: renderOverview,
   },
   {
+    id: 'reports',
+    label: 'Relatórios',
+    icon: 'chart',
+    perm: 'reports:read',
+    group: 'Operação',
+    subtitle: 'Vendas, peças mais vendidas e cupons por período.',
+    render: renderReports,
+  },
+  {
     id: 'orders',
     label: 'Pedidos',
     icon: 'bag',
@@ -845,6 +856,269 @@ function ordersChart(series) {
     : '';
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Pedidos por dia no período">${ticks.join('')}${bars}${dots}${revLabel}</svg>
     <div class="chart-legend"><span><i style="background:#285C80"></i>Pedidos</span><span><i style="background:#D5B85A"></i>Receita confirmada (escala à direita)</span></div>`;
+}
+
+// ---------------------------------------------------------------------------
+// Relatórios
+// ---------------------------------------------------------------------------
+const reportFilters = { preset: '30', from: '', to: '' };
+
+function isoDay(d) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+function reportRange() {
+  if (reportFilters.preset === 'custom') return { from: reportFilters.from, to: reportFilters.to };
+  const end = new Date();
+  if (reportFilters.preset === 'month') {
+    return { from: isoDay(new Date(end.getFullYear(), end.getMonth(), 1)), to: isoDay(end) };
+  }
+  const start = new Date(end);
+  start.setDate(end.getDate() - (Number(reportFilters.preset) - 1));
+  return { from: isoDay(start), to: isoDay(end) };
+}
+
+function fmtDay(iso) {
+  return new Date(`${iso}T12:00:00`).toLocaleDateString('pt-BR');
+}
+
+function deltaText(pct) {
+  if (pct === null || pct === undefined) return 'sem base no período anterior';
+  if (pct === 0) return 'igual ao período anterior';
+  const arrow = pct > 0 ? '▲' : '▼';
+  return `${arrow} ${Math.abs(pct).toLocaleString('pt-BR')}% vs. período anterior`;
+}
+
+function rankBars(rows, valueOf, labelOf, fmt, color = 'var(--sky)') {
+  if (!rows.length) return stateBox('empty', 'Sem vendas no período');
+  const max = Math.max(1, ...rows.map(valueOf));
+  return `<div class="bars">${rows
+    .map(
+      (r) =>
+        `<div class="bar-row"><span title="${esc(labelOf(r))}">${esc(labelOf(r))}</span><div class="bar-track"><div class="bar-fill" style="width:${(valueOf(r) / max) * 100}%;background:${color}"></div></div><b>${esc(fmt(r))}</b></div>`,
+    )
+    .join('')}</div>`;
+}
+
+async function downloadSalesCsv(range, btn) {
+  setBusy(btn, true);
+  try {
+    const qs = new URLSearchParams(range).toString();
+    const res = await fetch(`/api/v1/admin/dashboard/reports/sales.csv?${qs}`, {
+      credentials: 'include',
+      headers: { 'X-Requested-With': 'fetch' },
+    });
+    if (!res.ok) {
+      const payload = await res.json().catch(() => null);
+      toast(friendlyError(res.status, payload), 'err');
+      return;
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `vendas-myller-${range.from}-a-${range.to}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast('Planilha de vendas baixada.');
+  } catch {
+    toast(friendlyError(0), 'err');
+  } finally {
+    setBusy(btn, false);
+  }
+}
+
+async function renderReports(root, alive) {
+  setActions('');
+  const range = reportRange();
+  const presets = [
+    ['7', '7 dias'],
+    ['30', '30 dias'],
+    ['90', '90 dias'],
+    ['month', 'Este mês'],
+    ['custom', 'Personalizado'],
+  ];
+  const custom = reportFilters.preset === 'custom';
+  const toolbar = `<div class="toolbar report-toolbar">
+      <div class="period-tabs" role="group" aria-label="Período do relatório">${presets
+        .map(
+          ([k, l]) =>
+            `<button type="button" data-preset="${k}" aria-pressed="${reportFilters.preset === k}">${esc(l)}</button>`,
+        )
+        .join('')}</div>
+      <form id="rp-custom" class="report-dates" ${custom ? '' : 'hidden'}>
+        <label><span class="sr-only">De</span><input class="input" type="date" id="rp-from" value="${esc(range.from || '')}" max="${isoDay(new Date())}" required></label>
+        <span class="muted small">até</span>
+        <label><span class="sr-only">Até</span><input class="input" type="date" id="rp-to" value="${esc(range.to || '')}" max="${isoDay(new Date())}" required></label>
+        <button class="btn btn-ghost btn-sm" type="submit">Ver</button>
+      </form>
+      <span class="spacer"></span>
+      ${can('reports:export') ? `<button class="btn btn-ghost" type="button" id="rp-csv">${icon('download')}<span class="btn-label">Baixar planilha</span></button>` : ''}
+    </div>`;
+
+  if (custom && (!range.from || !range.to)) {
+    root.innerHTML = `<section class="panel">${toolbar}<div class="panel-body">${stateBox('empty', 'Escolha as datas', 'Selecione o início e o fim do período e toque em Ver.')}</div></section>`;
+    bindReportControls(root, alive, range);
+    return;
+  }
+
+  root.innerHTML = `<section class="panel">${toolbar}<div class="panel-body">${stateBox('info', 'Calculando relatório…')}</div></section>`;
+  bindReportControls(root, alive, range);
+  const res = await api(`/api/v1/admin/dashboard/reports?${new URLSearchParams(range).toString()}`);
+  if (!alive()) return;
+  if (!res.ok) {
+    root.innerHTML = `<section class="panel">${toolbar}<div class="panel-body">${errorState(res.error, 'rp-retry')}</div></section>`;
+    bindReportControls(root, alive, range);
+    $('#rp-retry')?.addEventListener('click', () => renderReports(root, alive));
+    return;
+  }
+  const r = res.data;
+  const t = r.totals;
+  const c = r.comparison;
+  const kpi = (label, ic, value, meta, cls = '') =>
+    `<article class="kpi ${cls}"><div class="kpi-label">${icon(ic)}${esc(label)}</div><div class="kpi-value">${value}</div><div class="kpi-meta">${esc(meta)}</div></article>`;
+  const kpis = [
+    kpi('Faturamento', 'money', esc(money(t.revenueCents)), deltaText(c.revenueCents), 'accent'),
+    kpi('Vendas pagas', 'check', num(t.paidOrders), deltaText(c.paidOrders)),
+    kpi('Ticket médio', 'tag', esc(money(t.avgTicketCents)), deltaText(c.avgTicketCents)),
+    kpi(
+      'Peças vendidas',
+      'bag',
+      num(t.itemsSold),
+      `${num(r.whatsappSoldItems)} baixadas como venda no WhatsApp`,
+    ),
+    kpi(
+      'Pedidos feitos',
+      'inbox',
+      num(t.ordersCreated),
+      `${t.conversionPct.toLocaleString('pt-BR')}% viraram venda paga`,
+    ),
+    kpi(
+      'Cancelados',
+      'alert',
+      num(t.canceledOrders),
+      'Pedidos cancelados no período',
+      t.canceledOrders ? 'alert' : '',
+    ),
+    kpi(
+      'Descontos',
+      'ticket',
+      esc(money(t.discountCents)),
+      `Frete cobrado: ${money(t.shippingCents)}`,
+    ),
+    kpi('Novas clientes', 'users', num(r.newCustomers), 'Cadastros no período'),
+  ].join('');
+
+  const chartSeries = r.byDay.map((d) => ({
+    date: d.date,
+    orders: d.orders,
+    paidRevenueCents: d.revenueCents,
+  }));
+  const hasOrders = t.ordersCreated > 0;
+  const top = r.topProducts.length
+    ? table(
+        [
+          {
+            label: 'Peça',
+            primary: true,
+            render: (p) => `<div class="cell-main">${esc(p.name)}</div>`,
+          },
+          { label: 'Qtd.', cls: 'num', render: (p) => num(p.quantity) },
+          { label: 'Receita', cls: 'num', render: (p) => esc(money(p.revenueCents)) },
+        ],
+        r.topProducts,
+      )
+    : `<div class="panel-body">${stateBox('empty', 'Sem vendas no período')}</div>`;
+  const coupons = r.coupons.length
+    ? table(
+        [
+          {
+            label: 'Cupom',
+            primary: true,
+            render: (x) => `<div class="cell-main mono">${esc(x.code)}</div>`,
+          },
+          { label: 'Usos', cls: 'num', render: (x) => num(x.uses) },
+          { label: 'Desconto', cls: 'num', render: (x) => esc(money(x.discountCents)) },
+        ],
+        r.coupons,
+      )
+    : `<div class="panel-body">${stateBox('empty', 'Nenhum cupom usado em vendas pagas')}</div>`;
+
+  root.innerHTML = `
+    <section class="panel">${toolbar}
+      <div class="panel-body report-period muted small">De ${esc(fmtDay(r.period.from))} a ${esc(fmtDay(r.period.to))} (${num(r.period.days)} dia${r.period.days === 1 ? '' : 's'}) · comparado com ${esc(fmtDay(r.period.previousFrom))} a ${esc(fmtDay(r.period.previousTo))} · vendas contam pela data do pedido</div>
+    </section>
+    <div class="kpis">${kpis}</div>
+    <section class="panel">
+      <div class="panel-head"><div><h2>Vendas por dia</h2><p>Barras: pedidos feitos · pontos dourados: faturamento pago no dia</p></div></div>
+      <div class="panel-body">${hasOrders ? `<div id="rp-chart"></div>` : stateBox('empty', 'Nenhum pedido no período')}</div>
+    </section>
+    <div class="grid-2">
+      <section class="panel"><div class="panel-head"><div><h2>Peças mais vendidas</h2><p>Top 10 por quantidade</p></div></div>${top}</section>
+      <section class="panel"><div class="panel-head"><div><h2>Por categoria</h2><p>Receita das peças vendidas</p></div></div><div class="panel-body">${rankBars(
+        r.byCategory,
+        (x) => x.revenueCents,
+        (x) => x.name,
+        (x) => money(x.revenueCents),
+      )}</div></section>
+    </div>
+    <div class="grid-2">
+      <section class="panel"><div class="panel-head"><div><h2>Por tamanho</h2><p>Peças vendidas</p></div></div><div class="panel-body">${rankBars(
+        r.bySize,
+        (x) => x.quantity,
+        (x) => x.size,
+        (x) => num(x.quantity),
+        'var(--gold)',
+      )}</div></section>
+      <section class="panel"><div class="panel-head"><div><h2>Por canal</h2><p>Faturamento pago</p></div></div><div class="panel-body">${rankBars(
+        r.byChannel,
+        (x) => x.revenueCents,
+        (x) => x.label,
+        (x) => `${money(x.revenueCents)} · ${num(x.paidOrders)}`,
+        'var(--ok)',
+      )}</div></section>
+    </div>
+    <div class="grid-2">
+      <section class="panel"><div class="panel-head"><div><h2>Cupons</h2><p>Usos em vendas pagas</p></div></div>${coupons}</section>
+      <section class="panel"><div class="panel-head"><div><h2>Situação dos pedidos</h2><p>Pedidos feitos no período, por etapa atual</p></div></div><div class="panel-body">${rankBars(
+        r.byStatus,
+        (x) => x.count,
+        (x) => x.label,
+        (x) => num(x.count),
+        'var(--sky)',
+      )}</div></section>
+    </div>`;
+  if (hasOrders) $('#rp-chart').innerHTML = ordersChart(chartSeries);
+  bindReportControls(root, alive, range);
+}
+
+function bindReportControls(root, alive, range) {
+  $$('[data-preset]', root).forEach((b) =>
+    b.addEventListener('click', () => {
+      const before = reportRange();
+      reportFilters.preset = b.dataset.preset;
+      if (b.dataset.preset === 'custom' && !reportFilters.from) {
+        Object.assign(reportFilters, { from: before.from, to: before.to });
+      }
+      renderReports(root, alive);
+    }),
+  );
+  $('#rp-custom', root)?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const from = $('#rp-from', root).value;
+    const to = $('#rp-to', root).value;
+    if (!from || !to) return;
+    if (from > to) {
+      toast('A data inicial precisa ser antes da final.', 'warn');
+      return;
+    }
+    Object.assign(reportFilters, { from, to });
+    renderReports(root, alive);
+  });
+  $('#rp-csv', root)?.addEventListener('click', (e) => downloadSalesCsv(range, e.currentTarget));
 }
 
 // ---------------------------------------------------------------------------

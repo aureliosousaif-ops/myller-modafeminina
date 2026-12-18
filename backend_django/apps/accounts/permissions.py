@@ -2,6 +2,8 @@ from rest_framework.permissions import BasePermission
 
 ROLE_PERMISSIONS = {
     "dashboard:view": ["ADMIN", "MANAGER", "OPERATOR"],
+    "reports:read": ["ADMIN", "MANAGER"],
+    "reports:export": ["ADMIN", "MANAGER"],
     "orders:read:recent": ["ADMIN", "MANAGER", "OPERATOR"],
     "orders:read:awaiting-shipping": ["ADMIN", "MANAGER"],
     "shipping:quote": ["ADMIN"],

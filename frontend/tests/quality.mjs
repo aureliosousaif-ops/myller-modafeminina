@@ -380,6 +380,14 @@ assert.equal(model.count(), 0, 'remoção deve limpar o estado da sacola');
   assert.match(home, /href="\/conta\/favoritos\/"/, 'menu da conta leva aos favoritos');
 }
 
+{
+  // Relatórios no painel
+  const dash = await readFile('admin/dashboard.js', 'utf8');
+  assert.match(dash, /id: 'reports'[\s\S]*?perm: 'reports:read'/, 'tela de relatórios exige permissão');
+  assert.match(dash, /\/api\/v1\/admin\/dashboard\/reports\?/, 'relatório usa a API do período');
+  assert.match(dash, /can\('reports:export'\)/, 'planilha só para quem pode exportar');
+}
+
 const audit = spawnSync(process.execPath, ['scripts/audit-source.mjs', 'index.html'], {
   encoding: 'utf8',
 });

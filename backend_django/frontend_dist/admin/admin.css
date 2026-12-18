@@ -1695,3 +1695,24 @@ dialog::backdrop {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Relatórios */
+.report-toolbar {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.report-dates {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.report-dates[hidden] {
+  display: none;
+}
+.report-dates .input {
+  width: auto;
+  min-width: 150px;
+}
+.report-period {
+  padding-top: 0;
+}
