@@ -85,8 +85,80 @@ function renderCart() {
       <div class="cart-line__price">${price}</div>
     </div>`;
   }).join('');
-  aside.innerHTML = `<p class="checkout-muted">${cart.length} item(ns) na sacola. Os valores finais são calculados pelo servidor no momento do pedido/pagamento.</p>`;
+  aside.innerHTML = `<p class="checkout-muted">${cart.length} item(ns) na sacola. Os valores finais são calculados pelo servidor no momento do pedido/pagamento.</p><div id="aside-totals" class="checkout-totals"></div>`;
+  renderAsideTotals();
   return cart;
+}
+
+const LOGIN_URL = '/conta/login/?next=' + encodeURIComponent('/checkout/');
+let account = null;
+let appliedCoupon = null; // { code, discountCents, subtotalCents }
+
+function goToLogin() { globalThis.location.replace(LOGIN_URL); }
+
+async function requireAccount() {
+  const { res, data } = await api('/api/v1/store/auth/me');
+  if (!res.ok || !data?.success) { goToLogin(); return null; }
+  return data.data.customer;
+}
+
+function fillFromAccount(customer) {
+  const form = $('checkout-form');
+  const set = (name, value) => { const el = form.elements.namedItem(name); if (el && !el.value && value) el.value = value; };
+  set('fullName', customer.fullName);
+  set('phone', customer.phone);
+  const email = form.elements.namedItem('email');
+  if (email) email.value = customer.email || '';
+  $('checkout-account-name').textContent = customer.fullName || customer.email || '';
+  $('checkout-account').hidden = false;
+}
+
+function setCouponStatus(text, type = '') {
+  const el = $('coupon-status');
+  el.textContent = text;
+  el.className = 'checkout-coupon__status' + (type ? ' is-' + type : '');
+}
+
+function showCouponApplied() {
+  const applied = !!appliedCoupon;
+  $('coupon-code').readOnly = applied;
+  $('coupon-apply').hidden = applied;
+  $('coupon-remove').hidden = !applied;
+  if (applied) setCouponStatus(`Cupom ${appliedCoupon.code} aplicado: −${money(appliedCoupon.discountCents)} nas peças.`, 'ok');
+  renderAsideTotals();
+}
+
+async function applyCoupon() {
+  const code = $('coupon-code').value.trim().toUpperCase();
+  if (!code) { setCouponStatus('Digite o código do cupom.', 'error'); return; }
+  const cart = readCart();
+  if (!cart.length) { setCouponStatus('Sua sacola está vazia.', 'error'); return; }
+  $('coupon-apply').disabled = true;
+  setCouponStatus('Conferindo cupom…');
+  const { res, data } = await api('/api/v1/checkout/coupon', { method: 'POST', body: JSON.stringify({ code, items: cartToOrderItems(cart) }) });
+  $('coupon-apply').disabled = false;
+  if (res.status === 401) { goToLogin(); return; }
+  if (!res.ok || !data?.success) { appliedCoupon = null; setCouponStatus(data?.error?.message || 'Não foi possível aplicar o cupom.', 'error'); return; }
+  appliedCoupon = data.data;
+  $('coupon-code').value = appliedCoupon.code;
+  showCouponApplied();
+}
+
+function removeCoupon() {
+  appliedCoupon = null;
+  $('coupon-code').value = '';
+  showCouponApplied();
+  setCouponStatus('');
+  $('coupon-code').focus();
+}
+
+function renderAsideTotals() {
+  const box = $('aside-totals');
+  if (!box) return;
+  if (!appliedCoupon) { box.innerHTML = ''; return; }
+  box.innerHTML = `<p><span>Peças</span><span>${esc(money(appliedCoupon.subtotalCents))}</span></p>`
+    + `<p class="is-discount"><span>Cupom ${esc(appliedCoupon.code)}</span><span>−${esc(money(appliedCoupon.discountCents))}</span></p>`
+    + '<p class="checkout-muted">O frete é somado depois da cotação.</p>';
 }
 
 let currentOrder = null;
@@ -111,6 +183,7 @@ function showOrderStatus(order) {
     <p><strong>Status do pedido:</strong> ${esc(order.status || '-')}</p>
     <p><strong>Status do pagamento:</strong> ${esc(order.paymentStatus || '-')}</p>
     <p><strong>Subtotal:</strong> ${order.subtotalCents != null ? esc(money(order.subtotalCents)) : '-'}</p>
+    ${order.discountCents ? `<p><strong>Desconto do cupom:</strong> −${esc(money(order.discountCents))}</p>` : ''}
     <p><strong>Frete:</strong> ${order.shippingCents != null ? esc(money(order.shippingCents)) : 'Aguardando cotação'}</p>
     <p><strong>Total:</strong> ${order.totalCents != null ? esc(money(order.totalCents)) : 'Aguardando cálculo'}</p>
     <p>${canPay ? '<span style="color:#1f5f37;font-weight:600;">Frete definido. Pagamento liberado.</span>' : '<span style="color:#7a5b00;font-weight:600;">Aguardando cotação de frete pelo administrador. O pagamento ficará disponível depois disso.</span>'}</p>
@@ -145,12 +218,20 @@ async function createOrder() {
 
   showNotice('Criando pedido...', '');
   $('create-order-btn').disabled = true;
+  const body = { ...payload, items: cartToOrderItems(cart), idempotencyKey };
+  if (appliedCoupon) body.couponCode = appliedCoupon.code;
   const { res, data } = await api('/api/v1/checkout/orders', {
     method: 'POST',
-    body: JSON.stringify({ ...payload, items: cartToOrderItems(cart), idempotencyKey }),
+    body: JSON.stringify(body),
   });
   $('create-order-btn').disabled = false;
+  if (res.status === 401) { goToLogin(); return; }
   if (!res.ok || !data?.success) {
+    if (String(data?.error?.code || '').startsWith('COUPON_')) {
+      appliedCoupon = null;
+      showCouponApplied();
+      setCouponStatus(data.error.message, 'error');
+    }
     showNotice((data && data.error && data.error.message) || 'Não foi possível criar o pedido.', 'error');
     return;
   }
@@ -184,7 +265,8 @@ async function preparePayment() {
   $('payment-panel').style.display = 'block';
   const cardReason = '';
   const note = '';
-  $('payment-amount-label').textContent = `Total a pagar (${pref}): ${money(chosen.totalCents)} (subtotal ${money(chosen.subtotalCents)} + frete ${money(data.data.shippingCents)}).${note}`;
+  const discountTxt = data.data.discountCents ? ` − cupom ${money(data.data.discountCents)}` : '';
+  $('payment-amount-label').textContent = `Total a pagar (${pref}): ${money(chosen.totalCents)} (subtotal ${money(chosen.subtotalCents)}${discountTxt} + frete ${money(data.data.shippingCents)}).${note}`;
   await renderBrick(chosen.totalCents, { pix: !!options.pix?.available, card: false });
 }
 
@@ -342,7 +424,17 @@ function setupCopy() {
   });
 }
 
-function init() {
+async function init() {
+  account = await requireAccount();
+  if (!account) return;
+  fillFromAccount(account);
+  $('coupon-apply').addEventListener('click', applyCoupon);
+  $('coupon-remove').addEventListener('click', removeCoupon);
+  $('coupon-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (!appliedCoupon) applyCoupon(); } });
+  $('checkout-logout').addEventListener('click', async () => {
+    await api('/api/v1/store/auth/logout', { method: 'POST', body: '{}' });
+    goToLogin();
+  });
   renderCart();
   fetchCatalog()
     .then(({ products }) => { catalogById = new Map(products.map((p) => [p.id, p])); renderCart(); })

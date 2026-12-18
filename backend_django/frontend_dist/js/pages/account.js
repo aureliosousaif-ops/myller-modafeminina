@@ -29,8 +29,42 @@ function togglePass(btnId, inputId) {
   if (!btn || !inp) return;
   btn.addEventListener('click', () => {
     inp.type = inp.type === 'password' ? 'text' : 'password';
-    btn.textContent = inp.type === 'password' ? 'Mostrar' : 'Ocultar';
+    const shown = inp.type !== 'password';
+    btn.textContent = shown ? 'Ocultar' : 'Mostrar';
+    btn.setAttribute('aria-pressed', String(shown));
   });
+}
+
+// Destino depois de entrar: só caminhos deste site (evita redirecionar para fora).
+function safeNext(fallback = '/conta/') {
+  const raw = new globalThis.URLSearchParams(globalThis.location.search).get('next') || '';
+  if (!raw.startsWith('/') || raw.startsWith('//') || raw.includes('\\')) return fallback;
+  return raw;
+}
+
+// Leva o ?next= junto quando a cliente troca entre Entrar e Criar conta.
+function keepNextOnLinks() {
+  const raw = new globalThis.URLSearchParams(globalThis.location.search).get('next');
+  if (!raw) return;
+  const next = safeNext('');
+  if (!next) return;
+  document.querySelectorAll('a[data-keep-next]').forEach((a) => {
+    const url = new globalThis.URL(a.getAttribute('href'), globalThis.location.origin);
+    url.searchParams.set('next', next);
+    a.setAttribute('href', url.pathname + url.search);
+  });
+}
+
+function setBusy(btn, busy, label) {
+  if (!btn) return;
+  if (!btn.dataset.label) btn.dataset.label = btn.textContent;
+  btn.disabled = busy;
+  btn.textContent = busy ? label : btn.dataset.label;
+}
+
+function leadForNext(next) {
+  const lead = document.getElementById('loginLead');
+  if (lead && next.startsWith('/checkout')) lead.textContent = 'Entre ou crie sua conta para finalizar a compra.';
 }
 
 async function requireCustomer(redirect = '/conta/login/') {
@@ -55,7 +89,9 @@ async function initLogin() {
   const form = document.getElementById('loginForm');
   if (!form) return;
   togglePass('togglePass', 'password');
-  const next = new URLSearchParams(location.search).get('next') || '/conta/';
+  keepNextOnLinks();
+  const next = safeNext();
+  leadForNext(next);
   const me = await api('/api/v1/store/auth/me');
   if (me.res.ok && me.data?.success) { location.replace(next); return; }
   form.addEventListener('submit', async (e) => {
@@ -64,8 +100,10 @@ async function initLogin() {
     const email = document.getElementById('email').value.trim();
     const password = document.getElementById('password').value;
     if (!email || !password) { showMsg('msg', 'Informe e-mail e senha.'); return; }
+    const submit = document.getElementById('loginSubmit');
+    setBusy(submit, true, 'Entrando…');
     const { res, data } = await api('/api/v1/store/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
-    if (!res.ok || !data?.success) { showMsg('msg', data?.error?.message || 'Não foi possível entrar.'); return; }
+    if (!res.ok || !data?.success) { setBusy(submit, false); showMsg('msg', data?.error?.message || 'Não foi possível entrar.'); return; }
     location.replace(next);
   });
 }
@@ -75,6 +113,8 @@ async function initRegister() {
   if (!form) return;
   togglePass('togglePass', 'password');
   togglePass('togglePass2', 'confirmPassword');
+  keepNextOnLinks();
+  const next = safeNext();
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     showMsg('msg', '');
@@ -83,11 +123,14 @@ async function initRegister() {
     const password = document.getElementById('password').value;
     const confirmPassword = document.getElementById('confirmPassword').value;
     if (password !== confirmPassword) { showMsg('msg', 'A confirmação de senha não confere.'); return; }
+    if (!fullName || !email) { showMsg('msg', 'Informe nome e e-mail.'); return; }
     if (password.length < 8) { showMsg('msg', 'A senha deve ter no mínimo 8 caracteres.'); return; }
+    const submit = document.getElementById('registerSubmit');
+    setBusy(submit, true, 'Criando conta…');
     const { res, data } = await api('/api/v1/store/auth/register', { method: 'POST', body: JSON.stringify({ fullName, email, password, confirmPassword }) });
-    if (!res.ok || !data?.success) { showMsg('msg', data?.error?.message || 'Não foi possível criar a conta.'); return; }
-    showMsg('msg', 'Conta criada com sucesso. Redirecionando...', true);
-    setTimeout(() => location.replace('/conta/'), 700);
+    if (!res.ok || !data?.success) { setBusy(submit, false); showMsg('msg', data?.error?.message || 'Não foi possível criar a conta.'); return; }
+    showMsg('msg', 'Conta criada com sucesso. Redirecionando…', true);
+    setTimeout(() => location.replace(next), 700);
   });
 }
 

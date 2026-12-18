@@ -9,7 +9,7 @@
     <link rel="icon" href="/assets/brand/myller-favicon-192.png" sizes="192x192" type="image/png" />
     <link rel="stylesheet" href="/css/fonts.css?v=2751d41a7e" />
     <link rel="stylesheet" href="/css/main.css?v=fa7c8fa8bd" />
-    <link rel="stylesheet" href="/css/checkout.css?v=0e5cdf4f9a" />
+    <link rel="stylesheet" href="/css/checkout.css?v=be4a1cc063" />
     <script src="https://sdk.mercadopago.com/js/v2"></script>
   </head>
   <body class="checkout-page">
@@ -25,6 +25,10 @@
           <p class="checkout-muted">Revise seus itens, informe seus dados e finalize com Pix. A confirmação do pagamento é feita pelo servidor.</p>
 
           <div id="checkout-notice" class="checkout-notice" style="display:none;"></div>
+          <p class="checkout-account" id="checkout-account" hidden>
+            Comprando como <strong id="checkout-account-name"></strong>.
+            <button type="button" class="checkout-link" id="checkout-logout">Não é você? Sair</button>
+          </p>
 
           <h2 class="checkout-section-title">1. Seus itens</h2>
           <div id="cart-summary" class="cart-summary"></div>
@@ -34,8 +38,9 @@
             <label>Nome completo
               <input name="fullName" required autocomplete="name" />
             </label>
-            <label>E-mail
-              <input name="email" type="email" required autocomplete="email" />
+            <label>E-mail da conta
+              <input name="email" type="email" required autocomplete="email" readonly aria-describedby="email-hint" />
+              <small class="checkout-muted" id="email-hint">Os avisos do pedido vão para o e-mail da sua conta.</small>
             </label>
             <label>Telefone / WhatsApp
               <input name="phone" required autocomplete="tel" />
@@ -74,16 +79,26 @@
               <label class="checkout-method"><input type="radio" name="paymentMethodPreference" value="PIX" checked /> Pix (única opção para novas compras)</label>
             </div>
 
+            <h2 class="checkout-section-title">5. Cupom de desconto</h2>
+            <div class="checkout-coupon">
+              <label class="checkout-coupon__field">Código do cupom (opcional)
+                <input name="couponCode" id="coupon-code" autocomplete="off" autocapitalize="characters" maxlength="32" />
+              </label>
+              <button type="button" class="btn btn--ghost" id="coupon-apply">Aplicar</button>
+              <button type="button" class="btn btn--ghost" id="coupon-remove" hidden>Remover</button>
+            </div>
+            <p class="checkout-coupon__status" id="coupon-status" role="status" aria-live="polite"></p>
+
             <button type="submit" class="btn btn--primary checkout-submit" id="create-order-btn">Continuar para pagamento</button>
           </form>
 
           <div id="order-status-panel" class="order-status-panel" style="display:none;">
-            <h2 class="checkout-section-title">5. Status do pedido</h2>
+            <h2 class="checkout-section-title">6. Status do pedido</h2>
             <div id="order-status-content"></div>
           </div>
 
           <div id="payment-panel" class="payment-panel" style="display:none;">
-            <h2 class="checkout-section-title">6. Pagamento</h2>
+            <h2 class="checkout-section-title">7. Pagamento</h2>
             <p class="checkout-muted" id="payment-amount-label"></p>
             <div id="paymentBrick_container"></div>
             <div id="pix-result" style="display:none;" class="pix-result">
@@ -117,6 +132,6 @@
       </div>
     </main>
 
-    <script type="module" src="/js/pages/checkout.js?v=352568f368"></script>
+    <script type="module" src="/js/pages/checkout.js?v=43db630b9b"></script>
   </body>
 </html>

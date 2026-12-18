@@ -42,6 +42,8 @@ const ICONS = {
   upload: '<path d="M12 16V4M7 9l5-5 5 5M4 20h16"/>',
   arrowUp: '<path d="M12 19V5M5 12l7-7 7 7"/>',
   arrowDown: '<path d="M12 5v14M19 12l-7 7-7-7"/>',
+  ticket:
+    '<path d="M3 8a2 2 0 0 0 2-2h14a2 2 0 0 0 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 0-2 2H5a2 2 0 0 0-2-2v-2a2 2 0 0 0 0-4zM10 9l4 6M10 9h.01M14 15h.01"/>',
   money: '<path d="M3 6h18v12H3zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6M6 9h.01M18 15h.01"/>',
 };
 
@@ -505,6 +507,15 @@ const VIEWS = [
     group: 'Relacionamento',
     subtitle: 'Cadastro e histórico de compras.',
     render: renderCustomers,
+  },
+  {
+    id: 'coupons',
+    label: 'Cupons',
+    icon: 'ticket',
+    perm: 'coupons:read',
+    group: 'Relacionamento',
+    subtitle: 'Cupons de desconto com validade e limite de usos.',
+    render: renderCoupons,
   },
   {
     id: 'texts',
@@ -2375,8 +2386,13 @@ async function renderTexts(root, alive) {
     <div class="toolbar">
       <label class="search"><span class="sr-only">Buscar textos</span>${icon('search')}<input class="input" id="t-q" type="search" placeholder="Buscar por texto ou campo" value="${esc(textFilters.q)}" /></label>
       <select class="select" id="t-page" aria-label="Página"><option value="">Página: todas</option>${pages.map((p) => `<option value="${esc(p)}" ${textFilters.page === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>
-      <select class="select" id="t-status" aria-label="Situação"><option value="">Situação: todas</option>${Object.entries(TEXT_STATUS)
-        .map(([k, [label]]) => `<option value="${k}" ${textFilters.status === k ? 'selected' : ''}>${esc(label)}</option>`)
+      <select class="select" id="t-status" aria-label="Situação"><option value="">Situação: todas</option>${Object.entries(
+        TEXT_STATUS,
+      )
+        .map(
+          ([k, [label]]) =>
+            `<option value="${k}" ${textFilters.status === k ? 'selected' : ''}>${esc(label)}</option>`,
+        )
         .join('')}</select>
       <a class="btn btn-ghost btn-sm" href="/?cms_preview=1" target="_blank" rel="noopener">${icon('layout')}Ver prévia${drafts ? ` (${num(drafts)} rascunho${drafts > 1 ? 's' : ''})` : ''}</a>
     </div>
@@ -2389,10 +2405,17 @@ async function renderTexts(root, alive) {
       (i) =>
         (!textFilters.page || i.page === textFilters.page) &&
         (!textFilters.status || i.status === textFilters.status) &&
-        (!q || `${i.label} ${i.section} ${i.publishedText} ${i.draftText || ''}`.toLowerCase().includes(q)),
+        (!q ||
+          `${i.label} ${i.section} ${i.publishedText} ${i.draftText || ''}`
+            .toLowerCase()
+            .includes(q)),
     );
     if (!shown.length) {
-      list.innerHTML = stateBox('empty', 'Nenhum texto encontrado', 'Ajuste a busca ou os filtros.');
+      list.innerHTML = stateBox(
+        'empty',
+        'Nenhum texto encontrado',
+        'Ajuste a busca ou os filtros.',
+      );
       return;
     }
     const groups = new Map();
@@ -2514,7 +2537,10 @@ async function openTextEditor(item, { canWrite, canPublish }, onChanged) {
     setBusy(btn, true);
     const saved = await saveDraft();
     if (!saved) return setBusy(btn, false);
-    const res = await api(`${path}/publish`, { method: 'POST', body: { expectedText: saved.draftText } });
+    const res = await api(`${path}/publish`, {
+      method: 'POST',
+      body: { expectedText: saved.draftText },
+    });
     setBusy(btn, false);
     if (!res.ok) return toast(res.error, 'err');
     toast('Texto publicado na loja.');
@@ -2522,7 +2548,12 @@ async function openTextEditor(item, { canWrite, canPublish }, onChanged) {
     onChanged();
   });
   $('#tx-discard')?.addEventListener('click', async (e) => {
-    const ok = await confirmDialog({ title: 'Descartar rascunho?', text: 'O texto publicado continua como está.', okLabel: 'Descartar', danger: true });
+    const ok = await confirmDialog({
+      title: 'Descartar rascunho?',
+      text: 'O texto publicado continua como está.',
+      okLabel: 'Descartar',
+      danger: true,
+    });
     if (!ok) return;
     setBusy(e.currentTarget, true);
     const res = await api(`${path}/discard`, { method: 'POST' });
@@ -2553,14 +2584,20 @@ async function openTextEditor(item, { canWrite, canPublish }, onChanged) {
     return;
   }
   if (!hist.data.items.length) {
-    box.innerHTML = stateBox('empty', 'Sem alterações ainda', 'Este texto ainda é o original do site.');
+    box.innerHTML = stateBox(
+      'empty',
+      'Sem alterações ainda',
+      'Este texto ainda é o original do site.',
+    );
     return;
   }
   box.innerHTML = `<ul class="list">${hist.data.items
     .map(
       (h) =>
         `<li><div class="grow"><div class="title">${esc(TEXT_ACTIONS[h.action] || h.action)}</div><div class="cell-sub">${esc(h.newText ?? h.previousText ?? '')}</div><div class="cell-sub muted small">${esc(h.actorName || 'Sistema')} · ${esc(fmtDate(h.createdAt))}</div></div>${
-          canWrite && (h.newText ?? h.previousText) ? `<button class="btn btn-ghost btn-sm" type="button" data-text-restore="${esc(h.id)}">Usar esta versão</button>` : ''
+          canWrite && (h.newText ?? h.previousText)
+            ? `<button class="btn btn-ghost btn-sm" type="button" data-text-restore="${esc(h.id)}">Usar esta versão</button>`
+            : ''
         }</li>`,
     )
     .join('')}</ul>`;
@@ -2572,7 +2609,10 @@ async function openTextEditor(item, { canWrite, canPublish }, onChanged) {
         okLabel: 'Criar rascunho',
       });
       if (!ok) return;
-      const res = await api(`${path}/restore`, { method: 'POST', body: { revisionId: b.dataset.textRestore } });
+      const res = await api(`${path}/restore`, {
+        method: 'POST',
+        body: { revisionId: b.dataset.textRestore },
+      });
       if (!res.ok) return toast(res.error, 'err');
       toast('Versão colocada como rascunho.');
       drawer.close();
@@ -2584,14 +2624,220 @@ async function openTextEditor(item, { canWrite, canPublish }, onChanged) {
 /* ---------- Integrações › Mercado Pago ---------- */
 const MP_FIELDS = [
   ['accessToken', 'access-token', 'Access Token', 'Credencial secreta de teste. Começa com TEST-.'],
-  ['publicKey', 'public-key', 'Public Key', 'Chave pública de teste usada no checkout. Começa com TEST-.'],
-  ['webhookSecret', 'webhook-secret', 'Webhook Secret', 'Assinatura secreta das notificações (painel do Mercado Pago › Webhooks).'],
+  [
+    'publicKey',
+    'public-key',
+    'Public Key',
+    'Chave pública de teste usada no checkout. Começa com TEST-.',
+  ],
+  [
+    'webhookSecret',
+    'webhook-secret',
+    'Webhook Secret',
+    'Assinatura secreta das notificações (painel do Mercado Pago › Webhooks).',
+  ],
 ];
 const MP_SOURCE = {
   panel: ['Credenciais do painel', 'ok'],
   env: ['Variáveis da hospedagem', 'info'],
   none: ['Nenhuma credencial', 'warn'],
 };
+
+// ---------------------------------------------------------------------------
+// Cupons de desconto
+// ---------------------------------------------------------------------------
+function couponValueText(c) {
+  return c.kind === 'PERCENT' ? `${num(c.value)}%` : money(c.value);
+}
+
+function toLocalInput(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function couponState(c) {
+  const now = Date.now();
+  if (!c.isActive) return '<span class="badge">Desativado</span>';
+  if (c.endsAt && new Date(c.endsAt).getTime() <= now) return '<span class="badge">Expirado</span>';
+  if (c.maxUses && c.uses >= c.maxUses) return '<span class="badge warn">Esgotado</span>';
+  if (c.startsAt && new Date(c.startsAt).getTime() > now)
+    return '<span class="badge info">Agendado</span>';
+  return '<span class="badge ok">Valendo</span>';
+}
+
+function couponPeriod(c) {
+  if (!c.startsAt && !c.endsAt) return 'Sem prazo';
+  const from = c.startsAt ? `de ${fmtDate(c.startsAt)}` : '';
+  const to = c.endsAt ? `até ${fmtDate(c.endsAt)}` : 'sem fim';
+  return [from, to].filter(Boolean).join(' ');
+}
+
+async function renderCoupons(root, alive) {
+  root.innerHTML = `<div class="panel">${skeleton(5)}</div>`;
+  const r = await api('/api/v1/admin/coupons');
+  if (!alive()) return;
+  if (!r.ok) {
+    root.innerHTML = `<div class="panel">${errorState(r.error, 'cp-retry')}</div>`;
+    $('#cp-retry')?.addEventListener('click', () => renderCoupons(root, alive));
+    return;
+  }
+  const items = r.data.items || [];
+  const canWrite = can('coupons:write');
+  root.innerHTML = `<section class="panel">
+    <div class="panel-head">
+      <div><h2>Cupons</h2><p>O desconto vale sobre as peças; o frete é cobrado inteiro.</p></div>
+      ${canWrite ? `<button class="btn btn-primary" type="button" id="cp-new">${icon('plus')}Novo cupom</button>` : ''}
+    </div>
+    ${
+      items.length
+        ? table(
+            [
+              {
+                label: 'Cupom',
+                primary: true,
+                render: (c) =>
+                  `<div class="cell-main mono">${esc(c.code)}</div>${c.description ? `<div class="cell-sub">${esc(c.description)}</div>` : ''}`,
+              },
+              {
+                label: 'Desconto',
+                render: (c) =>
+                  `${esc(couponValueText(c))}${c.minSubtotalCents ? `<div class="cell-sub">compras a partir de ${esc(money(c.minSubtotalCents))}</div>` : ''}`,
+              },
+              { label: 'Validade', render: (c) => esc(couponPeriod(c)) },
+              {
+                label: 'Usos',
+                cls: 'num',
+                render: (c) => `${num(c.uses)}${c.maxUses ? ` de ${num(c.maxUses)}` : ''}`,
+              },
+              { label: 'Situação', render: couponState },
+              ...(canWrite
+                ? [
+                    {
+                      label: 'Ações',
+                      cls: 'actions',
+                      render: (c) =>
+                        `<button class="btn btn-ghost btn-sm" type="button" data-cp-edit="${esc(c.id)}">Editar</button><button class="btn btn-ghost btn-sm" type="button" data-cp-toggle="${esc(c.id)}">${c.isActive ? 'Desativar' : 'Ativar'}</button>`,
+                    },
+                  ]
+                : []),
+            ],
+            items,
+          )
+        : stateBox(
+            'empty',
+            'Nenhum cupom ainda',
+            canWrite ? 'Crie o primeiro em “Novo cupom”.' : '',
+          )
+    }
+  </section>`;
+  const rerender = () => renderCoupons(root, alive);
+  $('#cp-new')?.addEventListener('click', () => openCouponForm(null, rerender));
+  $$('[data-cp-edit]', root).forEach((b) =>
+    b.addEventListener('click', () =>
+      openCouponForm(
+        items.find((c) => c.id === b.dataset.cpEdit),
+        rerender,
+      ),
+    ),
+  );
+  $$('[data-cp-toggle]', root).forEach((b) =>
+    b.addEventListener('click', async () => {
+      const c = items.find((x) => x.id === b.dataset.cpToggle);
+      const yes = await confirmDialog({
+        title: c.isActive ? 'Desativar cupom?' : 'Ativar cupom?',
+        text: c.isActive
+          ? `${c.code} deixa de valer para novas compras. Pedidos já feitos com ele não mudam.`
+          : `${c.code} volta a valer, dentro da validade e dos limites.`,
+        okLabel: c.isActive ? 'Desativar' : 'Ativar',
+        danger: c.isActive,
+      });
+      if (!yes) return;
+      setBusy(b, true);
+      const res = await api(`/api/v1/admin/coupons/${encodeURIComponent(c.id)}`, {
+        method: 'PATCH',
+        body: { isActive: !c.isActive },
+      });
+      setBusy(b, false);
+      if (!res.ok) return toast(res.error, 'err');
+      toast(c.isActive ? `Cupom ${c.code} desativado.` : `Cupom ${c.code} ativado.`);
+      rerender();
+    }),
+  );
+}
+
+function openCouponForm(coupon, onSaved) {
+  const editing = !!coupon;
+  const c = coupon || { kind: 'PERCENT', maxUsesPerCustomer: 1, isActive: true };
+  const valueInput =
+    c.kind === 'FIXED' ? centsToInput(c.value) : c.value != null ? String(c.value) : '';
+  drawer.open({
+    title: editing ? `Cupom ${c.code}` : 'Novo cupom',
+    subtitle: editing
+      ? 'O código e o tipo não mudam depois de criado.'
+      : 'Vale para clientes com conta, no checkout.',
+    body: `<form id="coupon-form" class="form-grid" novalidate>
+      <label class="field"><span>Código *</span><input class="input mono" name="code" required maxlength="32" autocomplete="off" value="${esc(c.code || '')}" ${editing ? 'readonly' : ''} placeholder="Ex.: BEMVINDA10" /><span class="hint">Letras, números, - ou _ (3 a 32).</span></label>
+      <label class="field"><span>Tipo *</span><select class="select" name="kind" ${editing ? 'disabled' : ''}>
+        <option value="PERCENT" ${c.kind === 'PERCENT' ? 'selected' : ''}>Porcentagem (%)</option>
+        <option value="FIXED" ${c.kind === 'FIXED' ? 'selected' : ''}>Valor fixo (R$)</option>
+      </select></label>
+      <label class="field"><span id="cp-value-label">${c.kind === 'FIXED' ? 'Desconto em R$ *' : 'Desconto em % (1 a 90) *'}</span><input class="input" name="discount" required inputmode="decimal" value="${esc(valueInput)}" /></label>
+      <label class="field"><span>Compra mínima (R$)</span><input class="input" name="minSubtotal" inputmode="decimal" value="${esc(c.minSubtotalCents ? centsToInput(c.minSubtotalCents) : '')}" placeholder="Sem mínimo" /></label>
+      <label class="field"><span>Começa em</span><input class="input" type="datetime-local" name="startsAt" value="${esc(toLocalInput(c.startsAt))}" /><span class="hint">Vazio: vale assim que salvar.</span></label>
+      <label class="field"><span>Termina em</span><input class="input" type="datetime-local" name="endsAt" value="${esc(toLocalInput(c.endsAt))}" /><span class="hint">Vazio: sem data para acabar.</span></label>
+      <label class="field"><span>Limite de usos no total</span><input class="input" name="maxUses" inputmode="numeric" value="${esc(c.maxUses ?? '')}" placeholder="Sem limite" /></label>
+      <label class="field"><span>Usos por cliente</span><input class="input" name="maxUsesPerCustomer" inputmode="numeric" value="${esc(c.maxUsesPerCustomer ?? 1)}" /><span class="hint">0 = sem limite por cliente.</span></label>
+      <label class="field span-2"><span>Descrição interna <span class="hint">(opcional)</span></span><input class="input" name="description" maxlength="140" value="${esc(c.description || '')}" placeholder="Ex.: Campanha de Natal no Instagram" /></label>
+      <p class="hint span-2 muted small">Horários de Brasília. O desconto deixa sempre pelo menos R$ 1,00 a pagar nas peças. Pedidos cancelados liberam o uso do cupom.</p>
+    </form>`,
+    foot: `<button class="btn btn-ghost" type="button" data-close-drawer>Cancelar</button><button class="btn btn-primary" type="submit" form="coupon-form" id="cp-save">${editing ? 'Salvar alterações' : 'Criar cupom'}</button>`,
+  });
+  const form = $('#coupon-form');
+  form.kind.addEventListener('change', () => {
+    $('#cp-value-label').textContent =
+      form.kind.value === 'FIXED' ? 'Desconto em R$ *' : 'Desconto em % (1 a 90) *';
+  });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const kind = editing ? c.kind : form.kind.value;
+    const value =
+      kind === 'FIXED' ? parseMoney(form.discount.value) : Number.parseInt(form.discount.value, 10);
+    if (!value || value < 1) return toast('Informe o valor do desconto.', 'err');
+    const minRaw = form.minSubtotal.value.trim();
+    const minSubtotalCents = minRaw ? parseMoney(minRaw) : 0;
+    if (minSubtotalCents === null) return toast('Compra mínima inválida.', 'err');
+    const body = {
+      value,
+      minSubtotalCents,
+      startsAt: form.startsAt.value || null,
+      endsAt: form.endsAt.value || null,
+      maxUses: form.maxUses.value.trim() || null,
+      maxUsesPerCustomer: form.maxUsesPerCustomer.value.trim() || 0,
+      description: form.description.value.trim(),
+    };
+    if (!editing) {
+      body.code = form.code.value.trim().toUpperCase();
+      body.kind = kind;
+    }
+    const btn = $('#cp-save');
+    setBusy(btn, true);
+    const res = editing
+      ? await api(`/api/v1/admin/coupons/${encodeURIComponent(c.id)}`, { method: 'PATCH', body })
+      : await api('/api/v1/admin/coupons', { method: 'POST', body });
+    setBusy(btn, false);
+    if (!res.ok) return toast(res.error, 'err');
+    drawer.close();
+    toast(
+      editing
+        ? `Cupom ${res.data.coupon.code} atualizado.`
+        : `Cupom ${res.data.coupon.code} criado.`,
+    );
+    onSaved();
+  });
+}
 
 async function renderMercadoPago(root, alive) {
   const res = await api('/api/v1/admin/settings/mercadopago');
@@ -2609,13 +2855,17 @@ function drawMercadoPago(root, d, alive, lastTest) {
   const [srcLabel, srcTone] = MP_SOURCE[d.source] || [d.source, ''];
   const ready = d.encryptionReady;
   const hasPanel = p.accessToken.configured || p.publicKey.configured;
-  const testTone = (r) => (r === 'OK' ? 'ok' : r === 'INCOMPLETE' || r === 'TEMPORARY_FAILURE' ? 'warn' : 'danger');
+  const testTone = (r) =>
+    r === 'OK' ? 'ok' : r === 'INCOMPLETE' || r === 'TEMPORARY_FAILURE' ? 'warn' : 'danger';
   const envList = [
     ['Access Token', d.env.accessToken],
     ['Public Key', d.env.publicKey],
     ['Webhook Secret', d.env.webhookSecret],
   ]
-    .map(([l, ok]) => `<li><div class="grow"><div class="title">${esc(l)}</div></div><span class="badge ${ok ? 'ok' : ''}">${ok ? 'Configurada' : 'Não configurada'}</span></li>`)
+    .map(
+      ([l, ok]) =>
+        `<li><div class="grow"><div class="title">${esc(l)}</div></div><span class="badge ${ok ? 'ok' : ''}">${ok ? 'Configurada' : 'Não configurada'}</span></li>`,
+    )
     .join('');
 
   root.innerHTML = `
@@ -2704,7 +2954,9 @@ function drawMercadoPago(root, d, alive, lastTest) {
         danger: true,
       });
       if (!ok) return;
-      const r = await api(`/api/v1/admin/settings/mercadopago/credentials/${b.dataset.mpRemove}`, { method: 'DELETE' });
+      const r = await api(`/api/v1/admin/settings/mercadopago/credentials/${b.dataset.mpRemove}`, {
+        method: 'DELETE',
+      });
       if (!r.ok) return toast(r.error, 'err');
       toast('Credencial removida.');
       redraw(r.data);

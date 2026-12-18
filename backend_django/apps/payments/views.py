@@ -81,7 +81,7 @@ def _recalculate_amount(order, method):
         if unit is None:
             return None, ("PRICE_UNAVAILABLE", "Selected payment method unavailable for this cart.")
         subtotal += int(unit) * int(it.quantity)
-    return subtotal + int(order.shipping_cents or 0), None
+    return subtotal - int(order.discount_cents or 0) + int(order.shipping_cents or 0), None
 
 
 def release_reservation(order_id, payment_id, movement_key_prefix):

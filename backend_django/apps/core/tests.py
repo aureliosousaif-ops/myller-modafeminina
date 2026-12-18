@@ -14,6 +14,19 @@ from apps.payments.models import Payment
 from apps.cms.models import SiteSetting, HomeBanner, CmsPage
 
 
+
+def _login_customer(client, email='ana@test.com'):
+    """Checkout exige conta: entra com uma cliente de teste no client."""
+    from django.conf import settings as dj_settings
+    from django.utils import timezone as tz
+    from apps.customers.auth import create_customer_session
+    from apps.customers.models import Customer
+    now = tz.now()
+    customer, _ = Customer.objects.get_or_create(email=email, defaults={'full_name': 'Ana', 'is_active': True, 'created_at': now, 'updated_at': now})
+    _session, token = create_customer_session(customer)
+    client.cookies[dj_settings.CUSTOMER_SESSION_COOKIE] = token
+    return customer
+
 class ApiContractTests(TestCase):
     def setUp(self):
         self.client = Client(HTTP_HOST='localhost')
@@ -91,6 +104,7 @@ class ApiContractTests(TestCase):
             'paymentMethodPreference':'PIX',
             'idempotencyKey':'checkout-idem-0001'
         }
+        _login_customer(self.client)
         res = self.client.post('/api/v1/checkout/orders', data=json.dumps(payload), content_type='application/json', HTTP_SEC_FETCH_SITE='same-origin')
         self.assertEqual(res.status_code, 201)
         body = res.json()
@@ -334,6 +348,7 @@ class CustomerAuthTests(TestCase):
             'paymentMethodPreference':'PIX',
             'idempotencyKey':'checkout-auth-reg-0001'
         }
+        _login_customer(self.client)
         res = self.client.post('/api/v1/checkout/orders', data=json.dumps(payload), content_type='application/json', HTTP_SEC_FETCH_SITE='same-origin')
         self.assertEqual(res.status_code, 201)
         # admin login/me still works

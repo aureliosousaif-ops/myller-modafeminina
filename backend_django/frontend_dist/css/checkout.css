@@ -243,3 +243,58 @@ body.checkout-page  {
   font-weight: 700;
   white-space: nowrap;
 }
+
+/* Conta e cupom no checkout */
+.checkout-account {
+  margin: 0 0 12px;
+  font-size: 14px;
+  color: #4b5563;
+}
+.checkout-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: #285c80;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.checkout-form input[readonly] {
+  background: #f3f4f6;
+  color: #4b5563;
+}
+.checkout-coupon {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+.checkout-coupon__field {
+  flex: 1;
+  min-width: 0;
+}
+.checkout-coupon .btn {
+  min-height: 44px;
+}
+.checkout-coupon__status {
+  min-height: 20px;
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: #4b5563;
+}
+.checkout-coupon__status.is-ok {
+  color: #1f5f37;
+  font-weight: 600;
+}
+.checkout-coupon__status.is-error {
+  color: #8b1e1e;
+}
+.checkout-totals p {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 6px 0;
+}
+.checkout-totals .is-discount {
+  color: #1f5f37;
+  font-weight: 600;
+}

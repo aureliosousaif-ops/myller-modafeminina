@@ -11,7 +11,9 @@ from apps.accounts.authentication import AdminSessionAuthentication
 from apps.accounts.permissions import IsAdminAuthenticated
 from apps.core.security import is_trusted_origin
 from apps.catalog.models import Product, ProductVariant
-from .models import Order, OrderItem, PaymentStatus
+from .models import Order, OrderItem, PaymentStatus, CouponRedemption
+from . import coupons
+from apps.customers.auth import CustomerSessionAuthentication
 
 
 def _deny(request):
@@ -162,14 +164,87 @@ def _ensure_origin(request):
     return None
 
 
+class _ItemError(Exception):
+    def __init__(self, response):
+        self.response = response
+
+
+def _resolve_items(items):
+    """Confere itens, estoque e preço PIX. Devolve (subtotal, linhas) ou levanta _ItemError."""
+    from apps.inventory.models import Inventory
+    if not isinstance(items, list) or not items or len(items) > 50:
+        raise _ItemError(Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Itens inválidos."}}, status=400))
+    subtotal=0; order_items=[]
+    for it in items:
+        if not isinstance(it, dict):
+            raise _ItemError(Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Item inválido."}}, status=400))
+        ek=str(it.get('externalKey') or '').strip(); size_label=str(it.get('size') or '').strip()
+        try:
+            qty=int(it.get('quantity') or 0)
+        except (TypeError, ValueError):
+            qty=0
+        if not ek or not size_label or qty<=0 or qty>20:
+            raise _ItemError(Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Item inválido."}}, status=400))
+        product=Product.objects.filter(external_key=ek, is_active=True).first()
+        if not product: raise _ItemError(Response({"success":False,"error":{"code":"INVALID_ITEM","message":f"Produto inválido: {ek}"}}, status=400))
+        variant=ProductVariant.objects.select_related('size').filter(product=product, is_active=True, size__label=size_label).first()
+        if not variant: raise _ItemError(Response({"success":False,"error":{"code":"INVALID_ITEM","message":f"Variante inválida: {ek}/{size_label}"}}, status=400))
+        inv=Inventory.objects.filter(variant=variant).first()
+        available = ((inv.quantity_on_hand - inv.quantity_reserved) if inv else 0)
+        if available < qty:
+            raise _ItemError(Response({"success":False,"error":{"code":"OUT_OF_STOCK","message":f"Sem estoque para {product.name} ({size_label})."}}, status=409))
+        unit = product.price_pix_cents
+        if unit is None:
+            raise _ItemError(Response({"success":False,"error":{"code":"PRICE_UNAVAILABLE","message":"Preço indisponível para método selecionado."}}, status=400))
+        subtotal += unit*qty
+        order_items.append((product,variant,unit,qty,size_label))
+    return subtotal, order_items
+
+
+def _login_required():
+    return Response({"success":False,"error":{"code":"LOGIN_REQUIRED","message":"Entre ou crie sua conta para finalizar a compra."}}, status=401)
+
+
+def _auth_customer(request):
+    return getattr(getattr(request, "user", None), "customer", None)
+
+
 @api_view(["POST"])
-@authentication_classes([])
+@authentication_classes([CustomerSessionAuthentication])
+@permission_classes([AllowAny])
+def checkout_coupon(request):
+    """Prévia do desconto de um cupom para o carrinho da cliente logada."""
+    denied=_ensure_origin(request)
+    if denied: return denied
+    account=_auth_customer(request)
+    if account is None: return _login_required()
+    data=request.data if isinstance(request.data,dict) else {}
+    try:
+        subtotal, _lines = _resolve_items(data.get('items'))
+    except _ItemError as e:
+        return e.response
+    try:
+        coupon, discount = coupons.evaluate(data.get('code'), subtotal, account)
+    except coupons.CouponError as e:
+        return Response({"success":False,"error":{"code":e.code,"message":e.message}}, status=e.status)
+    return Response({"success":True,"data":{"code":coupon.code,"discountCents":discount,"subtotalCents":subtotal,"description":coupon.description}})
+
+
+@api_view(["POST"])
+@authentication_classes([CustomerSessionAuthentication])
 @permission_classes([AllowAny])
 def checkout_orders(request):
     denied=_ensure_origin(request)
     if denied: return denied
+    account=_auth_customer(request)
+    if account is None: return _login_required()
     data=request.data if isinstance(request.data,dict) else {}
-    customer=(data.get('customer') or {})
+    customer=dict(data.get('customer') or {})
+    # Nome e e-mail vêm da conta; o telefone e o destinatário podem vir do formulário.
+    customer['email']=account.email
+    customer['fullName']=(str(customer.get('fullName') or '').strip() or account.full_name)
+    customer['phone']=(str(customer.get('phone') or '').strip() or (account.phone or ''))
+    coupon_code=coupons.normalize_code(data.get('couponCode'))
     shipping=(data.get('shippingAddress') or {})
     items=data.get('items') or []
     idempotency_key=(data.get('idempotencyKey') or '').strip()
@@ -188,7 +263,7 @@ def checkout_orders(request):
     existing=Order.objects.filter(idempotency_key=idempotency_key).prefetch_related('items').first()
     if existing:
         # simplified compatibility check
-        if existing.items.count() != len(items):
+        if existing.customer_id != account.id or existing.items.count() != len(items):
             return Response({"success":False,"error":{"code":"IDEMPOTENCY_CONFLICT","message":"Idempotency key reused with different payload."}}, status=409)
         return Response({"success":True,"data":{"order":_public_order(existing),"idempotent":True,"nextStep":"AWAITING_SHIPPING_QUOTE","message":"Pedido já existia para esta idempotencyKey."}}, status=200)
     # resolve products/variants
@@ -196,31 +271,23 @@ def checkout_orders(request):
     now=timezone.now()
     try:
         with transaction.atomic():
-            subtotal=0; order_items=[]
-            for it in items:
-                ek=(it.get('externalKey') or '').strip(); size_label=str(it.get('size') or '').strip(); qty=int(it.get('quantity') or 0)
-                if not ek or not size_label or qty<=0 or qty>20:
-                    return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Item inválido."}}, status=400)
-                product=Product.objects.filter(external_key=ek, is_active=True).first()
-                if not product: return Response({"success":False,"error":{"code":"INVALID_ITEM","message":f"Produto inválido: {ek}"}}, status=400)
-                variant=ProductVariant.objects.select_related('size').filter(product=product, is_active=True, size__label=size_label).first()
-                if not variant: return Response({"success":False,"error":{"code":"INVALID_ITEM","message":f"Variante inválida: {ek}/{size_label}"}}, status=400)
-                # check stock availability (no reservation)
-                from apps.inventory.models import Inventory
-                inv=Inventory.objects.filter(variant=variant).first()
-                available = ((inv.quantity_on_hand - inv.quantity_reserved) if inv else 0)
-                if available < qty:
-                    return Response({"success":False,"error":{"code":"OUT_OF_STOCK","message":f"Sem estoque para {product.name} ({size_label})."}}, status=409)
-                unit = product.price_pix_cents
-                if unit is None:
-                    return Response({"success":False,"error":{"code":"PRICE_UNAVAILABLE","message":"Preço indisponível para método selecionado."}}, status=400)
-                subtotal += unit*qty
-                order_items.append((product,variant,unit,qty,size_label))
+            try:
+                subtotal, order_items = _resolve_items(items)
+            except _ItemError as e:
+                return e.response
+            coupon=None; discount=0
+            if coupon_code:
+                try:
+                    coupon, discount = coupons.evaluate(coupon_code, subtotal, account, lock=True)
+                except coupons.CouponError as e:
+                    return Response({"success":False,"error":{"code":e.code,"message":e.message}}, status=e.status)
             code = _new_order_code()
-            order=Order.objects.create(code=code, customer=None, status='AWAITING_SHIPPING', channel='WEB', currency='BRL', subtotal_cents=subtotal, discount_cents=0, shipping_cents=None, total_cents=None, payment_method='PIX', payment_status='PENDING', customer_note=None, admin_note=None, idempotency_key=idempotency_key,
+            order=Order.objects.create(code=code, customer=account, status='AWAITING_SHIPPING', channel='WEB', currency='BRL', subtotal_cents=subtotal, discount_cents=discount, shipping_cents=None, total_cents=None, payment_method='PIX', payment_status='PENDING', customer_note=None, admin_note=None, idempotency_key=idempotency_key,
                                        shipping_recipient_name=customer.get('fullName'), shipping_phone=customer.get('phone'), shipping_cep=shipping.get('cep'), shipping_street=shipping.get('street'), shipping_number=shipping.get('number'), shipping_complement=shipping.get('complement'), shipping_district=shipping.get('district'), shipping_city=shipping.get('city'), shipping_state=str(shipping.get('state')).upper(), shipping_country='BR', created_at=now, updated_at=now)
             for product,variant,unit,qty,size_label in order_items:
                 OrderItem.objects.create(order=order, product=product, variant=variant, product_name_snapshot=product.name, sku_snapshot=None, size_snapshot=size_label, color_snapshot=None, unit_price_cents=unit, quantity=qty, line_total_cents=unit*qty, created_at=now, updated_at=now)
+            if coupon is not None:
+                CouponRedemption.objects.create(coupon=coupon, order=order, customer=account, code_snapshot=coupon.code, discount_cents=discount, created_at=now)
     except IntegrityError:
         # Corrida na mesma idempotencyKey (MySQL: "Duplicate entry"; SQLite: "UNIQUE constraint").
         existing=Order.objects.filter(idempotency_key=idempotency_key).first()
@@ -236,7 +303,7 @@ def _new_order_code():
 
 
 def _public_order(o):
-    return {"id":str(o.id),"code":o.code,"status":o.status,"paymentStatus":o.payment_status,"shippingCents":o.shipping_cents,"totalCents":o.total_cents,"subtotalCents":o.subtotal_cents,"currency":o.currency,"paymentMethod":o.payment_method,"createdAt":o.created_at.isoformat() if o.created_at else None}
+    return {"id":str(o.id),"code":o.code,"status":o.status,"paymentStatus":o.payment_status,"shippingCents":o.shipping_cents,"totalCents":o.total_cents,"subtotalCents":o.subtotal_cents,"discountCents":o.discount_cents,"currency":o.currency,"paymentMethod":o.payment_method,"createdAt":o.created_at.isoformat() if o.created_at else None}
 
 
 @api_view(["GET"])
@@ -263,8 +330,9 @@ def checkout_payment_options(request, order_id):
         if not p: pix_sub += it.line_total_cents; continue
         pix_sub += (p.price_pix_cents or 0) * it.quantity
     shipping=o.shipping_cents
-    return Response({"success":True,"data":{"currency":o.currency,"shippingCents":shipping,"options":{
-        "pix":{"available":True,"subtotalCents":pix_sub,"totalCents":pix_sub+shipping},
+    discount=int(o.discount_cents or 0)
+    return Response({"success":True,"data":{"currency":o.currency,"shippingCents":shipping,"discountCents":discount,"options":{
+        "pix":{"available":True,"subtotalCents":pix_sub,"totalCents":pix_sub-discount+shipping},
         # Novas compras somente por PIX; o histórico de pagamentos com cartão continua no banco.
         "card": {"available":False,"reason":"Novas compras aceitam somente PIX."}
     }}})

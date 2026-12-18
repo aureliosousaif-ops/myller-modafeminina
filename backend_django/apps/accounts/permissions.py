@@ -20,6 +20,8 @@ ROLE_PERMISSIONS = {
     "categories:write": ["ADMIN", "MANAGER"],
     "payments:read": ["ADMIN", "MANAGER", "OPERATOR"],
     # Textos do site (CMS): gerente prepara rascunho; só ADMIN (proprietária) publica.
+    "coupons:read": ["ADMIN", "MANAGER"],
+    "coupons:write": ["ADMIN", "MANAGER"],
     "content:read": ["ADMIN", "MANAGER"],
     "content:write": ["ADMIN", "MANAGER"],
     "content:publish": ["ADMIN"],

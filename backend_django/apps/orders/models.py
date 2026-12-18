@@ -107,3 +107,52 @@ class OrderItem(models.Model):
         constraints = [
             models.CheckConstraint(condition=models.Q(quantity__gt=0), name="chk_order_items_quantity"),
         ]
+
+
+class CouponKind(models.TextChoices):
+    PERCENT = "PERCENT", "PERCENT"
+    FIXED = "FIXED", "FIXED"
+
+
+class Coupon(models.Model):
+    """Cupom de desconto sobre o subtotal das peças (não sobre o frete)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    code = models.CharField(max_length=32, unique=True)
+    kind = models.CharField(max_length=16, choices=CouponKind.choices)
+    # PERCENT: 1 a 90 (%). FIXED: valor em centavos.
+    value = models.IntegerField()
+    min_subtotal_cents = models.IntegerField(default=0)
+    starts_at = models.DateTimeField(null=True, blank=True)
+    ends_at = models.DateTimeField(null=True, blank=True)
+    max_uses = models.IntegerField(null=True, blank=True)
+    max_uses_per_customer = models.IntegerField(default=1)
+    is_active = models.BooleanField(default=True)
+    description = models.CharField(max_length=140, blank=True, default="")
+    created_by = models.CharField(max_length=191, blank=True, default="")
+    created_at = models.DateTimeField()
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        managed = True
+        db_table = "coupons"
+        constraints = [
+            models.CheckConstraint(condition=models.Q(value__gt=0), name="chk_coupons_value_positive"),
+        ]
+
+
+class CouponRedemption(models.Model):
+    """Uso de um cupom por um pedido. Pedidos cancelados não contam no limite."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    coupon = models.ForeignKey(Coupon, db_column="coupon_id", on_delete=models.PROTECT, related_name="redemptions")
+    order = models.OneToOneField(Order, db_column="order_id", on_delete=models.CASCADE, related_name="coupon_redemption")
+    customer = models.ForeignKey(Customer, db_column="customer_id", null=True, blank=True, on_delete=models.SET_NULL, related_name="coupon_redemptions")
+    code_snapshot = models.CharField(max_length=32)
+    discount_cents = models.IntegerField()
+    created_at = models.DateTimeField()
+
+    class Meta:
+        managed = True
+        db_table = "coupon_redemptions"
+        indexes = [models.Index(fields=["coupon", "customer"], name="idx_coupon_red_cust")]

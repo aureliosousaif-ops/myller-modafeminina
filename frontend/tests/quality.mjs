@@ -326,6 +326,25 @@ assert.equal(model.count(), 0, 'remoção deve limpar o estado da sacola');
   assert.match(main, /PAGE_SIZE = 12/, 'vitrine mostra 12 peças por vez');
 }
 
+{
+  // Conta da cliente: mesmo visual do login do painel e checkout só com login.
+  const login = await readFile('conta/login/index.html', 'utf8');
+  const register = await readFile('conta/cadastro/index.html', 'utf8');
+  const account = await readFile('js/pages/account.js', 'utf8');
+  const checkoutJs = await readFile('js/pages/checkout.js', 'utf8');
+  const checkoutHtml = await readFile('checkout/index.html', 'utf8');
+  for (const [name, page] of [['login', login], ['cadastro', register]]) {
+    assert.match(page, /href="\/css\/auth\.css"/, `${name} usa o visual do painel`);
+    assert.match(page, /class="login-card"/, `${name} no cartão de login`);
+    assert.match(page, /role="alert"/, `${name} anuncia erros`);
+  }
+  assert.match(account, /raw\.startsWith\('\/\/'\)/, 'next não aceita outro site');
+  assert.match(checkoutJs, /\/conta\/login\/\?next=/, 'checkout manda para o login');
+  assert.match(checkoutJs, /await requireAccount\(\)/, 'checkout confere a conta antes de tudo');
+  assert.match(checkoutJs, /\/api\/v1\/checkout\/coupon/, 'checkout confere cupom no servidor');
+  assert.match(checkoutHtml, /id="coupon-code"/, 'campo de cupom no checkout');
+}
+
 const audit = spawnSync(process.execPath, ['scripts/audit-source.mjs', 'index.html'], {
   encoding: 'utf8',
 });
