@@ -262,7 +262,7 @@ def melhorenvio_oauth_callback(request):
             me_api.exchange_code(code, saved.get("name") or "")
         except me_api.ProviderError:
             ok = False
-    return HttpResponseRedirect("/admin/#/deliveries?melhorenvio=" + ("conectado" if ok else "erro"))
+    return HttpResponseRedirect("/admin/#/shipping-settings?melhorenvio=" + ("conectado" if ok else "erro"))
 
 
 @csrf_exempt
@@ -347,3 +347,207 @@ def admin_shipment_tracking_sync(request, order_id):
         return _err(e.code, e.message, e.status)
     o = Order.objects.select_related("customer").get(id=order_id)
     return Response({"success": True, "data": {"changed": changed, "order": _delivery_row(o), "delivery": dlv.delivery_payload(o, admin=True)}})
+
+
+# ---------------------------------------------------------------------------
+# Entregas › Configurações (somente ADMIN). Segredos nunca voltam ao navegador.
+# ---------------------------------------------------------------------------
+from . import config as ship_config  # noqa: E402
+
+STORE_KEYS = {
+    "originCep": "origin_cep", "senderName": "sender_name", "senderPhone": "sender_phone", "senderEmail": "sender_email",
+    "senderDocument": "sender_document", "senderCompanyDocument": "sender_company_document",
+    "senderStateRegister": "sender_state_register", "senderAddress": "sender_address", "senderNumber": "sender_number",
+    "senderComplement": "sender_complement", "senderDistrict": "sender_district", "senderCity": "sender_city",
+    "senderState": "sender_state", "packageWeightGrams": "package_weight_grams", "packageLengthCm": "package_length_cm",
+    "packageWidthCm": "package_width_cm", "packageHeightCm": "package_height_cm",
+    "declaredValueMode": "declared_value_mode", "declaredValueCents": "declared_value_cents",
+}
+INTEGRATION_KEYS = {
+    ship_config.MELHOR_ENVIO: {"environment": "environment", "clientId": "client_id", "redirectUri": "redirect_uri", "userAgent": "user_agent"},
+    ship_config.CORREIOS: {"environment": "environment", "username": "username", "postcard": "postcard", "contract": "contract", "dr": "dr", "services": "services"},
+}
+SCOPE_PATHS = {"melhorenvio": ship_config.MELHOR_ENVIO, "correios": ship_config.CORREIOS}
+TEST_THROTTLE_KEY = "shipping:settings:test:{scope}"
+
+
+def _env_values(scope, keys):
+    """Valores não secretos vindos das variáveis de ambiente (para o painel mostrar a origem)."""
+    import os
+
+    out = {}
+    for camel, field in keys.items():
+        name = ship_config.BY_FIELD.get((scope, field))
+        if name and (os.environ.get(name) or "").strip():
+            out[camel] = os.environ[name].strip()
+    return out
+
+
+def _row_meta(entry_row):
+    if not entry_row:
+        return {"updatedAt": None, "updatedBy": None, "lastCheckAt": None, "lastCheckOk": None, "lastCheckMessage": ""}
+    return {
+        "updatedAt": entry_row.updated_at.isoformat() if entry_row.updated_at else None,
+        "updatedBy": entry_row.updated_by_name or None,
+        "lastCheckAt": entry_row.last_check_at.isoformat() if entry_row.last_check_at else None,
+        "lastCheckOk": entry_row.last_check_ok,
+        "lastCheckMessage": entry_row.last_check_message or "",
+    }
+
+
+def _secret_state(scope, field):
+    name = ship_config.BY_FIELD[(scope, field)]
+    panel = ship_config._panel_value(scope, field)
+    src = ship_config.source(name)
+    return {"set": bool(src), "source": src, "hint": ship_config.secret_hint(panel) if src == "panel" else ("••••" if src else None)}
+
+
+def _settings_payload():
+    from apps.payments import provider_settings as crypto
+
+    from .models import ShippingSetting
+
+    rows = {r.scope: r for r in ShippingSetting.objects.all()}
+    store_row = rows.get(ship_config.STORE)
+    store_values = dict(store_row.values or {}) if store_row else {}
+    store = {
+        "values": {camel: store_values.get(field) for camel, field in STORE_KEYS.items()},
+        "envValues": _env_values(ship_config.STORE, STORE_KEYS),
+        "declaredModes": ship_config.DECLARED_MODES,
+        **_row_meta(store_row),
+    }
+
+    def integration(scope, module, extra):
+        row = rows.get(scope)
+        values = dict(row.values or {}) if row else {}
+        missing = module.missing_settings()
+        enabled = row.enabled if row else True
+        return {
+            "enabled": enabled,
+            "configured": not missing,
+            "active": enabled and not missing,
+            "environment": module.environment(),
+            "values": {camel: values.get(field) for camel, field in INTEGRATION_KEYS[scope].items()},
+            "envValues": _env_values(scope, INTEGRATION_KEYS[scope]),
+            "secrets": {camel: _secret_state(scope, field) for camel, field in ship_config.SECRET_FIELDS[scope].items()},
+            "missing": [ship_config.label(n) for n in missing],
+            **_row_meta(row),
+            **extra,
+        }
+
+    fixed = me_api.env("MELHORENVIO_ACCESS_TOKEN")
+    token = me_api._stored_token() if not fixed else None
+    me = integration(ship_config.MELHOR_ENVIO, me_api, {
+        "missingForLabels": [ship_config.label(n) for n in me_api.missing_settings(for_labels=True) if n not in me_api.missing_settings()],
+        "connected": me_api.is_connected(),
+        "connectionMode": "env_token" if fixed else ("oauth" if token else None),
+        "tokenExpiresAt": token.expires_at.isoformat() if token and token.expires_at else None,
+    })
+    co = integration(ship_config.CORREIOS, correios_api, {})
+    return {"store": store, "melhorEnvio": me, "correios": co, "encryptionReady": crypto.encryption_ready()}
+
+
+def _settings_guard(request, write):
+    if write:
+        denied = _deny(request)
+        if denied:
+            return denied
+    if not _perm(request, "shipping:integrations"):
+        return _forbidden("shipping:integrations")
+    return None
+
+
+def _no_store(response):
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+@api_view(["GET"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_shipping_settings(request):
+    blocked = _settings_guard(request, write=False)
+    if blocked:
+        return blocked
+    return _no_store(Response({"success": True, "data": _settings_payload()}))
+
+
+@api_view(["PUT"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_shipping_settings_store(request):
+    blocked = _settings_guard(request, write=True)
+    if blocked:
+        return blocked
+    data = request.data if isinstance(request.data, dict) else {}
+    try:
+        ship_config.save_store(data, getattr(request.user, "name", ""))
+    except ship_config.SettingsError as e:
+        return Response({"success": False, "error": {"code": "INVALID_SETTING", "field": e.field, "message": e.message}}, status=400)
+    return _no_store(Response({"success": True, "data": _settings_payload()}))
+
+
+@api_view(["PUT"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_shipping_settings_integration(request, provider):
+    blocked = _settings_guard(request, write=True)
+    if blocked:
+        return blocked
+    scope = SCOPE_PATHS.get(provider)
+    if not scope:
+        return _err("NOT_FOUND", "Integração desconhecida.", 404)
+    data = request.data if isinstance(request.data, dict) else {}
+    try:
+        ship_config.save_integration(scope, data, getattr(request.user, "name", ""))
+    except ship_config.SettingsError as e:
+        return Response({"success": False, "error": {"code": "INVALID_SETTING", "field": e.field, "message": e.message}}, status=400)
+    return _no_store(Response({"success": True, "data": _settings_payload()}))
+
+
+def _sample_items():
+    pkg = ship_config.default_package() or {"weight_grams": 300, "length_cm": 20, "width_cm": 15, "height_cm": 5}
+    return [{"id": "teste-conexao", "name": "Teste", "size": "U", "unit_cents": 10000, "quantity": 1, **pkg}]
+
+
+def _run_test(scope):
+    """Cota um pacote de exemplo do CEP de origem para ele mesmo. Não compra nada."""
+    from .providers.base import NotConfigured, ProviderError, Unauthorized
+
+    module = me_api if scope == ship_config.MELHOR_ENVIO else correios_api
+    name = "Melhor Envio" if module is me_api else "Correios"
+    missing = module.missing_settings()
+    if missing:
+        return False, "Configuração incompleta. Falta: " + ", ".join(ship_config.label(n) for n in missing) + "."
+    try:
+        if module is correios_api:
+            correios_api._token(force=True)
+        options = module.quote(cep_lookup.normalize_cep(ship_config.get("STORE_ORIGIN_CEP")), _sample_items())
+    except Unauthorized:
+        return False, f"Credencial recusada pelo {name}. Confira os dados de acesso e o ambiente escolhido."
+    except NotConfigured as e:
+        return False, e.message
+    except ProviderError as e:
+        detail = f" Detalhe: {e.detail}" if e.detail else ""
+        return False, f"{e.message}{detail}"
+    if not options:
+        hint = " Confira os serviços e se as APIs Preço e Prazo estão liberadas no contrato." if module is correios_api else ""
+        return False, f"Acesso aceito, mas nenhum serviço devolveu preço e prazo.{hint}"
+    return True, f"Conexão validada: {len(options)} serviço(s) cotado(s) para um pacote de exemplo."
+
+
+@api_view(["POST"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_shipping_settings_test(request, provider):
+    blocked = _settings_guard(request, write=True)
+    if blocked:
+        return blocked
+    scope = SCOPE_PATHS.get(provider)
+    if not scope:
+        return _err("NOT_FOUND", "Integração desconhecida.", 404)
+    if not cache.add(TEST_THROTTLE_KEY.format(scope=scope), 1, timeout=15):
+        return _err("RATE_LIMITED", "Aguarde alguns segundos antes de testar de novo.", 429)
+    ok, message = _run_test(scope)
+    ship_config.record_check(scope, ok, message)
+    return _no_store(Response({"success": True, "data": {"ok": ok, "message": ship_config.scrub(message), "settings": _settings_payload()}}))

@@ -202,6 +202,18 @@ def quote(to_cep, items):
     """items: [{id, weight_grams, length_cm, width_cm, height_cm, unit_cents, quantity}]."""
     if not is_configured():
         raise NotConfigured("Melhor Envio não configurado.")
+    from apps.shipping import config
+
+    mode, fixed = config.declared_value()
+    units = sum(int(it["quantity"]) for it in items) or 1
+
+    def insured(it):
+        if mode == "NONE":
+            return 0
+        if mode == "FIXED":
+            return round(fixed / units / 100, 2)
+        return round(it["unit_cents"] / 100, 2)
+
     body = {
         "from": {"postal_code": origin_cep()},
         "to": {"postal_code": to_cep},
@@ -212,7 +224,7 @@ def quote(to_cep, items):
                 "height": int(it["height_cm"]),
                 "length": int(it["length_cm"]),
                 "weight": round(it["weight_grams"] / 1000, 3),
-                "insurance_value": round(it["unit_cents"] / 100, 2),
+                "insurance_value": insured(it),
                 "quantity": int(it["quantity"]),
             }
             for it in items

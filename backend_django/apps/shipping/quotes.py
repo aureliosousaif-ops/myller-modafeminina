@@ -39,17 +39,22 @@ def items_hash(order_items):
 
 def package_items(order_items):
     """Itens com medidas do banco. Levanta QuoteError se alguma peça não tiver peso e medidas."""
+    from . import config
+
     rows, missing = [], []
+    fallback = config.default_package()
     for product, _variant, unit, qty, size in order_items:
         dims = (product.weight_grams, product.length_cm, product.width_cm, product.height_cm)
-        if not all(dims):
+        if all(dims):
+            measures = dict(zip(("weight_grams", "length_cm", "width_cm", "height_cm"), dims))
+        elif fallback:  # embalagem padrão configurada no painel
+            measures = dict(fallback)
+        else:
             missing.append(product.name)
             continue
         rows.append({
             "id": f"{product.external_key}:{size}"[:60], "name": product.name[:120], "size": size,
-            "weight_grams": product.weight_grams, "length_cm": product.length_cm,
-            "width_cm": product.width_cm, "height_cm": product.height_cm,
-            "unit_cents": unit, "quantity": qty,
+            **measures, "unit_cents": unit, "quantity": qty,
         })
     if missing:
         raise QuoteError("MISSING_MEASURES", "Algumas peças ainda não têm peso e medidas cadastrados. A loja calcula o frete para você.", 409)
@@ -119,9 +124,12 @@ def _run(provider, to_cep, items, worker=False):
 
 
 def quote_for(customer, to_cep, order_items):
+    from . import config
+
+    config.snapshot()  # carrega as configurações antes das consultas em paralelo
     items = package_items(order_items)
-    active = [p for p, m in PROVIDERS.items() if m.is_configured()]
-    providers = {p: "not_configured" for p in PROVIDERS}
+    active = [p for p, m in PROVIDERS.items() if config.enabled(p) and m.is_configured()]
+    providers = {p: ("not_configured" if config.enabled(p) else "disabled") for p in PROVIDERS}
     options = []
     if len(active) == 1:
         results = [_run(active[0], to_cep, items)]

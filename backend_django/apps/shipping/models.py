@@ -75,3 +75,25 @@ class IntegrationToken(models.Model):
     class Meta:
         managed = True
         db_table = "shipping_integration_tokens"
+
+
+class ShippingSetting(models.Model):
+    """Configurações de frete feitas pelo painel: uma linha para a loja e uma por integração.
+
+    `values` guarda só dados não secretos; `secrets_enc` guarda credenciais cifradas (Fernet,
+    MYLLER_SETTINGS_ENCRYPTION_KEY), que nunca voltam ao navegador.
+    """
+
+    scope = models.CharField(primary_key=True, max_length=20)  # STORE | MELHOR_ENVIO | CORREIOS
+    enabled = models.BooleanField(default=True)
+    values = models.JSONField(default=dict, blank=True)
+    secrets_enc = models.JSONField(default=dict, blank=True)
+    last_check_at = models.DateTimeField(null=True, blank=True)
+    last_check_ok = models.BooleanField(null=True, blank=True)
+    last_check_message = models.CharField(max_length=300, blank=True, default="")
+    updated_by_name = models.CharField(max_length=120, blank=True, default="")
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        managed = True
+        db_table = "shipping_settings"

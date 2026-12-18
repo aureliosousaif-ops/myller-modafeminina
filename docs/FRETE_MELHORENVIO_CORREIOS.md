@@ -79,3 +79,16 @@ Correios:
 4. Correios: pedir a liberação das APIs Preço/Prazo/Rastro no contrato, gerar o código de acesso no CWS e testar em homologação.
 5. Agendar `python manage.py sync_shipments` (ex.: a cada 2 horas), se a hospedagem permitir tarefas agendadas.
 6. Aplicar as migrações no deploy autorizado.
+
+## Central de configurações (Painel › Configurações de frete)
+
+Só ADMIN (`shipping:integrations`). Tudo o que antes exigia variável de ambiente pode ser salvo no painel:
+- Loja e expedição: CEP de origem, remetente (endereço, CNPJ/CPF, contato), embalagem padrão (usada quando a peça não tem peso e medidas) e valor declarado (valor das peças, valor fixo por envio ou não declarar).
+- Melhor Envio e Correios: ligar/desligar nas cotações, ambiente, dados de acesso, botão "Testar conexão" (cota um pacote de exemplo do CEP de origem para ele mesmo; não compra nada) com data e resultado da última verificação.
+
+Regras:
+- Valor salvo no painel vale mais que a variável de ambiente; campo vazio no painel volta a usar a variável.
+- Credenciais (client secret, token fixo, código de acesso dos Correios) ficam cifradas no banco com `MYLLER_SETTINGS_ENCRYPTION_KEY`, a mesma chave da central do Mercado Pago. Sem essa chave o painel recusa credenciais e elas continuam só nas variáveis. A chave de criptografia em si continua sendo variável de ambiente: é o que protege os segredos guardados no banco.
+- O navegador nunca recebe credenciais: só "salvo no painel" / "variável do servidor" e os 4 últimos caracteres de tokens longos.
+- Endpoints: `GET /api/v1/admin/shipping/settings`, `PUT .../settings/store`, `PUT .../settings/integrations/{melhorenvio|correios}`, `POST .../settings/integrations/{melhorenvio|correios}/test` (1 teste a cada 15 s).
+- Migração: `shipping.0002_shipping_settings` (tabela `shipping_settings`, só acrescenta).

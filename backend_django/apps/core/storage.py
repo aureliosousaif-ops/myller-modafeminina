@@ -32,9 +32,9 @@ def get_product_image_storage():
 class LocalProductImageStorage:
     """Local disk storage for development or persistent mounted volume."""
 
-    def save(self, *, content: bytes, content_type: str, filename: str) -> StoredFile:
+    def save(self, *, content: bytes, content_type: str, filename: str, stable_name: str | None = None) -> StoredFile:
         ext = _ext_for(content_type, filename)
-        name = f"{uuid.uuid4().hex}{ext}"
+        name = f"{stable_name or uuid.uuid4().hex}{ext}"
         out_dir = getattr(settings, 'PRODUCT_IMAGE_LOCAL_DIR', None) or os.path.join(settings.BASE_DIR, 'uploads', 'product-images')
         os.makedirs(out_dir, exist_ok=True)
         path = os.path.join(out_dir, name)
@@ -84,11 +84,12 @@ class S3ProductImageStorage:
             params['aws_secret_access_key'] = self.secret_key
         return boto3.client('s3', **params)
 
-    def save(self, *, content: bytes, content_type: str, filename: str) -> StoredFile:
+    def save(self, *, content: bytes, content_type: str, filename: str, stable_name: str | None = None) -> StoredFile:
         if not self.bucket:
             raise RuntimeError('PRODUCT_IMAGE_S3_BUCKET must be configured for S3 storage backend.')
         ext = _ext_for(content_type, filename)
-        key = f"{self.prefix}/{uuid.uuid4().hex}{ext}" if self.prefix else f"{uuid.uuid4().hex}{ext}"
+        name = f"{stable_name or uuid.uuid4().hex}{ext}"
+        key = f"{self.prefix}/{name}" if self.prefix else name
         self._client().put_object(Bucket=self.bucket, Key=key, Body=content, ContentType=content_type)
         if self.public_base:
             url = f"{self.public_base}/{key}"
@@ -108,7 +109,27 @@ class S3ProductImageStorage:
 
 
 class CubeBlobError(RuntimeError):
-    """Falha no Blob da Cube. A mensagem nunca contém a chave nem cabeçalhos."""
+    """Falha no Blob da Cube. A mensagem nunca contém a chave nem cabeçalhos.
+
+    `code` e `required_scope` vêm do corpo de erro documentado pela Cube
+    (ex.: 403 insufficient_scope com requiredScope "blob:write").
+    """
+
+    def __init__(self, message, *, status=None, code='', required_scope='', retry_after=None):
+        super().__init__(message)
+        self.status = status
+        self.code = code or ''
+        self.required_scope = required_scope or ''
+        self.retry_after = retry_after
+
+
+TRANSIENT_STATUS = {429, 502, 503, 504}
+
+
+def _sleep(seconds):
+    import time
+
+    time.sleep(seconds)
 
 
 class CubeBlobProductImageStorage:
@@ -128,7 +149,22 @@ class CubeBlobProductImageStorage:
         self.timeout = float(getattr(settings, 'CUBE_BLOB_TIMEOUT_SECONDS', 20) or 20)
 
     # -- HTTP -------------------------------------------------------------
-    def _request(self, method: str, url: str, *, body: bytes | None = None, headers: dict | None = None, auth: bool = True):
+    def _request(self, method: str, url: str, *, body: bytes | None = None, headers: dict | None = None, auth: bool = True,
+                 retry_network: bool = True):
+        """Uma nova tentativa em falha passageira (429/5xx documentados ou queda de rede).
+
+        `retry_network=False` para a criação do arquivo: sem resposta não dá para saber se ele foi criado.
+        """
+        try:
+            return self._request_once(method, url, body=body, headers=headers, auth=auth)
+        except CubeBlobError as e:
+            transient = e.status in TRANSIENT_STATUS or (e.status is None and e.code == 'network' and retry_network)
+            if not transient:
+                raise
+            _sleep(min(float(e.retry_after or 1), 3.0))
+        return self._request_once(method, url, body=body, headers=headers, auth=auth)
+
+    def _request_once(self, method, url, *, body=None, headers=None, auth=True):
         import json
         import urllib.error
         import urllib.request
@@ -136,21 +172,29 @@ class CubeBlobProductImageStorage:
         hdrs = dict(headers or {})
         if auth:
             if not self.api_key:
-                raise CubeBlobError('Chave do Blob não configurada (MYLLER_BLOB_API_KEY).')
+                raise CubeBlobError('Chave do Blob não configurada (MYLLER_BLOB_API_KEY).', code='missing_key')
             hdrs['Authorization'] = f'Bearer {self.api_key}'
         req = urllib.request.Request(url, data=body, method=method, headers=hdrs)
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 status, raw = resp.status, resp.read()
         except urllib.error.HTTPError as e:
-            code = ''
+            code, scope, retry_after = '', '', None
             try:
-                code = str(json.loads(e.read() or b'{}').get('code') or '')
+                payload = json.loads(e.read() or b'{}')
+                code = str(payload.get('code') or (payload.get('error') or {}).get('code') or '')[:60]
+                scope = str(payload.get('requiredScope') or '')[:40]
             except Exception:
                 pass
-            raise CubeBlobError(f'Blob respondeu HTTP {e.code} {code}'.strip()) from None
+            try:
+                retry_after = float((e.headers or {}).get('Retry-After') or 0) or None
+            except (TypeError, ValueError):
+                retry_after = None
+            detail = f' (permissão necessária: {scope})' if scope else ''
+            raise CubeBlobError(f'Blob respondeu HTTP {e.code} {code}'.strip() + detail, status=e.code, code=code,
+                                required_scope=scope, retry_after=retry_after) from None
         except Exception as e:
-            raise CubeBlobError(f'Falha de comunicação com o Blob ({type(e).__name__}).') from None
+            raise CubeBlobError(f'Falha de comunicação com o Blob ({type(e).__name__}).', code='network') from None
         if not raw:
             return status, {}
         try:
@@ -158,23 +202,32 @@ class CubeBlobProductImageStorage:
         except ValueError:
             return status, {}
 
-    def _api(self, method: str, path: str, payload: dict | None = None):
+    def _api(self, method: str, path: str, payload: dict | None = None, *, retry_network: bool = True):
         import json
         body = json.dumps(payload).encode() if payload is not None else None
         headers = {'Content-Type': 'application/json', 'Accept': 'application/json'} if body is not None else {'Accept': 'application/json'}
-        return self._request(method, f'{self.api_base}{path}', body=body, headers=headers)
+        return self._request(method, f'{self.api_base}{path}', body=body, headers=headers, retry_network=retry_network)
 
     # -- API pública da classe -----------------------------------------
-    def save(self, *, content: bytes, content_type: str, filename: str) -> StoredFile:
+    def save(self, *, content: bytes, content_type: str, filename: str, stable_name: str | None = None) -> StoredFile:
         ext = _ext_for(content_type, filename)
-        path = f"{self.prefix}/{uuid.uuid4().hex}{ext}" if self.prefix else f"{uuid.uuid4().hex}{ext}"
-        _s, created = self._api('POST', '/blob/objects', {
-            'path': path,
-            'sizeBytes': len(content),
-            'contentType': content_type,
-            'visibility': 'public',
-            'shouldOverwrite': False,
-        })
+        name = f"{stable_name or uuid.uuid4().hex}{ext}"
+        path = f"{self.prefix}/{name}" if self.prefix else name
+        try:
+            _s, created = self._api('POST', '/blob/objects', {
+                'path': path,
+                'sizeBytes': len(content),
+                'contentType': content_type,
+                'visibility': 'public',
+                'shouldOverwrite': False,
+            }, retry_network=False)
+        except CubeBlobError as e:
+            # Mesmo conteúdo já enviado antes (ex.: envio que caiu depois de concluir): reaproveita o arquivo pronto.
+            if e.code == 'object_exists' and stable_name:
+                found = self._find_object(f'{self.CDN_PREFIX}x/{name}')
+                if found and str(found.get('publicUrl') or '').startswith(self.CDN_PREFIX):
+                    return StoredFile(url=str(found['publicUrl']), storage_key=str(found.get('id') or ''), local_path=None)
+            raise
         obj = created.get('object') or {}
         upload = created.get('upload') or {}
         object_id = str(obj.get('id') or '')
@@ -199,6 +252,10 @@ class CubeBlobProductImageStorage:
 
     def _find_object_id_by_url(self, url: str | None) -> str | None:
         """O link do CDN não traz o id do arquivo: procura pelo nome (único, gerado no envio)."""
+        found = self._find_object(url)
+        return str(found.get('id') or '') or None if found else None
+
+    def _find_object(self, url: str | None) -> dict | None:
         if not url or not str(url).startswith(self.CDN_PREFIX):
             return None
         from urllib.parse import urlencode
@@ -212,7 +269,7 @@ class CubeBlobProductImageStorage:
         for obj in listing.get('objects') or []:
             path = str(obj.get('path') or '')
             if obj.get('publicUrl') == url or path == name or path.endswith('/' + name):
-                return str(obj.get('id') or '') or None
+                return obj
         return None
 
     def delete(self, *, storage_key: str | None = None, local_path: str | None = None, url: str | None = None) -> None:

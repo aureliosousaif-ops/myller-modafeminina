@@ -484,6 +484,16 @@ const VIEWS = [
     render: renderDeliveries,
   },
   {
+    id: 'shipping-settings',
+    label: 'Configurações de frete',
+    icon: 'truck',
+    perm: 'shipping:integrations',
+    group: 'Operação',
+    subtitle:
+      'Origem, embalagem padrão, Melhor Envio e Correios. Credenciais ficam cifradas no servidor.',
+    render: renderShippingSettings,
+  },
+  {
     id: 'payments',
     label: 'Pagamentos',
     icon: 'pix',
@@ -1156,7 +1166,11 @@ async function renderDeliveries(root, alive) {
      <button class="btn btn-ghost" type="button" id="dl-refresh">${icon('refresh')}<span class="btn-label">Atualizar</span></button>`,
   );
   $('#dl-refresh').addEventListener('click', () => renderDeliveries(root, alive));
-  $('#dl-integrations').addEventListener('click', () => openShippingIntegrations());
+  $('#dl-integrations').addEventListener('click', () =>
+    can('shipping:integrations')
+      ? (globalThis.location.hash = '#/shipping-settings')
+      : openShippingIntegrations(),
+  );
   const oauth = /melhorenvio=(conectado|erro)/.exec(globalThis.location.hash);
   if (oauth) {
     toast(
@@ -1609,6 +1623,294 @@ async function openShippingIntegrations() {
       toast(r.error, 'err');
       return;
     }
+    if (/^https:\/\/(sandbox\.)?melhorenvio\.com\.br\//.test(r.data.url))
+      globalThis.location.assign(r.data.url);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Entregas › Configurações de frete (somente ADMIN)
+// ---------------------------------------------------------------------------
+const SHIP_STORE_FIELDS = [
+  ['originCep', 'CEP de origem', 'numeric', 9, ''],
+  ['senderName', 'Nome do remetente', 'text', 80, 'span-2'],
+  ['senderCompanyDocument', 'CNPJ', 'numeric', 18, ''],
+  ['senderDocument', 'CPF (se não houver CNPJ)', 'numeric', 14, ''],
+  ['senderStateRegister', 'Inscrição estadual (opcional)', 'text', 20, ''],
+  ['senderPhone', 'Telefone com DDD', 'tel', 15, ''],
+  ['senderEmail', 'E-mail', 'email', 120, 'span-2'],
+  ['senderAddress', 'Rua', 'text', 120, 'span-2'],
+  ['senderNumber', 'Número', 'text', 20, ''],
+  ['senderComplement', 'Complemento (opcional)', 'text', 60, ''],
+  ['senderDistrict', 'Bairro', 'text', 80, ''],
+  ['senderCity', 'Cidade', 'text', 80, ''],
+  ['senderState', 'UF', 'text', 2, ''],
+];
+const SHIP_PACKAGE_FIELDS = [
+  ['packageWeightGrams', 'Peso (g)'],
+  ['packageLengthCm', 'Comprimento (cm)'],
+  ['packageWidthCm', 'Largura (cm)'],
+  ['packageHeightCm', 'Altura (cm)'],
+];
+const SHIP_SECRET_LABELS = {
+  clientSecret: ['Client secret do aplicativo', 'Área Dev do Melhor Envio › seu aplicativo.'],
+  accessToken: [
+    'Token de acesso fixo (opcional)',
+    'Alternativa ao botão Conectar. Se preenchido, tem prioridade.',
+  ],
+  accessCode: [
+    'Código de acesso às APIs',
+    'Gerado no CWS dos Correios para o usuário do Meu Correios.',
+  ],
+};
+
+async function renderShippingSettings(root, alive) {
+  setActions('');
+  const res = await api('/api/v1/admin/shipping/settings');
+  if (!alive()) return;
+  if (!res.ok) {
+    root.innerHTML = errorState(res.error, 'ss-retry');
+    $('#ss-retry')?.addEventListener('click', () => renderShippingSettings(root, alive));
+    return;
+  }
+  const oauth = /melhorenvio=(conectado|erro)/.exec(globalThis.location.hash);
+  if (oauth) {
+    toast(
+      oauth[1] === 'conectado'
+        ? 'Melhor Envio conectado.'
+        : 'Não foi possível conectar o Melhor Envio. Tente de novo.',
+      oauth[1] === 'conectado' ? 'ok' : 'err',
+    );
+    globalThis.history.replaceState(null, '', globalThis.location.pathname + '#/shipping-settings');
+  }
+  drawShippingSettings(root, res.data, alive);
+}
+
+function shipFieldHtml(key, label, values, envValues, opts = {}) {
+  const value = values[key] ?? '';
+  const fromEnv = !value && envValues[key];
+  return `<label class="field ${opts.cls || ''}"><span>${esc(label)}${fromEnv ? ' <span class="badge">Variável do servidor</span>' : ''}</span>
+    <input class="input${opts.mono ? ' mono' : ''}" name="${key}" ${opts.inputmode ? `inputmode="${opts.inputmode}"` : ''} type="${opts.type || 'text'}" maxlength="${opts.max || 120}" value="${esc(value)}" placeholder="${esc(fromEnv || opts.placeholder || '')}" autocomplete="off" spellcheck="false" ${opts.dis || ''} /></label>`;
+}
+
+function shipSecretHtml(key, st, ready) {
+  const [label, help] = SHIP_SECRET_LABELS[key];
+  const badge = st.set
+    ? `<span class="badge ok">${st.source === 'panel' ? 'Salvo no painel' : 'Variável do servidor'}</span> <span class="mono small">${esc(st.hint || '')}</span>`
+    : '<span class="badge">Não configurado</span>';
+  return `<div class="field span-2"><span>${esc(label)} ${badge}</span>
+    <div style="display:flex;gap:8px;align-items:center">
+      <input class="input mono" name="${key}" type="password" autocomplete="new-password" spellcheck="false" placeholder="${st.set ? 'Cole um novo valor para substituir' : 'Cole o valor'}" ${ready ? '' : 'disabled'} />
+      ${st.source === 'panel' ? `<button class="btn btn-danger btn-sm" type="button" data-clear-secret="${key}">Remover</button>` : ''}
+    </div>
+    <span class="hint muted small">${esc(help)}</span></div>`;
+}
+
+function shipStatusHtml(name, it, testId) {
+  const conn =
+    it.lastCheckOk === true
+      ? ['ok', 'Conexão validada']
+      : it.lastCheckOk === false
+        ? ['danger', 'Falhou no último teste']
+        : ['', 'Ainda não testada'];
+  const envLabel =
+    {
+      sandbox: 'Testes (sandbox)',
+      production: 'Produção',
+      homologacao: 'Testes (homologação)',
+      producao: 'Produção',
+    }[it.environment] || it.environment;
+  return `<section class="panel">
+    <div class="panel-head"><div><h2>${esc(name)}</h2><p>${it.active ? 'Usada nas cotações do checkout.' : it.enabled ? 'Fora das cotações até completar a configuração.' : 'Desligada: fora das cotações.'}</p></div>
+      <span class="badge ${it.active ? 'ok' : 'warn'}">${it.active ? 'Ativa' : 'Inativa'}</span></div>
+    <div class="panel-body">
+      <dl class="dl">
+        <div><dt>Conexão</dt><dd><span class="badge ${conn[0]}">${conn[1]}</span></dd></div>
+        <div><dt>Ambiente</dt><dd>${esc(envLabel)}</dd></div>
+        <div><dt>Última verificação</dt><dd>${it.lastCheckAt ? esc(fmtDate(it.lastCheckAt)) : '—'}</dd></div>
+        ${it.lastCheckMessage ? `<div><dt>Resultado</dt><dd>${esc(it.lastCheckMessage)}</dd></div>` : ''}
+        ${it.missing.length ? `<div><dt>Falta configurar</dt><dd>${it.missing.map(esc).join(', ')}</dd></div>` : ''}
+        ${it.missingForLabels?.length ? `<div><dt>Falta para etiquetas</dt><dd>${it.missingForLabels.map(esc).join(', ')}</dd></div>` : ''}
+        ${it.connectionMode ? `<div><dt>Conta</dt><dd>${it.connectionMode === 'env_token' ? 'Token fixo' : `Conectada pelo painel${it.tokenExpiresAt ? ` · renova até ${esc(fmtDate(it.tokenExpiresAt))}` : ''}`}</dd></div>` : ''}
+      </dl>
+      <div class="form-actions"><button class="btn btn-ghost" type="button" id="${testId}">${icon('refresh')}Testar conexão</button></div>
+      <p class="hint muted small">O teste só cota um pacote de exemplo do CEP de origem para ele mesmo. Nada é comprado.</p>
+    </div></section>`;
+}
+
+function drawShippingSettings(root, d, alive) {
+  const ready = d.encryptionReady;
+  const st = d.store;
+  const me = d.melhorEnvio;
+  const co = d.correios;
+  const sv = st.values;
+  const services = [...(co.values.services || [])];
+  while (services.length < 6) services.push({ code: '', name: '' });
+  const callback = `${globalThis.location.origin}/api/v1/shipping/melhorenvio/callback`;
+  root.innerHTML = `
+    ${ready ? '' : `<div class="notice warn">${icon('alert')}<div><strong>Criptografia não configurada</strong>Sem a variável MYLLER_SETTINGS_ENCRYPTION_KEY no servidor, as credenciais não podem ser salvas aqui: continuam só nas variáveis da hospedagem. Os demais campos funcionam normalmente.</div></div>`}
+    <div class="grid-2-even">${shipStatusHtml('Melhor Envio', me, 'ss-test-me')}${shipStatusHtml('Correios (contrato da loja)', co, 'ss-test-co')}</div>
+    <section class="panel">
+      <div class="panel-head"><div><h2>Loja e expedição</h2><p>Origem das encomendas e remetente das etiquetas.${st.updatedAt ? ` Última alteração ${esc(fmtDate(st.updatedAt))}${st.updatedBy ? ` por ${esc(st.updatedBy)}` : ''}.` : ''}</p></div></div>
+      <form class="panel-body form-grid" id="ss-store" autocomplete="off" novalidate>
+        ${SHIP_STORE_FIELDS.map(([k, l, kind, max, cls]) => shipFieldHtml(k, l, sv, st.envValues, { cls, max, type: kind === 'email' ? 'email' : kind === 'tel' ? 'tel' : 'text', inputmode: kind === 'numeric' ? 'numeric' : '' })).join('')}
+        <fieldset class="field span-2 measures"><legend>Embalagem padrão <span class="hint">(usada quando a peça não tem peso e medidas próprios)</span></legend>
+          <div class="measures-grid">${SHIP_PACKAGE_FIELDS.map(([k, l]) => shipFieldHtml(k, l, sv, st.envValues, { inputmode: 'numeric', max: 5 })).join('')}</div>
+        </fieldset>
+        <label class="field"><span>Valor declarado</span><select class="select" name="declaredValueMode">${Object.entries(
+          st.declaredModes,
+        )
+          .map(
+            ([k, l]) =>
+              `<option value="${k}" ${(sv.declaredValueMode || 'ITEMS') === k ? 'selected' : ''}>${esc(l)}</option>`,
+          )
+          .join('')}</select></label>
+        <label class="field" id="ss-declared-wrap" ${(sv.declaredValueMode || 'ITEMS') === 'FIXED' ? '' : 'hidden'}><span>Valor fixo por envio</span><span class="input-prefix"><b>R$</b><input class="input" name="declaredValue" inputmode="decimal" placeholder="100,00" value="${esc(centsToInput(sv.declaredValueCents))}" /></span></label>
+        <p class="hint span-2">O valor declarado entra na cotação e na etiqueta do Melhor Envio. A cotação direta dos Correios não envia valor declarado.</p>
+        <div class="form-actions span-2"><button class="btn btn-primary" type="submit" id="ss-store-save">Salvar loja e expedição</button></div>
+      </form>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><div><h2>Melhor Envio</h2><p>Dados do aplicativo criado na Área Dev do Melhor Envio.${me.updatedAt ? ` Última alteração ${esc(fmtDate(me.updatedAt))}${me.updatedBy ? ` por ${esc(me.updatedBy)}` : ''}.` : ''}</p></div></div>
+      <form class="panel-body form-grid" id="ss-me" autocomplete="off" novalidate>
+        <label class="check span-2"><input type="checkbox" name="enabled" ${me.enabled ? 'checked' : ''} /> Usar o Melhor Envio nas cotações</label>
+        <label class="field"><span>Ambiente</span><select class="select" name="environment"><option value="sandbox" ${me.environment === 'sandbox' ? 'selected' : ''}>Testes (sandbox)</option><option value="production" ${me.environment === 'production' ? 'selected' : ''}>Produção</option></select></label>
+        ${shipFieldHtml('clientId', 'Client ID', me.values, me.envValues, { inputmode: 'numeric', max: 12, mono: true })}
+        ${shipFieldHtml('redirectUri', 'URL de retorno (cadastre igual no aplicativo)', me.values, me.envValues, { cls: 'span-2', max: 200, mono: true, placeholder: callback })}
+        ${shipFieldHtml('userAgent', 'Identificação com e-mail técnico', me.values, me.envValues, { cls: 'span-2', max: 120, placeholder: 'MYLLER Loja (contato@seudominio.com.br)' })}
+        ${shipSecretHtml('clientSecret', me.secrets.clientSecret, ready)}
+        ${shipSecretHtml('accessToken', me.secrets.accessToken, ready)}
+        <div class="form-actions span-2"><button class="btn btn-primary" type="submit" id="ss-me-save">Salvar Melhor Envio</button>
+          ${!me.secrets.accessToken.set ? '<button class="btn btn-ghost" type="button" id="ss-me-connect">Conectar conta do Melhor Envio</button>' : ''}</div>
+      </form>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><div><h2>Correios</h2><p>Exige contrato com os Correios e as APIs Preço e Prazo liberadas no contrato.${co.updatedAt ? ` Última alteração ${esc(fmtDate(co.updatedAt))}${co.updatedBy ? ` por ${esc(co.updatedBy)}` : ''}.` : ''}</p></div></div>
+      <form class="panel-body form-grid" id="ss-co" autocomplete="off" novalidate>
+        <label class="check span-2"><input type="checkbox" name="enabled" ${co.enabled ? 'checked' : ''} /> Usar os Correios nas cotações</label>
+        <label class="field"><span>Ambiente</span><select class="select" name="environment"><option value="homologacao" ${co.environment === 'homologacao' ? 'selected' : ''}>Testes (homologação)</option><option value="producao" ${co.environment === 'producao' ? 'selected' : ''}>Produção</option></select></label>
+        ${shipFieldHtml('username', 'Usuário do Meu Correios', co.values, co.envValues, { max: 60, mono: true })}
+        ${shipSecretHtml('accessCode', co.secrets.accessCode, ready)}
+        ${shipFieldHtml('postcard', 'Cartão de postagem', co.values, co.envValues, { inputmode: 'numeric', max: 16, mono: true })}
+        ${shipFieldHtml('contract', 'Contrato (opcional)', co.values, co.envValues, { inputmode: 'numeric', max: 16, mono: true })}
+        ${shipFieldHtml('dr', 'DR do contrato (opcional)', co.values, co.envValues, { inputmode: 'numeric', max: 2, mono: true })}
+        <fieldset class="field span-2 measures"><legend>Serviços do contrato <span class="hint">(código de 5 números e nome; até 6)</span>${!co.values.services?.length && co.envValues.services ? ' <span class="badge">Variável do servidor</span>' : ''}</legend>
+          <div class="services-grid">${services.map((sv2, i) => `<input class="input mono" name="svc-code-${i}" inputmode="numeric" maxlength="5" placeholder="Código" aria-label="Código do serviço ${i + 1}" value="${esc(sv2.code)}" /><input class="input" name="svc-name-${i}" maxlength="40" placeholder="Nome, ex.: SEDEX" aria-label="Nome do serviço ${i + 1}" value="${esc(sv2.name)}" />`).join('')}</div>
+        </fieldset>
+        <p class="hint span-2">A etiqueta (pré-postagem) dos Correios continua no sistema dos Correios; depois informe o código de rastreio na entrega.</p>
+        <div class="form-actions span-2"><button class="btn btn-primary" type="submit" id="ss-co-save">Salvar Correios</button></div>
+      </form>
+    </section>`;
+
+  const redraw = (data) => alive() && drawShippingSettings(root, data, alive);
+  const formData = (form) =>
+    Object.fromEntries(
+      [...form.elements]
+        .filter((e) => e.name)
+        .map((e) => [e.name, e.type === 'checkbox' ? e.checked : e.value.trim()]),
+    );
+  const save = async (btn, url, body, msg) => {
+    setBusy(btn, true);
+    const r = await api(url, { method: 'PUT', body });
+    setBusy(btn, false);
+    if (!r.ok) {
+      toast(r.error, 'err');
+      return;
+    }
+    toast(msg);
+    redraw(r.data);
+  };
+  const form = $('#ss-store');
+  form.declaredValueMode.addEventListener(
+    'change',
+    () => ($('#ss-declared-wrap').hidden = form.declaredValueMode.value !== 'FIXED'),
+  );
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const body = formData(form);
+    const cents = body.declaredValue ? parseMoney(body.declaredValue) : null;
+    if (body.declaredValueMode === 'FIXED' && cents === null)
+      return fieldError(form.declaredValue, 'Valor declarado inválido.');
+    delete body.declaredValue;
+    body.declaredValueCents = cents;
+    save(
+      $('#ss-store-save'),
+      '/api/v1/admin/shipping/settings/store',
+      body,
+      'Loja e expedição salvas.',
+    );
+  });
+  const integrationForm = (id, path, label) => {
+    const f = $(id);
+    const clear = new Set();
+    $$('[data-clear-secret]', f).forEach((b) =>
+      b.addEventListener('click', async () => {
+        const yes = await confirmDialog({
+          title: 'Remover credencial?',
+          text: 'O valor salvo no painel será apagado. Se houver variável do servidor, ela volta a valer.',
+          okLabel: 'Remover',
+          danger: true,
+        });
+        if (!yes) return;
+        clear.add(b.dataset.clearSecret);
+        save(
+          b,
+          `/api/v1/admin/shipping/settings/integrations/${path}`,
+          { ...collect(), clearSecrets: [...clear] },
+          'Credencial removida.',
+        );
+      }),
+    );
+    const collect = () => {
+      const body = formData(f);
+      if (path === 'correios') {
+        body.services = [0, 1, 2, 3, 4, 5].map((i) => ({
+          code: body[`svc-code-${i}`],
+          name: body[`svc-name-${i}`],
+        }));
+        Object.keys(body)
+          .filter((k) => k.startsWith('svc-'))
+          .forEach((k) => delete body[k]);
+      }
+      Object.keys(SHIP_SECRET_LABELS).forEach((k) => {
+        if (k in body && !body[k]) delete body[k];
+      });
+      return body;
+    };
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const body = collect();
+      $$('input[type="password"]', f).forEach((i) => (i.value = ''));
+      save(
+        $(`${id}-save`),
+        `/api/v1/admin/shipping/settings/integrations/${path}`,
+        body,
+        `${label} salvo.`,
+      );
+    });
+  };
+  integrationForm('#ss-me', 'melhorenvio', 'Melhor Envio');
+  integrationForm('#ss-co', 'correios', 'Correios');
+  const test = (btnId, path) =>
+    $(btnId).addEventListener('click', async (e) => {
+      setBusy(e.currentTarget, true);
+      const r = await api(`/api/v1/admin/shipping/settings/integrations/${path}/test`, {
+        method: 'POST',
+        body: {},
+      });
+      setBusy(e.currentTarget, false);
+      if (!r.ok) return toast(r.error, 'err');
+      toast(r.data.message, r.data.ok ? 'ok' : 'err');
+      redraw(r.data.settings);
+    });
+  test('#ss-test-me', 'melhorenvio');
+  test('#ss-test-co', 'correios');
+  $('#ss-me-connect')?.addEventListener('click', async () => {
+    const r = await api('/api/v1/admin/shipping/melhorenvio/authorize', {
+      method: 'POST',
+      body: {},
+    });
+    if (!r.ok) return toast(r.error, 'err');
     if (/^https:\/\/(sandbox\.)?melhorenvio\.com\.br\//.test(r.data.url))
       globalThis.location.assign(r.data.url);
   });

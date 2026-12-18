@@ -55,7 +55,10 @@ class ShippingOption:
 
 
 def env(name, default=""):
-    return (os.environ.get(name) or default).strip()
+    """Configuração do frete: valor salvo no painel, senão a variável de ambiente."""
+    from apps.shipping import config
+
+    return config.get(name, default)
 
 
 def money_to_cents(value):

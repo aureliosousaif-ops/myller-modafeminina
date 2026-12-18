@@ -412,6 +412,9 @@ assert.equal(model.count(), 0, 'remoção deve limpar o estado da sacola');
   const dash = await readFile('admin/dashboard.js', 'utf8');
   assert.match(dash, /confirmPriceCents/, 'compra de etiqueta exige o valor confirmado');
   assert.match(dash, /can\('shipping:labels'\)/, 'só quem pode compra etiqueta');
+  assert.match(dash, /\/api\/v1\/admin\/shipping\/settings/, 'central de configurações de frete no painel');
+  assert.match(dash, /perm: 'shipping:integrations'/, 'configurações de frete só para quem tem permissão');
+  assert.match(dash, /type="password" autocomplete="new-password"/, 'credenciais de frete em campo de senha, sem valor preenchido');
 }
 
 const audit = spawnSync(process.execPath, ['scripts/audit-source.mjs', 'index.html'], {

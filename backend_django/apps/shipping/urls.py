@@ -13,6 +13,10 @@ urlpatterns += [
 urlpatterns += [
     path("shipping/integrations", views.admin_shipping_integrations),
     path("shipping/melhorenvio/authorize", views.admin_melhorenvio_authorize),
+    path("shipping/settings", views.admin_shipping_settings),
+    path("shipping/settings/store", views.admin_shipping_settings_store),
+    path("shipping/settings/integrations/<str:provider>", views.admin_shipping_settings_integration),
+    path("shipping/settings/integrations/<str:provider>/test", views.admin_shipping_settings_test),
     path("orders/<uuid:order_id>/shipment/label", views.admin_shipment_label),
     path("orders/<uuid:order_id>/shipment/label/purchase", views.admin_shipment_label_purchase),
     path("orders/<uuid:order_id>/shipment/label/print", views.admin_shipment_label_print),

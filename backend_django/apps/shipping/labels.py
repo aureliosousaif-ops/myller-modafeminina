@@ -11,6 +11,7 @@ import re
 from django.db import transaction
 from django.utils import timezone
 
+from apps.shipping import config
 from apps.shipping.providers import melhorenvio
 from apps.shipping.providers.base import ProviderError
 
@@ -103,7 +104,7 @@ def prepare(order_id, *, recipient_document, invoice_key=None):
                 "weight": float(pkg.get("weightKg") or 0),
             }],
             "options": {
-                "insurance_value": round(sum(it.line_total_cents for it in items) / 100, 2),
+                "insurance_value": round(config.insurance_cents(sum(it.line_total_cents for it in items), sum(it.quantity for it in items)) / 100, 2),
                 "receipt": False, "own_hand": False, "reverse": False,
                 "non_commercial": not invoice,
                 "tags": [{"tag": order.code}],

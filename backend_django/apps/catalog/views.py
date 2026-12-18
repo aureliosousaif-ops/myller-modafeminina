@@ -403,6 +403,29 @@ def _authenticate_admin_request(request):
     request.user = auth[0]
     return auth[0], None
 
+STORAGE_MESSAGES = {
+    'insufficient_scope': ("A chave do Blob não tem permissão para enviar arquivos ({scope}). Ajuste as permissões da chave no painel da Cube.", 503),
+    'invalid_api_key': ("A chave do Blob é inválida ou foi revogada. Atualize a chave no painel da Cube.", 503),
+    'missing_key': ("O armazenamento de fotos não está configurado no servidor.", 503),
+    'blob_not_in_plan': ("O plano da hospedagem não inclui o Blob.", 503),
+    'blob_quota_exceeded': ("O espaço de armazenamento de fotos está cheio.", 507),
+    'file_too_large': ("A foto passa do limite do armazenamento.", 413),
+    'rate_limit_exceeded': ("Muitos envios seguidos. Aguarde um instante e envie de novo.", 429),
+    'too_many_requests': ("Muitos envios seguidos. Aguarde um instante e envie de novo.", 429),
+}
+
+
+def _storage_error_message(exc):
+    """Mensagem para o painel, sem chave nem detalhes internos. A foto não foi salva."""
+    code = getattr(exc, 'code', '') or ''
+    if code in STORAGE_MESSAGES:
+        text, status = STORAGE_MESSAGES[code]
+        return text.format(scope=getattr(exc, 'required_scope', '') or 'blob:write'), status
+    if code == 'network' or getattr(exc, 'status', None) in (502, 503, 504):
+        return "O armazenamento de fotos está indisponível agora. Nada foi alterado; envie a foto de novo em instantes.", 503
+    return "Falha ao armazenar imagem. Nada foi alterado; tente de novo.", 500
+
+
 @csrf_exempt
 def admin_product_image_upload(request, product_id):
     if request.method != 'POST':
@@ -450,14 +473,21 @@ def admin_product_image_upload(request, product_id):
     if count >= max_count:
         return JsonResponse({"success":False,"error":{"code":"LIMIT_REACHED","message":f"Limite de {max_count} imagens por produto."}}, status=409)
 
+    # Nome estável pelo conteúdo: a mesma foto no mesmo produto não vira dois arquivos.
+    import hashlib
+    stable_name = f"{str(p.id).replace('-', '')[:8]}-{hashlib.sha256(raw).hexdigest()[:32]}"
+    if ProductImage.objects.filter(product=p, url__contains=stable_name).exists():
+        return JsonResponse({"success":False,"error":{"code":"DUPLICATE_IMAGE","message":"Esta foto já está neste produto."}}, status=409)
+
     # Save to configured storage backend (local dev / persistent mounted volume / S3-compatible).
     try:
-        stored = get_product_image_storage().save(content=raw, content_type=content_type, filename=filename)
+        stored = get_product_image_storage().save(content=raw, content_type=content_type, filename=filename, stable_name=stable_name)
     except Exception as exc:
         # Só o tipo e a mensagem (CubeBlobError nunca inclui a chave).
         import logging
         logging.getLogger('myller.storage').warning('Falha ao armazenar imagem: %s: %s', type(exc).__name__, exc)
-        return JsonResponse({"success":False,"error":{"code":"STORAGE_ERROR","message":"Falha ao armazenar imagem."}}, status=500)
+        message, status = _storage_error_message(exc)
+        return JsonResponse({"success":False,"error":{"code":"STORAGE_ERROR","reason":getattr(exc, 'code', '') or None,"message":message}}, status=status)
 
     now=timezone.now()
     try:
