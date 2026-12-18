@@ -457,3 +457,12 @@
 .account-menu__dropdown[hidden]{display:none !important}
 .account-menu__dropdown a,.account-menu__logout{display:block;width:100%;padding:10px 12px;border-radius:8px;color:#DCE8EF;text-decoration:none;background:transparent;border:0;text-align:left;font:inherit;cursor:pointer}
 .account-menu__dropdown a:hover,.account-menu__logout:hover{background:rgba(168,213,234,.10);color:#A8D5EA}
+
+.size.is-off input {
+  cursor: not-allowed;
+}
+.size.is-off span {
+  opacity: 0.45;
+  text-decoration: line-through;
+  border-style: dashed;
+}

@@ -1,4 +1,8 @@
+import { fetchCatalog } from '../modules/catalog-api.js';
+
 const CART_KEY = 'myller_cart_v1';
+// Nome, foto e preço de referência vêm do catálogo da API; o total final é sempre do servidor.
+let catalogById = new Map();
 const API = '';
 
 function $(id) { return document.getElementById(id); }
@@ -71,11 +75,16 @@ function renderCart() {
     aside.innerHTML = '<p class="checkout-muted">Nenhum item.</p>';
     return cart;
   }
-  summary.innerHTML = cart.map((i) => `
+  summary.innerHTML = cart.map((i) => {
+    const p = catalogById.get(i.id);
+    const thumb = p?.image ? `<img src="${esc(p.image)}" alt="" width="48" height="64" loading="lazy" decoding="async" class="cart-line__img">` : '';
+    const price = p ? money(Math.round(p.pricePix * 100) * i.qty) : '';
+    return `
     <div class="cart-line">
-      <div><strong>${esc(i.id)}</strong><small>Tamanho: ${esc(i.size)} • Qtd: ${i.qty}</small></div>
-      <div></div>
-    </div>`).join('');
+      <div class="cart-line__info">${thumb}<div><strong>${esc(p?.name || i.id)}</strong><small>Tamanho: ${esc(i.size)} • Qtd: ${i.qty}</small></div></div>
+      <div class="cart-line__price">${price}</div>
+    </div>`;
+  }).join('');
   aside.innerHTML = `<p class="checkout-muted">${cart.length} item(ns) na sacola. Os valores finais são calculados pelo servidor no momento do pedido/pagamento.</p>`;
   return cart;
 }
@@ -335,6 +344,9 @@ function setupCopy() {
 
 function init() {
   renderCart();
+  fetchCatalog()
+    .then(({ products }) => { catalogById = new Map(products.map((p) => [p.id, p])); renderCart(); })
+    .catch(() => { /* sem catálogo: mantém o código do produto; o servidor valida o pedido */ });
   setupCopy();
   $('checkout-form').addEventListener('submit', async (e) => {
     e.preventDefault();

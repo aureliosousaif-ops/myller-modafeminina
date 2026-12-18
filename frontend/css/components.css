@@ -626,3 +626,37 @@
     min-width: 240px;
   }
 }
+
+/* Carregamento do catálogo (API) */
+.card--skeleton {
+  pointer-events: none;
+}
+.card--skeleton .card__media,
+.card--skeleton .card__body span {
+  background: linear-gradient(90deg, var(--blue-50) 25%, var(--blue-100, #e3edf5) 50%, var(--blue-50) 75%);
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+.card--skeleton .card__body span {
+  display: block;
+  height: 12px;
+  margin-top: 10px;
+  border-radius: 6px;
+}
+.card--skeleton .card__body span:nth-child(2) {
+  width: 70%;
+}
+.card--skeleton .card__body span:nth-child(3) {
+  width: 40%;
+}
+@keyframes skeleton-shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card--skeleton .card__media,
+  .card--skeleton .card__body span {
+    animation: none;
+  }
+}

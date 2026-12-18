@@ -19,7 +19,7 @@ try {
   // The check below will report a missing newsletter implementation.
 }
 try {
-  linkedData = await readFile(resolve(root, 'js/data/products.js'), 'utf8');
+  linkedData = await readFile(resolve(root, 'js/modules/catalog-api.js'), 'utf8');
 } catch {
   // The check below will report missing product data.
 }

@@ -47,9 +47,22 @@ def public_products(request):
             "pricePixCents": p.price_pix_cents, "priceNormalCents": p.price_normal_cents,
             "category": {"id": str(p.category_id), "name": p.category.name, "slug": p.category.slug} if p.category_id else None,
             "images": [{"id":str(i.id),"url":i.url,"altText":i.alt_text,"position":i.position,"isPrimary":i.is_primary} for i in images],
-            "variants": [{"id":str(v.id),"size":v.size.label if v.size_id else None,"isActive":v.is_active} for v in p.variants.all()],
+            "variants": _public_variants(p),
         })
     return Response({"success": True, "data": {"items": items}})
+
+
+def _public_variants(product):
+    """Tamanhos ativos com disponibilidade (físico menos reservado). Não expõe a contagem exata."""
+    out = []
+    variants = [v for v in product.variants.all() if v.is_active]
+    variants.sort(key=lambda v: (v.size.sort_order if v.size_id else 999, v.size.label if v.size_id else ''))
+    for v in variants:
+        inv = getattr(v, 'inventory', None)
+        available = max(0, (inv.quantity_on_hand - inv.quantity_reserved)) if inv else 0
+        out.append({"id": str(v.id), "size": v.size.label if v.size_id else None, "isActive": True,
+                    "inStock": available > 0, "maxQuantity": min(available, 10)})
+    return out
 
 
 @api_view(["GET"])

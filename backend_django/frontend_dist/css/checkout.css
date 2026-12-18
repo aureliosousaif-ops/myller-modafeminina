@@ -226,3 +226,20 @@ body.checkout-page  {
      font-size:32px;
   }
 }
+
+.cart-line__info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.cart-line__img {
+  width: 48px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 8px;
+  flex: none;
+}
+.cart-line__price {
+  font-weight: 700;
+  white-space: nowrap;
+}

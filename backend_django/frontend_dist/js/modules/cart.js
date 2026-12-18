@@ -1,5 +1,10 @@
 export function createCart({ products, storage, storageKey }) {
   const productById = (id) => products.find((product) => product.id === id);
+  // Limite por tamanho vindo do backend (estoque disponível, no máximo 10); 99 sem informação.
+  const limitFor = (product, size) => {
+    const max = product?.stock?.[size];
+    return Number.isInteger(max) && max > 0 ? Math.min(max, 99) : 99;
+  };
 
   function normalize(items) {
     if (!Array.isArray(items)) return [];
@@ -10,7 +15,7 @@ export function createCart({ products, storage, storageKey }) {
           product && product.sizes.includes(item.size) && Number.isInteger(item.qty) && item.qty > 0
         );
       })
-      .map(({ id, size, qty }) => ({ id, size, qty: Math.min(qty, 99) }));
+      .map(({ id, size, qty }) => ({ id, size, qty: Math.min(qty, limitFor(productById(id), size)) }));
   }
 
   let items = normalize(storage.get(storageKey, []));
@@ -22,12 +27,20 @@ export function createCart({ products, storage, storageKey }) {
   function change(id, size, delta) {
     const item = items.find((entry) => entry.id === id && entry.size === size);
     if (!item) return false;
-    item.qty = Math.min(99, Math.max(1, item.qty + delta));
+    item.qty = Math.min(limitFor(productById(id), size), Math.max(1, item.qty + delta));
     persist();
     return true;
   }
 
   return Object.freeze({
+    /** Relê a sacola salva depois que o catálogo do servidor chega. */
+    reload() {
+      items = normalize(storage.get(storageKey, []));
+      return items.length;
+    },
+    limit(id, size) {
+      return limitFor(productById(id), size);
+    },
     get items() {
       return items.map((item) => ({ ...item }));
     },
@@ -47,8 +60,9 @@ export function createCart({ products, storage, storageKey }) {
       if (!product || !product.sizes.includes(size) || !Number.isInteger(quantity) || quantity < 1)
         return false;
       const existing = items.find((item) => item.id === id && item.size === size);
-      if (existing) existing.qty = Math.min(99, existing.qty + quantity);
-      else items.push({ id, size, qty: Math.min(99, quantity) });
+      const limit = limitFor(product, size);
+      if (existing) existing.qty = Math.min(limit, existing.qty + quantity);
+      else items.push({ id, size, qty: Math.min(limit, quantity) });
       persist();
       return true;
     },

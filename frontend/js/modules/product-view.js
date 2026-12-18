@@ -67,7 +67,9 @@ export function createProductView({
         <h3 class="card__name"><button type="button" class="card__open" data-open="${escape(product.id)}">${escape(product.name)}</button></h3>
         <p class="card__desc">${escape(product.description || '')}</p>
         ${price(product)}
-        <button type="button" class="btn btn--primary btn--sm card__add" data-quick="${escape(product.id)}">Escolher tamanho</button>
+        ${product.soldOut
+          ? '<button type="button" class="btn btn--ghost btn--sm card__add" disabled>Esgotado</button>'
+          : `<button type="button" class="btn btn--primary btn--sm card__add" data-quick="${escape(product.id)}">Escolher tamanho</button>`}
       </div>
     </article></div>`;
   }

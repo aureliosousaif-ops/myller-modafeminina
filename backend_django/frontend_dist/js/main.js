@@ -1,5 +1,5 @@
 import { CONFIG } from './config.js';
-import { FILTERS, PRODUCTS } from './data/products.js';
+import { ALL_FILTER, fetchCatalog } from './modules/catalog-api.js';
 import { store } from './modules/storage.js';
 import { waLink } from './modules/whatsapp.js';
 import { createProductView } from './modules/product-view.js';
@@ -27,6 +27,10 @@ import { createOverlayController } from './modules/overlays.js';
       /[&<>"']/g,
       (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
     );
+  // Catálogo oficial: preenchido pela API Django (nenhum produto fixo no código).
+  const PRODUCTS = [];
+  const FILTERS = [ALL_FILTER];
+  const catalogState = { status: 'loading' };
   const byId = (id) => PRODUCTS.find((p) => p.id === id);
   const isReduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const productView = createProductView({ formatCurrency: BRL, escape: esc });
@@ -135,15 +139,25 @@ import { createOverlayController } from './modules/overlays.js';
   );
 
   /* ---------- 6. PRODUTOS ---------- */
+  function toggleSection(id, visible) {
+    const section = document.getElementById(id);
+    if (section) section.hidden = !visible;
+    $$(`a[href="#${id}"]`).forEach((a) => {
+      const item = a.closest('li') || a;
+      item.hidden = !visible;
+    });
+  }
   function renderDrop() {
     const list = catalog.list('drop');
     $('#dropTrack').innerHTML = list.map((p, i) => productView.card(p, i, 'drop')).join('');
+    toggleSection('novidades', catalogState.status !== 'ready' || list.length > 0);
   }
   function renderCollection() {
     const list = catalog.list('colecao');
     $('#colGrid').innerHTML = list
       .map((p, i) => productView.card(p, i, i === 0 ? 'feature' : 'row'))
       .join('');
+    toggleSection('colecoes', catalogState.status !== 'ready' || list.length > 0);
   }
 
   /* delegação: abrir modal pelo card / botão "Adicionar à sacola" */
@@ -172,6 +186,7 @@ import { createOverlayController } from './modules/overlays.js';
   /* ---------- 7. FILTROS ---------- */
   let swapTimer;
   function buildFilters() {
+    $('#filters').hidden = FILTERS.length <= 1;
     $('#filters').innerHTML = FILTERS.map(
       (f) =>
         `<button type="button" class="pill" data-filter-btn="${esc(f)}" aria-pressed="${f === catalog.filter}">${esc(f)}</button>`,
@@ -184,6 +199,31 @@ import { createOverlayController } from './modules/overlays.js';
     const grid = $('#productGrid');
     const list = catalog.visibleProducts();
     const currentFilter = catalog.filter;
+    if (catalogState.status === 'loading') {
+      grid.setAttribute('aria-busy', 'true');
+      grid.innerHTML = Array.from({ length: 4 }, () => '<div class="card card--skeleton" aria-hidden="true"><div class="card__media"></div><div class="card__body"><span></span><span></span><span></span></div></div>').join('');
+      $('#resultsInfo').textContent = 'Carregando peças…';
+      return;
+    }
+    grid.removeAttribute('aria-busy');
+    if (catalogState.status === 'error') {
+      grid.innerHTML = `<div class="empty" role="alert"><svg class="ico" aria-hidden="true"><use href="#i-hanger"/></svg>
+      <h3>Não foi possível carregar as peças</h3>
+      <p>Verifique sua conexão e tente novamente. Se preferir, fale com a gente pelo WhatsApp.</p>
+      <div class="empty__actions"><button type="button" class="btn btn--primary" data-catalog-retry>Tentar novamente</button>
+      <a class="btn btn--ghost" href="${waLink('Olá! Quero ver as peças disponíveis na MYLLER.')}" target="_blank" rel="noopener noreferrer">WhatsApp</a></div></div>`;
+      $('#resultsInfo').textContent = 'Catálogo indisponível no momento.';
+      return;
+    }
+    if (!PRODUCTS.length) {
+      const msg = 'Olá! Gostaria de ser avisada quando chegarem novidades na MYLLER.';
+      grid.innerHTML = `<div class="empty"><svg class="ico" aria-hidden="true"><use href="#i-hanger"/></svg>
+      <h3>Nova coleção em preparação</h3>
+      <p>Estamos selecionando as próximas peças. Quer ser avisada quando chegarem?</p>
+      <a class="btn btn--primary" href="${waLink(msg)}" target="_blank" rel="noopener noreferrer"><svg class="ico ico--fill" aria-hidden="true"><use href="#i-wa"/></svg>Avise-me pelo WhatsApp</a></div>`;
+      $('#resultsInfo').textContent = 'Nenhuma peça disponível no momento.';
+      return;
+    }
     if (!list.length) {
       const msg = `Olá! Gostaria de ser avisada quando chegarem novidades em ${currentFilter} na MYLLER.`;
       grid.innerHTML = `<div class="empty reveal"><svg class="ico" aria-hidden="true"><use href="#i-hanger"/></svg>
@@ -289,7 +329,7 @@ import { createOverlayController } from './modules/overlays.js';
       <fieldset>
         <legend>Tamanho</legend>
         <div class="sizes">
-          ${p.sizes.map((s) => `<label class="size"><input type="radio" name="size" value="${esc(s)}"><span>${esc(s)}</span></label>`).join('')}
+          ${(p.allSizes || p.sizes).map((s) => { const off = !p.sizes.includes(s); return `<label class="size${off ? ' is-off' : ''}"><input type="radio" name="size" value="${esc(s)}"${off ? ' disabled' : ''}><span>${esc(s)}</span>${off ? '<span class="sr-only"> (esgotado)</span>' : ''}</label>`; }).join('')}
         </div>
       </fieldset>
       <p class="qv__warn" id="qvWarn" role="status" hidden></p>
@@ -335,7 +375,7 @@ import { createOverlayController } from './modules/overlays.js';
       updateModalLinks();
     }
     if (act === 'plus') {
-      modal.qty = Math.min(10, modal.qty + 1);
+      modal.qty = Math.min(modal.size ? cart.limit(modal.product.id, modal.size) : 10, modal.qty + 1);
       updateModalLinks();
     }
     if (act === 'add') {
@@ -544,12 +584,37 @@ import { createOverlayController } from './modules/overlays.js';
     }
   }
 
-  /* ---------- 14. INIT ---------- */
-  buildFilters();
-  renderDrop();
-  renderCollection();
-  renderGrid();
+  /* ---------- 14. CATÁLOGO (API Django) ---------- */
+  function renderCatalog() {
+    buildFilters();
+    renderDrop();
+    renderCollection();
+    renderGrid();
+  }
+  async function loadCatalog() {
+    catalogState.status = 'loading';
+    renderCatalog();
+    try {
+      const { products, filters } = await fetchCatalog();
+      PRODUCTS.splice(0, PRODUCTS.length, ...products);
+      FILTERS.splice(0, FILTERS.length, ...filters);
+      if (!FILTERS.includes(catalog.filter)) catalog.select(ALL_FILTER);
+      catalogState.status = 'ready';
+      cart.reload();
+    } catch {
+      catalogState.status = 'error';
+    }
+    renderCatalog();
+    renderCart();
+    observeReveals(document);
+  }
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('[data-catalog-retry]')) loadCatalog();
+  });
+
+  /* ---------- 15. INIT ---------- */
   renderCart();
+  loadCatalog();
   initCarousel();
   initScrollspy();
   observeReveals(document);

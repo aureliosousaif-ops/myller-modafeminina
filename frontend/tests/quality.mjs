@@ -11,7 +11,8 @@ const { createCatalog } = await import('../js/modules/catalog.js');
 const html = await readFile('index.html', 'utf8');
 const main = await readFile('js/main.js', 'utf8');
 const productView = await readFile('js/modules/product-view.js', 'utf8');
-const products = await readFile('js/data/products.js', 'utf8');
+const catalogApi = await readFile('js/modules/catalog-api.js', 'utf8');
+const { adaptProduct, fetchCatalog } = await import('../js/modules/catalog-api.js');
 const theme = await readFile('css/themes.css', 'utf8');
 const animations = await readFile('css/animations.css', 'utf8');
 const themeModule = await readFile('js/modules/theme.js', 'utf8');
@@ -20,7 +21,7 @@ const sections = await readFile('css/sections.css', 'utf8');
 
 for (const path of [
   'js/config.js',
-  'js/data/products.js',
+  'js/modules/catalog-api.js',
   'js/main.js',
   'js/modules/theme.js',
   'js/modules/scroll-effects.js',
@@ -55,8 +56,8 @@ assert.match(
 );
 assert.match(
   main,
-  /import\s+\{\s*FILTERS,\s*PRODUCTS\s*\}\s+from\s+'\.\/data\/products\.js'/,
-  'catálogo deve ser importado',
+  /import\s+\{\s*ALL_FILTER,\s*fetchCatalog\s*\}\s+from\s+'\.\/modules\/catalog-api\.js'/,
+  'catálogo deve vir da API Django',
 );
 assert.match(
   main,
@@ -94,11 +95,33 @@ assert.match(main, /window\.__myllerReady\s*=\s*true/, 'bootstrap deve sinalizar
 const overlays = await readFile('js/modules/overlays.js', 'utf8');
 assert.match(overlays, /toggleAttribute\('inert'/, 'overlays devem isolar o fundo com inert');
 assert.doesNotMatch(main, /image\s*:\s*["']{2}/, 'catálogo não deve voltar a usar imagens vazias');
-assert.equal(
-  (products.match(/id:\s*['"]/g) ?? []).length,
-  6,
-  'catálogo esperado deve ter seis produtos',
-);
+assert.doesNotMatch(main, /data\/products\.js/, 'loja não pode depender de catálogo estático');
+assert.match(catalogApi, /\/api\/v1\/public\/catalog\/products/, 'catálogo deve usar a API pública do Django');
+{
+  const adapted = adaptProduct({
+    externalKey: 'vestido-teste', name: 'Vestido Teste', section: 'DROP', description: 'd',
+    pricePixCents: 8990, priceNormalCents: 12000, category: { name: 'Vestidos' },
+    images: [{ url: 'https://cdn.exemplo.com/b.jpg', position: 1 }, { url: 'https://cdn.exemplo.com/a.jpg', position: 0, isPrimary: true }],
+    variants: [
+      { size: 'P', isActive: true, inStock: true, maxQuantity: 3 },
+      { size: 'M', isActive: true, inStock: false, maxQuantity: 0 },
+      { size: 'G', isActive: false, inStock: true, maxQuantity: 5 },
+    ],
+  });
+  assert.equal(adapted.id, 'vestido-teste');
+  assert.equal(adapted.pricePix, 89.9);
+  assert.equal(adapted.priceNormal, 120);
+  assert.equal(adapted.section, 'drop');
+  assert.deepEqual(adapted.sizes, ['P']);
+  assert.deepEqual(adapted.allSizes, ['P', 'M']);
+  assert.equal(adapted.stock.P, 3);
+  assert.equal(adapted.image, 'https://cdn.exemplo.com/a.jpg');
+  assert.equal(adapted.soldOut, false);
+  assert.equal(adaptProduct({ externalKey: 'x', name: 'x', variants: [] }), null, 'produto sem preço é ignorado');
+  const empty = await fetchCatalog({ fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ success: true, data: { items: [] } }) }) });
+  assert.deepEqual(empty, { products: [], filters: ['Todos'] });
+  await assert.rejects(fetchCatalog({ fetchImpl: async () => ({ ok: false, status: 503, json: async () => ({}) }) }));
+}
 assert.match(theme, /--night:\s*#0b1017/, 'paleta deve manter o preto profundo');
 assert.match(
   await readFile('css/tokens.css', 'utf8'),
@@ -108,8 +131,8 @@ assert.match(
 assert.match(animations, /prefers-reduced-motion/, 'animações devem ter fallback');
 assert.equal(
   (html.match(/"@type"\s*:\s*"Product"/g) ?? []).length,
-  6,
-  'Schema deve listar seis produtos',
+  0,
+  'HTML não pode trazer produtos fixos no schema (catálogo vem da API)',
 );
 assert.doesNotMatch(html, /wa\.me\//, 'URLs do WhatsApp devem ficar centralizadas no JavaScript');
 assert.doesNotMatch(html, /href="#"/, 'HTML não deve conter links temporários sem destino');
