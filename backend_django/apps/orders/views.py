@@ -15,6 +15,9 @@ from apps.catalog.models import Product, ProductVariant
 from .models import Order, OrderItem, PaymentStatus, CouponRedemption
 from . import coupons
 from . import events as order_events
+from apps.shipping.cep import UFS, format_cep, normalize_cep
+from apps.shipping import quotes as shipping_quotes
+from apps.shipping.deliveries import delivery_payload, sync_from_order_status as sync_delivery
 from apps.customers.auth import CustomerSessionAuthentication, is_rate_limited
 
 
@@ -83,6 +86,7 @@ def admin_order_detail(request, order_id):
         "allowedTransitions": _effective_transitions(o, list(o.payments.all())),
         "trackingCode": o.tracking_code,
         "events": order_events.timeline(o),
+        "delivery": delivery_payload(o, admin=True),
     }}})
 
 
@@ -150,6 +154,7 @@ def admin_order_status(request, order_id):
     if tracking is not None: o.tracking_code = tracking
     if new_status == 'PAID': o.payment_status='PAID'
     o.updated_at=timezone.now(); o.save()
+    sync_delivery(o, new_status, getattr(request.user, 'name', None))
     return Response({"success":True,"data":{"order":{"id":str(o.id),"code":o.code,"status":o.status,"paymentStatus":o.payment_status}}})
 
 
@@ -258,6 +263,31 @@ def checkout_coupon(request):
 @api_view(["POST"])
 @authentication_classes([CustomerSessionAuthentication])
 @permission_classes([AllowAny])
+def checkout_shipping_quotes(request):
+    """Cotação de frete do carrinho. Peso, medidas e valores vêm do banco; o navegador só manda CEP e itens."""
+    denied=_ensure_origin(request)
+    if denied: return denied
+    account=_auth_customer(request)
+    if account is None: return _login_required()
+    if _limited('checkout_shipping_quote', request, account): return _too_many()
+    data=request.data if isinstance(request.data,dict) else {}
+    cep_digits=normalize_cep(data.get('cep'))
+    if not cep_digits:
+        return Response({"success":False,"error":{"code":"INVALID_CEP","message":"CEP inválido: use 8 números."}}, status=400)
+    try:
+        _subtotal, order_items = _resolve_items(data.get('items'))
+    except _ItemError as e:
+        return e.response
+    try:
+        quote=shipping_quotes.quote_for(account, cep_digits, order_items)
+    except shipping_quotes.QuoteError as e:
+        return Response({"success":False,"error":{"code":e.code,"message":e.message},"data":{"manualFallback":e.manual_fallback}}, status=e.status)
+    return Response({"success":True,"data":shipping_quotes.public_payload(quote)})
+
+
+@api_view(["POST"])
+@authentication_classes([CustomerSessionAuthentication])
+@permission_classes([AllowAny])
 def checkout_orders(request):
     denied=_ensure_origin(request)
     if denied: return denied
@@ -284,6 +314,13 @@ def checkout_orders(request):
         return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Dados do cliente inválidos."}}, status=400)
     if not shipping.get('cep') or not shipping.get('street') or not shipping.get('number') or not shipping.get('district') or not shipping.get('city') or not shipping.get('state'):
         return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Endereço inválido."}}, status=400)
+    cep_digits=normalize_cep(shipping.get('cep'))
+    if not cep_digits:
+        return Response({"success":False,"error":{"code":"INVALID_CEP","message":"CEP inválido: use 8 números."}}, status=400)
+    if str(shipping.get('state') or '').strip().upper() not in UFS:
+        return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Estado (UF) inválido."}}, status=400)
+    shipping=dict(shipping); shipping['cep']=format_cep(cep_digits); shipping['state']=str(shipping['state']).strip().upper()
+    quote_id=str(data.get('shippingQuoteId') or '').strip(); option_key=str(data.get('shippingOptionKey') or '').strip()
     if not isinstance(items,list) or not items:
         return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Itens inválidos."}}, status=400)
     existing=Order.objects.filter(idempotency_key=idempotency_key).prefetch_related('items').first()
@@ -307,6 +344,12 @@ def checkout_orders(request):
                     coupon, discount = coupons.evaluate(coupon_code, subtotal, account, lock=True)
                 except coupons.CouponError as e:
                     return Response({"success":False,"error":{"code":e.code,"message":e.message}}, status=e.status)
+            chosen=None
+            if quote_id or option_key:
+                try:
+                    quote, chosen = shipping_quotes.resolve_choice(account, quote_id, option_key, cep_digits, order_items)
+                except shipping_quotes.QuoteError as e:
+                    return Response({"success":False,"error":{"code":e.code,"message":e.message}}, status=e.status)
             code = _new_order_code()
             order=Order.objects.create(code=code, customer=account, status='AWAITING_SHIPPING', channel='WEB', currency='BRL', subtotal_cents=subtotal, discount_cents=discount, shipping_cents=None, total_cents=None, payment_method='PIX', payment_status='PENDING', customer_note=None, admin_note=None, idempotency_key=idempotency_key,
                                        shipping_recipient_name=customer.get('fullName'), shipping_phone=customer.get('phone'), shipping_cep=shipping.get('cep'), shipping_street=shipping.get('street'), shipping_number=shipping.get('number'), shipping_complement=shipping.get('complement'), shipping_district=shipping.get('district'), shipping_city=shipping.get('city'), shipping_state=str(shipping.get('state')).upper(), shipping_country='BR', created_at=now, updated_at=now)
@@ -314,13 +357,38 @@ def checkout_orders(request):
                 OrderItem.objects.create(order=order, product=product, variant=variant, product_name_snapshot=product.name, sku_snapshot=None, size_snapshot=size_label, color_snapshot=None, unit_price_cents=unit, quantity=qty, line_total_cents=unit*qty, created_at=now, updated_at=now)
             if coupon is not None:
                 CouponRedemption.objects.create(coupon=coupon, order=order, customer=account, code_snapshot=coupon.code, discount_cents=discount, created_at=now)
+            if chosen is not None:
+                _attach_shipping(order, quote, chosen, now)
     except IntegrityError:
         # Corrida na mesma idempotencyKey (MySQL: "Duplicate entry"; SQLite: "UNIQUE constraint").
         existing=Order.objects.filter(idempotency_key=idempotency_key).first()
         if existing:
             return Response({"success":True,"data":{"order":_public_order(existing),"idempotent":True,"nextStep":"AWAITING_SHIPPING_QUOTE","message":"Pedido já existia para esta idempotencyKey."}}, status=200)
         raise
+    if order.status == 'PENDING':
+        return Response({"success":True,"data":{"order":_public_order(order),"nextStep":"PAYMENT","message":"Pedido criado com o frete escolhido."}}, status=201)
     return Response({"success":True,"data":{"order":_public_order(order),"nextStep":"AWAITING_SHIPPING_QUOTE","message":"Pedido criado. Aguardando cotação de frete pelo administrador."}}, status=201)
+
+
+def _attach_shipping(order, quote, option, now):
+    """Grava no pedido o frete escolhido, com o valor da cotação feita pelo servidor."""
+    from apps.shipping.deliveries import carrier_code_for
+    from apps.shipping.models import Shipment
+
+    price=int(option['price_cents'])
+    carrier=carrier_code_for(option['carrier'])
+    order.shipping_cents=price
+    order.total_cents=int(order.subtotal_cents)-int(order.discount_cents or 0)+price
+    order.status='PENDING'
+    order.carrier=carrier
+    order.carrier_name=option['carrier'][:60] if carrier=='OTHER' else None
+    order.shipping_service=option['service'][:60]
+    order.updated_at=now
+    order.save()
+    Shipment.objects.create(order=order, quote=quote, provider=option['provider'], service_id=str(option['service_id'])[:32],
+                            carrier_name=option['carrier'][:60], service_name=option['service'][:60], price_cents=price,
+                            delivery_days_min=option.get('days_min'), delivery_days_max=option.get('days_max'),
+                            package=option.get('package') or {}, created_at=now, updated_at=now)
 
 
 def _new_order_code():

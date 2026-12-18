@@ -475,6 +475,15 @@ const VIEWS = [
     render: renderShipping,
   },
   {
+    id: 'deliveries',
+    label: 'Entregas',
+    icon: 'box',
+    perm: 'deliveries:read',
+    group: 'Operação',
+    subtitle: 'Transportadora, rastreio e movimentações dos pedidos pagos.',
+    render: renderDeliveries,
+  },
+  {
     id: 'payments',
     label: 'Pagamentos',
     icon: 'pix',
@@ -1122,6 +1131,490 @@ function bindReportControls(root, alive, range) {
 }
 
 // ---------------------------------------------------------------------------
+// Entregas
+// ---------------------------------------------------------------------------
+const DELIVERY_STATUS = {
+  PREPARING: ['Preparando pedido', 'info'],
+  SHIPPED: ['Enviado', 'info'],
+  IN_TRANSIT: ['Em trânsito', 'info'],
+  OUT_FOR_DELIVERY: ['Saiu para entrega', 'gold'],
+  DELIVERY_FAILED: ['Tentativa sem sucesso', 'warn'],
+  DELIVERED: ['Entregue', 'ok'],
+  RETURNED: ['Devolvido', 'danger'],
+};
+const deliveryFilters = { tab: 'pending', q: '' };
+
+function nowLocalInput() {
+  const d = new Date();
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 16);
+}
+
+async function renderDeliveries(root, alive) {
+  setActions(
+    `<button class="btn btn-ghost" type="button" id="dl-integrations" aria-label="Integrações de frete">${icon('truck')}<span class="btn-label">Integrações de frete</span></button>
+     <button class="btn btn-ghost" type="button" id="dl-refresh">${icon('refresh')}<span class="btn-label">Atualizar</span></button>`,
+  );
+  $('#dl-refresh').addEventListener('click', () => renderDeliveries(root, alive));
+  $('#dl-integrations').addEventListener('click', () => openShippingIntegrations());
+  const oauth = /melhorenvio=(conectado|erro)/.exec(globalThis.location.hash);
+  if (oauth) {
+    toast(
+      oauth[1] === 'conectado'
+        ? 'Melhor Envio conectado.'
+        : 'Não foi possível conectar o Melhor Envio. Tente de novo.',
+      oauth[1] === 'conectado' ? 'ok' : 'err',
+    );
+    globalThis.history.replaceState(null, '', globalThis.location.pathname + '#/deliveries');
+  }
+  const qs = new URLSearchParams({ tab: deliveryFilters.tab, q: deliveryFilters.q }).toString();
+  const res = await api(`/api/v1/admin/deliveries?${qs}`);
+  if (!alive()) return;
+  if (!res.ok) {
+    root.innerHTML = `<div class="panel">${errorState(res.error, 'dl-retry')}</div>`;
+    $('#dl-retry')?.addEventListener('click', () => renderDeliveries(root, alive));
+    return;
+  }
+  const { items, counts } = res.data;
+  const tabs = [
+    ['pending', 'Para enviar'],
+    ['shipped', 'A caminho'],
+    ['delivered', 'Entregues'],
+  ];
+  const empty = {
+    pending: 'Nenhum pedido pago esperando envio.',
+    shipped: 'Nenhuma entrega a caminho.',
+    delivered: 'Nenhuma entrega concluída ainda.',
+  }[deliveryFilters.tab];
+  const list = items.length
+    ? table(
+        [
+          {
+            label: 'Pedido',
+            primary: true,
+            render: (o) =>
+              `<div class="cell-main mono">${esc(o.code)}</div><div class="cell-sub">${esc(o.customerName || '—')}</div>`,
+          },
+          { label: 'Destino', render: (o) => `${esc(o.city || '—')}/${esc(o.state || '')}` },
+          {
+            label: 'Entrega',
+            render: (o) =>
+              o.deliveryStatus
+                ? badge(DELIVERY_STATUS, o.deliveryStatus)
+                : '<span class="badge">Sem movimentação</span>',
+          },
+          {
+            label: 'Transportadora',
+            render: (o) =>
+              o.carrierLabel
+                ? `<div>${esc(o.carrierLabel)}${o.service ? ` · ${esc(o.service)}` : ''}</div>${o.trackingCode ? `<div class="cell-sub mono">${esc(o.trackingCode)}</div>` : ''}`
+                : '<span class="muted">A definir</span>',
+          },
+          {
+            label: 'Previsão',
+            render: (o) =>
+              o.estimatedDeliveryDate
+                ? `${esc(fmtDate(`${o.estimatedDeliveryDate}T12:00:00`, false))}${o.late ? ' <span class="badge warn">Atrasada</span>' : ''}`
+                : '—',
+          },
+        ],
+        items,
+        { rowAttrs: (o) => `class="is-clickable" tabindex="0" data-id="${esc(o.id)}"` },
+      )
+    : `<div class="panel-body">${stateBox('empty', empty)}</div>`;
+  root.innerHTML = `<section class="panel">
+    <div class="toolbar">
+      <div class="period-tabs" role="group" aria-label="Situação das entregas">${tabs
+        .map(
+          ([k, l]) =>
+            `<button type="button" data-dtab="${k}" aria-pressed="${deliveryFilters.tab === k}">${esc(l)} (${num(counts[k] || 0)})</button>`,
+        )
+        .join('')}</div>
+      <label class="search"><span class="sr-only">Buscar entregas</span>${icon('search')}<input class="input" id="dl-q" type="search" placeholder="Pedido, cliente ou rastreio" value="${esc(deliveryFilters.q)}" /></label>
+    </div>${list}</section>`;
+  $$('[data-dtab]', root).forEach((b) =>
+    b.addEventListener('click', () => {
+      deliveryFilters.tab = b.dataset.dtab;
+      renderDeliveries(root, alive);
+    }),
+  );
+  let timer;
+  $('#dl-q', root).addEventListener('input', (e) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      deliveryFilters.q = e.target.value.trim();
+      renderDeliveries(root, alive).then(() => {
+        const q = $('#dl-q', root);
+        q?.focus();
+        q?.setSelectionRange(q.value.length, q.value.length);
+      });
+    }, 350);
+  });
+  onRowOpen(root, 'tr[data-id]', (id) => openDelivery(id, () => renderDeliveries(root, alive)));
+}
+
+async function openDelivery(id, onChange) {
+  drawer.loading('Entrega');
+  const res = await api(`/api/v1/admin/orders/${encodeURIComponent(id)}/delivery`);
+  if (!res.ok) {
+    drawer.open({ title: 'Entrega', body: errorState(res.error) });
+    return;
+  }
+  const { order: o, delivery: d, carriers } = res.data;
+  const canWrite = can('deliveries:write');
+  const ro = canWrite ? '' : 'disabled';
+  const carrierOpts = Object.entries(carriers)
+    .map(([k, l]) => `<option value="${k}" ${d.carrier === k ? 'selected' : ''}>${esc(l)}</option>`)
+    .join('');
+  const postedLocal = d.postedAt
+    ? (() => {
+        const p = new Date(d.postedAt);
+        p.setMinutes(p.getMinutes() - p.getTimezoneOffset());
+        return p.toISOString().slice(0, 16);
+      })()
+    : '';
+  const events = d.events.length
+    ? `<ol class="timeline">${d.events
+        .map(
+          (e) =>
+            `<li class="${e.status === 'DELIVERED' ? 'ok' : e.status === 'DELIVERY_FAILED' || e.status === 'RETURNED' ? 'danger' : ''}"><time>${esc(fmtDate(e.at))}${e.location ? ` · ${esc(e.location)}` : ''}</time>${esc(e.label)}${e.description ? ` — ${esc(e.description)}` : ''}${e.by ? `<span class="cell-sub"> por ${esc(e.by)}</span>` : ''}</li>`,
+        )
+        .join('')}</ol>`
+    : '<p class="muted small" style="margin:0">Nenhuma movimentação registrada.</p>';
+  const allowed = d.allowedEvents || [];
+  const eventForm =
+    canWrite && allowed.length
+      ? `<section><h3 class="section-title">Registrar movimentação</h3>
+        <form id="dv-event" class="form-grid">
+          <label class="field"><span>Situação</span><select class="select" id="dv-status" required>${allowed
+            .map((s) => `<option value="${s}">${esc((DELIVERY_STATUS[s] || [s])[0])}</option>`)
+            .join('')}</select></label>
+          <label class="field"><span>Quando</span><input class="input" type="datetime-local" id="dv-when" value="${nowLocalInput()}" max="${nowLocalInput()}" required></label>
+          <label class="field"><span>Local <span class="hint">(opcional)</span></span><input class="input" id="dv-loc" maxlength="120" placeholder="Ex.: Curitiba/PR"></label>
+          <label class="field"><span>Observação <span class="hint">(opcional, a cliente vê)</span></span><input class="input" id="dv-desc" maxlength="200"></label>
+          <p class="hint span-2 muted small">Registre só o que a transportadora informou. “Enviado” exige a transportadora escolhida acima.</p>
+          <div class="span-2"><button class="btn btn-primary" type="submit" id="dv-event-save">Registrar</button></div>
+        </form></section>`
+      : '';
+  drawer.open({
+    title: `Entrega · ${o.code}`,
+    subtitle: `${o.customerName || ''} · ${o.city || ''}/${o.state || ''} · CEP ${o.cep || '—'}`,
+    body: `
+      <div style="display:flex;gap:8px;flex-wrap:wrap">${badge(ORDER_STATUS, o.status)}${d.status ? badge(DELIVERY_STATUS, d.status) : '<span class="badge">Sem movimentação</span>'}${d.late ? '<span class="badge warn">Previsão vencida</span>' : ''}</div>
+      <section><h3 class="section-title">Dados do envio</h3>
+        <form id="dv-details" class="form-grid">
+          <label class="field"><span>Transportadora</span><select class="select" id="dv-carrier" ${ro}><option value="">Selecione</option>${carrierOpts}</select></label>
+          <label class="field" id="dv-carrier-name-wrap" ${d.carrier === 'OTHER' ? '' : 'hidden'}><span>Nome da transportadora</span><input class="input" id="dv-carrier-name" maxlength="60" value="${esc(d.carrierName || '')}" ${ro}></label>
+          <label class="field"><span>Modalidade <span class="hint">(opcional)</span></span><input class="input" id="dv-service" maxlength="60" placeholder="Ex.: PAC, SEDEX" value="${esc(d.service || '')}" ${ro}></label>
+          <label class="field"><span>Código de rastreio</span><input class="input mono" id="dv-code" maxlength="40" autocomplete="off" placeholder="Ex.: QB123456789BR" value="${esc(d.trackingCode || '')}" ${ro}></label>
+          <label class="field"><span>Postado em <span class="hint">(opcional)</span></span><input class="input" type="datetime-local" id="dv-posted" value="${esc(postedLocal)}" max="${nowLocalInput()}" ${ro}></label>
+          <label class="field"><span>Previsão de entrega <span class="hint">(informada pela transportadora)</span></span><input class="input" type="date" id="dv-eta" value="${esc(d.estimatedDeliveryDate || '')}" ${ro}></label>
+          ${canWrite ? '<div class="span-2"><button class="btn btn-ghost" type="submit" id="dv-save">Salvar dados do envio</button></div>' : ''}
+        </form>
+      </section>
+      ${shipmentSection(o, d, canWrite)}
+      ${eventForm}
+      <section><h3 class="section-title">Movimentações</h3>${events}</section>`,
+  });
+  wireShipmentActions(id, o, d, onChange);
+  $('#dv-carrier')?.addEventListener('change', (e) => {
+    $('#dv-carrier-name-wrap').hidden = e.target.value !== 'OTHER';
+  });
+  $('#dv-details')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const posted = $('#dv-posted').value;
+    const body = {
+      carrier: $('#dv-carrier').value,
+      carrierName: $('#dv-carrier-name').value.trim(),
+      service: $('#dv-service').value.trim(),
+      trackingCode: $('#dv-code').value.trim(),
+      postedAt: posted ? new Date(posted).toISOString() : null,
+      estimatedDeliveryDate: $('#dv-eta').value || null,
+    };
+    const btn = $('#dv-save');
+    setBusy(btn, true);
+    const r = await api(`/api/v1/admin/orders/${encodeURIComponent(id)}/delivery`, {
+      method: 'PATCH',
+      body,
+    });
+    setBusy(btn, false);
+    if (!r.ok) {
+      toast(r.error, 'err');
+      return;
+    }
+    toast('Dados do envio salvos.');
+    onChange?.();
+    openDelivery(id, onChange);
+  });
+  $('#dv-event')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const status = $('#dv-status').value;
+    if (status === 'DELIVERED' || status === 'RETURNED') {
+      const yes = await confirmDialog({
+        title: status === 'DELIVERED' ? 'Confirmar entrega?' : 'Registrar devolução?',
+        text: `Depois disso não é possível registrar outras movimentações no pedido ${o.code}.`,
+        okLabel: 'Registrar',
+      });
+      if (!yes) return;
+    }
+    const btn = $('#dv-event-save');
+    setBusy(btn, true);
+    const r = await api(`/api/v1/admin/orders/${encodeURIComponent(id)}/delivery/events`, {
+      method: 'POST',
+      body: {
+        status,
+        occurredAt: new Date($('#dv-when').value).toISOString(),
+        location: $('#dv-loc').value.trim() || null,
+        description: $('#dv-desc').value.trim() || null,
+      },
+    });
+    setBusy(btn, false);
+    if (!r.ok) {
+      toast(r.error, 'err');
+      return;
+    }
+    toast(`${o.code}: ${(DELIVERY_STATUS[status] || [status])[0]}.`);
+    onChange?.();
+    openDelivery(id, onChange);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Frete escolhido, etiqueta e rastreio (Melhor Envio / Correios)
+// ---------------------------------------------------------------------------
+function packageText(pkg) {
+  if (!pkg) return '—';
+  if (Array.isArray(pkg.packages) && pkg.packages.length) {
+    return pkg.packages
+      .map((v) => {
+        const dm = v.dimensions || {};
+        return `${esc(v.weightKg ?? '?')} kg · ${esc(dm.length ?? '?')} × ${esc(dm.width ?? '?')} × ${esc(dm.height ?? '?')} cm`;
+      })
+      .join('<br>');
+  }
+  if (pkg.weightGrams) {
+    return `${esc(pkg.weightGrams)} g · ${esc(pkg.lengthCm)} × ${esc(pkg.widthCm)} × ${esc(pkg.heightCm)} cm`;
+  }
+  return '—';
+}
+
+function daysText(dd) {
+  if (!dd || (!dd.min && !dd.max)) return '—';
+  return dd.min && dd.max && dd.min !== dd.max
+    ? `${dd.min} a ${dd.max} dias`
+    : `${dd.max || dd.min} dias`;
+}
+
+function shipmentSection(o, d, canWrite) {
+  const sh = d.shipment;
+  const canSync =
+    canWrite &&
+    ((sh && sh.labelSupported && sh.labelStatus !== 'NONE') ||
+      (d.carrier === 'CORREIOS' && d.trackingCode));
+  const sync = canSync
+    ? `<button class="btn btn-ghost btn-sm" type="button" id="sh-sync">${icon('refresh')} Atualizar rastreio</button>${sh?.trackingSyncedAt ? `<span class="hint">Última consulta: ${esc(fmtDate(sh.trackingSyncedAt))}</span>` : ''}`
+    : '';
+  if (!sh) {
+    return sync
+      ? `<section><h3 class="section-title">Rastreio</h3><div class="row-actions">${sync}</div></section>`
+      : '';
+  }
+  const rows = [
+    ['Origem da cotação', esc(sh.providerLabel)],
+    ['Serviço', `${esc(sh.carrier)} · ${esc(sh.service)}`],
+    ['Frete cobrado da cliente', esc(money(sh.priceCents))],
+    ['Prazo cotado', esc(daysText(sh.deliveryDays))],
+    ['Pacote', packageText(sh.package)],
+    ['Etiqueta', esc(sh.labelStatusLabel)],
+  ];
+  if (sh.providerProtocol)
+    rows.push(['Protocolo', `<span class="mono">${esc(sh.providerProtocol)}</span>`]);
+  const box = `<div class="box">${rows.map(([k, v]) => `<div class="box-row"><span class="muted">${k}</span><span>${v}</span></div>`).join('')}</div>`;
+  const error = sh.lastError
+    ? `<p class="form-error" role="alert">Último erro do fornecedor: ${esc(sh.lastError)}</p>`
+    : '';
+  let actions = '';
+  const canLabel = can('shipping:labels') && o.status !== 'CANCELED';
+  if (!sh.labelSupported) {
+    actions =
+      '<p class="hint">Etiqueta dos Correios: gere a pré-postagem no sistema dos Correios com o contrato da loja e depois informe o código de rastreio em “Dados do envio”.</p>';
+  } else if (canLabel && sh.labelStatus === 'NONE') {
+    actions = `<form id="sh-prepare" class="form-grid">
+        <label class="field"><span>CPF ou CNPJ da destinatária</span><input class="input" id="sh-doc" inputmode="numeric" autocomplete="off" maxlength="18" required></label>
+        <label class="field"><span>Chave da NF-e <span class="hint">(opcional)</span></span><input class="input mono" id="sh-nfe" inputmode="numeric" autocomplete="off" maxlength="54"></label>
+        <p class="hint span-2">Sem NF-e, a etiqueta vai com declaração de conteúdo. O documento é enviado ao Melhor Envio e não fica guardado na loja.</p>
+        <div class="span-2"><button class="btn btn-ghost" type="submit" id="sh-prepare-btn">Preparar etiqueta (sem pagar)</button></div>
+      </form>`;
+  } else if (canLabel && sh.labelStatus === 'IN_CART') {
+    actions = `<div class="row-actions"><button class="btn btn-primary" type="button" id="sh-buy">Comprar etiqueta · ${esc(money(sh.labelPriceCents))}</button>
+      <button class="btn btn-ghost" type="button" id="sh-remove">Remover do carrinho</button></div>
+      <p class="hint">A compra usa o saldo da carteira do Melhor Envio.</p>`;
+  } else if (canLabel && sh.labelStatus === 'PURCHASED') {
+    actions =
+      '<div class="row-actions"><button class="btn btn-primary" type="button" id="sh-generate">Gerar etiqueta</button></div>';
+  } else if (sh.labelStatus === 'GENERATED' && canLabel) {
+    actions =
+      '<div class="row-actions"><button class="btn btn-primary" type="button" id="sh-print">Abrir etiqueta para imprimir</button><span id="sh-print-link"></span></div>';
+  }
+  return `<section><h3 class="section-title">Frete escolhido</h3>${box}${error}${actions}${sync ? `<div class="row-actions">${sync}</div>` : ''}</section>`;
+}
+
+function wireShipmentActions(id, o, d, onChange) {
+  const base = `/api/v1/admin/orders/${encodeURIComponent(id)}/shipment`;
+  const after = (r, msg) => {
+    if (!r.ok) {
+      toast(r.error, 'err');
+      openDelivery(id, onChange);
+      return false;
+    }
+    if (msg) toast(msg);
+    onChange?.();
+    return true;
+  };
+  $('#sh-prepare')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('#sh-prepare-btn');
+    setBusy(btn, true);
+    const r = await api(`${base}/label`, {
+      method: 'POST',
+      body: { recipientDocument: $('#sh-doc').value, invoiceKey: $('#sh-nfe').value || null },
+    });
+    setBusy(btn, false);
+    if (after(r, 'Etiqueta no carrinho do Melhor Envio. Confira o valor antes de comprar.'))
+      openDelivery(id, onChange);
+  });
+  $('#sh-buy')?.addEventListener('click', async () => {
+    const price = d.shipment.labelPriceCents;
+    const yes = await confirmDialog({
+      title: 'Comprar etiqueta?',
+      text: `Pedido ${o.code}: ${d.shipment.carrier} · ${d.shipment.service} por ${money(price)}, pago com o saldo do Melhor Envio. Esta ação não gera uma segunda etiqueta.`,
+      okLabel: 'Comprar etiqueta',
+    });
+    if (!yes) return;
+    const btn = $('#sh-buy');
+    setBusy(btn, true);
+    const r = await api(`${base}/label/purchase`, {
+      method: 'POST',
+      body: { confirm: true, confirmPriceCents: price },
+    });
+    setBusy(btn, false);
+    if (after(r, 'Etiqueta comprada.')) openDelivery(id, onChange);
+  });
+  $('#sh-generate')?.addEventListener('click', async () => {
+    const btn = $('#sh-generate');
+    setBusy(btn, true);
+    const r = await api(`${base}/label/purchase`, {
+      method: 'POST',
+      body: { confirm: true, confirmPriceCents: d.shipment.labelPriceCents },
+    });
+    setBusy(btn, false);
+    if (after(r, 'Etiqueta gerada.')) openDelivery(id, onChange);
+  });
+  $('#sh-remove')?.addEventListener('click', async () => {
+    const yes = await confirmDialog({
+      title: 'Remover do carrinho?',
+      text: 'A etiqueta ainda não paga sai do carrinho do Melhor Envio.',
+      okLabel: 'Remover',
+      danger: true,
+    });
+    if (!yes) return;
+    const r = await api(`${base}/label`, { method: 'DELETE' });
+    if (after(r, 'Etiqueta removida do carrinho.')) openDelivery(id, onChange);
+  });
+  $('#sh-print')?.addEventListener('click', async () => {
+    const btn = $('#sh-print');
+    setBusy(btn, true);
+    const r = await api(`${base}/label/print`, { method: 'POST', body: {} });
+    setBusy(btn, false);
+    if (!r.ok) {
+      toast(r.error, 'err');
+      return;
+    }
+    const url = r.data.url;
+    if (/^https:\/\//.test(url)) {
+      $('#sh-print-link').innerHTML =
+        `<a class="btn btn-ghost" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Abrir etiqueta</a>`;
+    }
+  });
+  $('#sh-sync')?.addEventListener('click', async () => {
+    const btn = $('#sh-sync');
+    setBusy(btn, true);
+    const r = await api(`${base}/tracking/sync`, { method: 'POST', body: {} });
+    setBusy(btn, false);
+    if (!r.ok) {
+      toast(r.error, 'err');
+      return;
+    }
+    toast(
+      r.data.changed ? `${r.data.changed} movimentação(ões) nova(s).` : 'Sem movimentações novas.',
+    );
+    onChange?.();
+    openDelivery(id, onChange);
+  });
+}
+
+async function openShippingIntegrations() {
+  drawer.loading('Integrações de frete');
+  const res = await api('/api/v1/admin/shipping/integrations');
+  if (!res.ok) {
+    drawer.open({ title: 'Integrações de frete', body: errorState(res.error) });
+    return;
+  }
+  const { melhorEnvio: me, correios: co } = res.data;
+  const list = (items) =>
+    items.length
+      ? `<ul class="hint">${items.map((x) => `<li class="mono">${esc(x)}</li>`).join('')}</ul>`
+      : '<p class="hint">Nada faltando.</p>';
+  const meState =
+    !me.missingForQuotes.length && me.connected
+      ? '<span class="badge ok">Pronto para cotar</span>'
+      : '<span class="badge warn">Incompleto</span>';
+  const coState = !co.missing.length
+    ? '<span class="badge ok">Pronto para cotar</span>'
+    : '<span class="badge warn">Incompleto</span>';
+  const mode =
+    { env_token: 'Token do servidor (variável de ambiente)', oauth: 'Conta conectada pelo painel' }[
+      me.connectionMode
+    ] || 'Não conectado';
+  drawer.open({
+    title: 'Integrações de frete',
+    subtitle:
+      'As credenciais ficam só no servidor; aqui aparecem apenas os nomes do que falta configurar.',
+    body: `
+      <section><h3 class="section-title">Melhor Envio ${meState}</h3>
+        <div class="box">
+          <div class="box-row"><span class="muted">Ambiente</span><span>${esc(me.environment === 'production' ? 'Produção' : 'Sandbox (testes)')}</span></div>
+          <div class="box-row"><span class="muted">Conexão</span><span>${esc(mode)}</span></div>
+          ${me.tokenExpiresAt ? `<div class="box-row"><span class="muted">Token renova em</span><span>${esc(fmtDate(me.tokenExpiresAt))}</span></div>` : ''}
+        </div>
+        <p class="hint">Falta para cotar:</p>${list(me.missingForQuotes)}
+        <p class="hint">Falta para comprar etiquetas:</p>${list(me.missingForLabels)}
+        ${me.canConnect ? '<div class="row-actions"><button class="btn btn-primary" type="button" id="me-connect">Conectar conta do Melhor Envio</button></div>' : ''}
+      </section>
+      <section><h3 class="section-title">Correios (contrato da loja) ${coState}</h3>
+        <div class="box">
+          <div class="box-row"><span class="muted">Ambiente</span><span>${esc(co.environment === 'producao' ? 'Produção' : 'Homologação (testes)')}</span></div>
+          <div class="box-row"><span class="muted">Serviços</span><span>${co.services.length ? co.services.map((x) => `${esc(x.name)} <span class="mono">${esc(x.code)}</span>`).join(', ') : '—'}</span></div>
+        </div>
+        <p class="hint">Falta para cotar e rastrear:</p>${list(co.missing)}
+        <p class="hint">A pré-postagem (etiqueta) dos Correios continua no sistema dos Correios.</p>
+      </section>`,
+  });
+  $('#me-connect')?.addEventListener('click', async () => {
+    const r = await api('/api/v1/admin/shipping/melhorenvio/authorize', {
+      method: 'POST',
+      body: {},
+    });
+    if (!r.ok) {
+      toast(r.error, 'err');
+      return;
+    }
+    if (/^https:\/\/(sandbox\.)?melhorenvio\.com\.br\//.test(r.data.url))
+      globalThis.location.assign(r.data.url);
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Pedidos
 // ---------------------------------------------------------------------------
 const orderFilters = { q: '', status: '', paymentStatus: '', page: 1 };
@@ -1336,6 +1829,7 @@ async function openOrder(id, onChange) {
         </div>
       </section>
       <section><h3 class="section-title">Pagamentos</h3><div class="box">${payments || '<div class="box-row muted">Nenhuma cobrança gerada.</div>'}</div></section>
+      ${o.paymentStatus === 'PAID' && o.delivery && can('deliveries:read') ? `<section><h3 class="section-title">Entrega</h3><div class="box"><div class="box-row"><div><div class="cell-main">${o.delivery.statusLabel ? esc(o.delivery.statusLabel) : 'Sem movimentação'}</div><div class="cell-sub">${esc(o.delivery.carrierLabel || 'Transportadora a definir')}${o.delivery.trackingCode ? ` · ${esc(o.delivery.trackingCode)}` : ''}</div></div><button class="btn btn-ghost btn-sm" type="button" id="od-delivery">Gerenciar entrega</button></div></div></section>` : ''}
       ${o.customerNote ? `<section><h3 class="section-title">Observação do cliente</h3><p style="margin:0">${esc(o.customerNote)}</p></section>` : ''}
       ${o.adminNote && !canUpdate ? `<section><h3 class="section-title">Nota interna</h3><p style="margin:0">${esc(o.adminNote)}</p></section>` : ''}
       <section><h3 class="section-title">Histórico</h3><ol class="timeline">${events
@@ -1347,6 +1841,7 @@ async function openOrder(id, onChange) {
       : '',
   });
   $('#od-customer')?.addEventListener('click', () => openCustomer(o.customer.id));
+  $('#od-delivery')?.addEventListener('click', () => openDelivery(o.id, onChange));
   $('#os-next')?.addEventListener('change', (e) => {
     const field = $('#os-tracking-field');
     if (field) field.hidden = e.target.value !== 'SHIPPED';
@@ -1866,6 +2361,14 @@ async function openProductForm(id, onSaved) {
         .join('')}</select></label>
       <label class="field"><span>Preço PIX *</span><span class="input-prefix"><b>R$</b><input class="input" name="pricePix" inputmode="decimal" placeholder="149,90" required value="${esc(centsToInput(p.pricePixCents))}" ${dis} /></span></label>
       <label class="field"><span>Preço normal <span class="hint">(referência, opcional)</span></span><span class="input-prefix"><b>R$</b><input class="input" name="priceNormal" inputmode="decimal" placeholder="159,90" value="${esc(centsToInput(p.priceNormalCents))}" ${dis} /></span></label>
+      <fieldset class="field span-2 measures"><legend>Peça embalada, para o frete <span class="hint">(sem esses dados o frete é cotado à mão)</span></legend>
+        <div class="measures-grid">
+          <label class="field"><span>Peso (g)</span><input class="input" name="weightGrams" inputmode="numeric" placeholder="350" value="${esc(p.weightGrams ?? '')}" ${dis} /></label>
+          <label class="field"><span>Comprimento (cm)</span><input class="input" name="lengthCm" inputmode="numeric" placeholder="30" value="${esc(p.lengthCm ?? '')}" ${dis} /></label>
+          <label class="field"><span>Largura (cm)</span><input class="input" name="widthCm" inputmode="numeric" placeholder="25" value="${esc(p.widthCm ?? '')}" ${dis} /></label>
+          <label class="field"><span>Altura (cm)</span><input class="input" name="heightCm" inputmode="numeric" placeholder="4" value="${esc(p.heightCm ?? '')}" ${dis} /></label>
+        </div>
+      </fieldset>
       <label class="field span-2"><span>Descrição</span><textarea class="textarea" name="description" rows="4" ${dis}>${esc(p.description || '')}</textarea></label>
       <div class="field span-2"><span>Tamanhos disponíveis</span>${sizeHtml}<span class="hint">Desmarcar um tamanho o desativa; o estoque e o histórico continuam guardados.</span></div>
       ${!id ? `<label class="check span-2"><input type="checkbox" name="isActive" checked ${dis} /> Publicar na loja ao salvar</label>` : ''}
@@ -2024,6 +2527,23 @@ async function openProductForm(id, onSaved) {
       return fieldError(form.pricePix, 'Preço PIX inválido. Exemplo: 149,90.');
     if (normalRaw && priceNormalCents === null)
       return fieldError(form.priceNormal, 'Preço normal inválido.');
+    const measures = {};
+    for (const [name, max, label] of [
+      ['weightGrams', 30000, 'Peso'],
+      ['lengthCm', 200, 'Comprimento'],
+      ['widthCm', 200, 'Largura'],
+      ['heightCm', 200, 'Altura'],
+    ]) {
+      const raw = form[name].value.trim();
+      if (!raw) {
+        measures[name] = null;
+        continue;
+      }
+      const value = Number(raw);
+      if (!Number.isInteger(value) || value < 1 || value > max)
+        return fieldError(form[name], `${label} inválido: use um número inteiro de 1 a ${max}.`);
+      measures[name] = value;
+    }
     const checked = $$('input[name="size"]', form)
       .filter((c) => c.checked)
       .map((c) => c.value);
@@ -2041,6 +2561,7 @@ async function openProductForm(id, onSaved) {
       description: form.description.value.trim() || null,
       pricePixCents,
       priceNormalCents,
+      ...measures,
     };
     if (variants.length) body.variants = variants;
     if (!id) body.isActive = form.isActive.checked;

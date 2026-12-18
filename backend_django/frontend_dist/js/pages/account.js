@@ -176,25 +176,55 @@ function esc(v) {
   return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 }
 
+function fmtDay(iso) {
+  if (!iso) return '';
+  const d = new Date(`${iso}T12:00:00`);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('pt-BR');
+}
+
+function deliveryHtml(dl) {
+  if (!dl || (!dl.carrierLabel && !dl.trackingCode && !(dl.events || []).length && !dl.service)) return '';
+  const rows = [];
+  if (dl.carrierLabel) rows.push(`<div><dt>Transportadora</dt><dd>${esc(dl.carrierLabel)}${dl.service ? ` · ${esc(dl.service)}` : ''}</dd></div>`);
+  if (dl.trackingCode) {
+    const link = dl.trackingPage ? ` <a href="${esc(dl.trackingPage)}" target="_blank" rel="noopener noreferrer" style="color:#A8D5EA">Rastrear no site da transportadora</a>` : '';
+    rows.push(`<div><dt>Código de rastreio</dt><dd><code>${esc(dl.trackingCode)}</code>${link}</dd></div>`);
+  }
+  if (dl.statusLabel) rows.push(`<div><dt>Situação</dt><dd>${esc(dl.statusLabel)}</dd></div>`);
+  if (dl.postedAt) rows.push(`<div><dt>Postado em</dt><dd>${esc(fmtDate(dl.postedAt))}</dd></div>`);
+  if (dl.deliveredAt) rows.push(`<div><dt>Entregue em</dt><dd>${esc(fmtDate(dl.deliveredAt))}</dd></div>`);
+  else if (dl.estimatedDeliveryDate) rows.push(`<div><dt>Previsão de entrega</dt><dd>${esc(fmtDay(dl.estimatedDeliveryDate))}${dl.late ? ' <span class="order-late">(prazo passou; estamos acompanhando)</span>' : ''}</dd></div>`);
+  else if (dl.deliveryDays && (dl.deliveryDays.min || dl.deliveryDays.max)) {
+    const lo = dl.deliveryDays.min || dl.deliveryDays.max;
+    const hi = dl.deliveryDays.max || dl.deliveryDays.min;
+    rows.push(`<div><dt>Prazo estimado</dt><dd>${lo === hi ? `${hi}` : `${lo} a ${hi}`} dias após a postagem</dd></div>`);
+  }
+  if (dl.lastUpdate) rows.push(`<div><dt>Última atualização</dt><dd>${esc(fmtDate(dl.lastUpdate))}</dd></div>`);
+  const events = (dl.events || []).length
+    ? `<h3 style="margin:18px 0 0;font-size:1rem">Movimentações da entrega</h3><ol class="order-timeline">${dl.events.map((e) => `<li class="${e.status === 'DELIVERED' ? 'ok' : e.status === 'DELIVERY_FAILED' || e.status === 'RETURNED' ? 'warn' : ''}"><time datetime="${esc(e.at)}">${esc(fmtDate(e.at))}${e.location ? ` · ${esc(e.location)}` : ''}</time>${esc(e.label)}${e.description ? `<span class="order-event-note">${esc(e.description)}</span>` : ''}</li>`).join('')}</ol>`
+    : '';
+  return `<h3 style="margin:18px 0 0;font-size:1rem">Entrega</h3>${rows.length ? `<dl class="order-delivery">${rows.join('')}</dl>` : ''}${events}`;
+}
+
 function orderTrackingHtml(ord) {
-  const prog = ord.progress || { steps: [], current: 0 };
-  const steps = prog.canceled
-    ? '<p class="order-canceled">Pedido cancelado</p>'
-    : `<ol class="order-steps" aria-label="Andamento do pedido">${(prog.steps || []).map((label, i) => {
+  const prog = ord.progress || { steps: [], current: -1 };
+  let steps;
+  if (prog.canceled) steps = '<p class="order-canceled">Pedido cancelado</p>';
+  else {
+    const note = prog.awaitingPayment ? '<p class="order-waiting">O acompanhamento começa quando o pagamento for aprovado.</p>' : '';
+    steps = `${note}<ol class="order-steps" aria-label="Andamento do pedido">${(prog.steps || []).map((label, i) => {
       const cls = i < prog.current ? 'is-done' : i === prog.current ? 'is-now' : '';
       const sr = i < prog.current ? ' (concluído)' : i === prog.current ? ' (etapa atual)' : '';
       return `<li class="${cls}"${i === prog.current ? ' aria-current="step"' : ''}>${esc(label)}<span class="sr-only">${sr}</span></li>`;
     }).join('')}</ol>`;
-  const tracking = ord.trackingCode
-    ? `<p class="order-tracking">Código de rastreio: <code>${esc(ord.trackingCode)}</code></p>`
-    : '';
+  }
   const timeline = (ord.timeline || []).length
-    ? `<h3 style="margin:18px 0 0;font-size:1rem">Histórico</h3><ol class="order-timeline">${ord.timeline.map((e) => `<li class="${esc(e.tone || '')}"><time datetime="${esc(e.at)}">${esc(fmtDate(e.at))}</time>${esc(e.label)}</li>`).join('')}</ol>`
+    ? `<h3 style="margin:18px 0 0;font-size:1rem">Histórico do pedido</h3><ol class="order-timeline">${ord.timeline.map((e) => `<li class="${esc(e.tone || '')}"><time datetime="${esc(e.at)}">${esc(fmtDate(e.at))}</time>${esc(e.label)}</li>`).join('')}</ol>`
     : '';
   const items = (ord.items || []).map((it) => `<div>${esc(it.productName || 'Produto')} (${esc(it.size || '-')}) x${Number(it.quantity) || 0} — ${fmtMoney(it.lineTotalCents)}</div>`).join('');
   const discount = ord.discountCents ? ` · Desconto: −${fmtMoney(ord.discountCents)}` : '';
   const shipping = ord.shippingCents === null || ord.shippingCents === undefined ? 'a calcular' : fmtMoney(ord.shippingCents);
-  return `${steps}${tracking}${timeline}<h3 style="margin:18px 0 0;font-size:1rem">Itens</h3><div class="order-items">${items}</div><p class="checkout-muted" style="margin:10px 0 0">Subtotal: ${fmtMoney(ord.subtotalCents)} · Frete: ${shipping}${discount}</p>`;
+  return `${steps}${deliveryHtml(ord.delivery)}${timeline}<h3 style="margin:18px 0 0;font-size:1rem">Itens</h3><div class="order-items">${items}</div><p class="checkout-muted" style="margin:10px 0 0">Subtotal: ${fmtMoney(ord.subtotalCents)} · Frete: ${shipping}${discount}</p>`;
 }
 
 async function initOrders() {

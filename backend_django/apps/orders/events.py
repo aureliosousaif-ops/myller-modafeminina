@@ -34,15 +34,10 @@ TONES = {"CANCELED": "danger", "FAILED": "danger", "EXPIRED": "warn", "PAYMENT_R
          "PAID": "ok", "SHIPPED": "ok", "DELIVERED": "ok"}
 
 # Etapas mostradas no acompanhamento da cliente
-STEPS = [
-    ("PLACED", "Pedido feito"),
-    ("PAID", "Pagamento"),
-    ("PICKING", "Separação"),
-    ("SHIPPED", "Enviado"),
-    ("DELIVERED", "Entregue"),
-]
-_STEP_INDEX = {"DRAFT": 0, "AWAITING_SHIPPING": 0, "PENDING": 0, "CONFIRMED": 0, "PAYMENT_REVIEW": 0,
-               "PAID": 1, "PICKING": 2, "SHIPPED": 3, "DELIVERED": 4}
+STEPS = ["Pedido confirmado", "Preparando pedido", "Enviado", "Em trânsito", "Saiu para entrega", "Entregue"]
+_STATUS_STEP = {"PAID": 0, "PICKING": 1, "SHIPPED": 2, "DELIVERED": 5}
+_DELIVERY_STEP = {"PREPARING": 1, "SHIPPED": 2, "IN_TRANSIT": 3, "DELIVERY_FAILED": 3, "OUT_FOR_DELIVERY": 4,
+                  "DELIVERED": 5}
 
 
 def record_change(order_id, previous, current):
@@ -97,7 +92,11 @@ def timeline(order):
 
 
 def progress(order):
-    """Etapa atual do acompanhamento (-1 quando cancelado)."""
+    """Etapa atual (índice em STEPS). -1 antes do pagamento ou quando cancelado."""
+    base = {"steps": STEPS, "canceled": order.status == "CANCELED", "awaitingPayment": False}
     if order.status == "CANCELED":
-        return {"steps": [label for _k, label in STEPS], "current": -1, "canceled": True}
-    return {"steps": [label for _k, label in STEPS], "current": _STEP_INDEX.get(order.status, 0), "canceled": False}
+        return {**base, "current": -1}
+    if order.payment_status != "PAID" or order.status not in _STATUS_STEP:
+        return {**base, "current": -1, "awaitingPayment": order.status != "PAYMENT_REVIEW"}
+    current = max(_STATUS_STEP[order.status], _DELIVERY_STEP.get(order.delivery_status, 0))
+    return {**base, "current": current, "returned": order.delivery_status == "RETURNED"}

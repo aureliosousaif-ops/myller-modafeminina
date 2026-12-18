@@ -113,6 +113,238 @@ function fillFromAccount(customer) {
   $('checkout-account').hidden = false;
 }
 
+/* ---------- Endereço: CEP automático e endereços salvos ---------- */
+const ADDRESS_FIELDS = ['cep', 'street', 'number', 'complement', 'district', 'city', 'state'];
+let lastCepLookup = '';
+
+function formatCep(value) {
+  const d = String(value || '').replace(/\D/g, '').slice(0, 8);
+  return d.length > 5 ? `${d.slice(0, 5)}-${d.slice(5)}` : d;
+}
+
+function setCepStatus(text, type = '') {
+  const el = $('cep-status');
+  if (!el) return;
+  el.textContent = text;
+  el.className = 'checkout-muted' + (type ? ' checkout-cep--' + type : '');
+}
+
+async function lookupCep(digits) {
+  if (digits === lastCepLookup) return;
+  lastCepLookup = digits;
+  const form = $('checkout-form');
+  setCepStatus('Buscando endereço…');
+  let res;
+  let data;
+  try {
+    ({ res, data } = await api(`/api/v1/public/cep/${digits}`));
+  } catch {
+    res = { ok: false, status: 0 };
+  }
+  if (digits !== lastCepLookup) return; // a cliente já digitou outro CEP
+  if (res.ok && data?.success) {
+    const a = data.data.address;
+    ['street', 'district', 'city', 'state'].forEach((name) => {
+      const el = form.elements.namedItem(name);
+      if (el && a[name]) el.value = a[name];
+    });
+    setCepStatus(`Endereço encontrado: ${a.city}/${a.state}. Confira e informe o número.`, 'ok');
+    const number = form.elements.namedItem(a.street ? 'number' : 'street');
+    if (number && !number.value) number.focus();
+  } else if (res.status === 404 || res.status === 400) {
+    setCepStatus(data?.error?.message || 'CEP não encontrado. Confira os números.', 'error');
+  } else {
+    setCepStatus('Não foi possível consultar o CEP agora. Preencha o endereço manualmente.', 'warn');
+  }
+}
+
+function setupCep() {
+  const input = $('checkout-form').elements.namedItem('cep');
+  if (!input) return;
+  input.addEventListener('input', () => {
+    input.value = formatCep(input.value);
+    const digits = input.value.replace(/\D/g, '');
+    if (digits.length === 8) {
+      lookupCep(digits);
+      fetchShippingQuote();
+    } else {
+      lastCepLookup = '';
+      if (shippingQuote || shippingChoice) clearShippingQuote();
+    }
+  });
+  const state = $('checkout-form').elements.namedItem('state');
+  state?.addEventListener('input', () => { state.value = state.value.replace(/[^a-z]/gi, '').toUpperCase(); });
+}
+
+function fillAddress(a) {
+  const form = $('checkout-form');
+  ADDRESS_FIELDS.forEach((name) => {
+    const el = form.elements.namedItem(name);
+    if (el) el.value = name === 'cep' ? formatCep(a[name]) : a[name] || '';
+  });
+  lastCepLookup = String(a.cep || '').replace(/\D/g, '');
+  setCepStatus('Endereço salvo preenchido. Confira antes de finalizar.', 'ok');
+  fetchShippingQuote();
+}
+
+async function loadSavedAddresses() {
+  const { res, data } = await api('/api/v1/store/me/addresses').catch(() => ({ res: { ok: false } }));
+  if (!res.ok || !data?.success) return;
+  const items = (data.data.items || []).filter((a) => a.cep && a.street);
+  if (!items.length) return;
+  const select = $('saved-address');
+  items.forEach((a) => {
+    const opt = document.createElement('option');
+    opt.value = a.id;
+    opt.textContent = `${a.label || 'Endereço'} · ${a.street}, ${a.number || 's/n'} · ${a.city || ''}/${a.state || ''}`;
+    select.appendChild(opt);
+  });
+  $('saved-address-wrap').hidden = false;
+  select.addEventListener('change', () => {
+    const a = items.find((x) => x.id === select.value);
+    if (a) fillAddress(a);
+  });
+  const form = $('checkout-form');
+  const empty = ADDRESS_FIELDS.every((n) => !form.elements.namedItem(n)?.value);
+  const preferred = items.find((a) => a.isDefault) || items[0];
+  if (empty && preferred) {
+    select.value = preferred.id;
+    fillAddress(preferred);
+  }
+}
+
+/* ---------- Frete: cotação no servidor (Melhor Envio + Correios) ---------- */
+let shippingQuote = null; // { quoteId, options, partial, manualFallback }
+let shippingChoice = null; // chave da opção escolhida
+let shippingSort = 'price';
+let quoteSeq = 0;
+const SHIPPING_TAGS = { cheapest: 'Mais barato', fastest: 'Mais rápido', best_value: 'Equilíbrio preço e prazo' };
+
+function setShippingStatus(text, type = '') {
+  const el = $('shipping-status');
+  el.textContent = text;
+  el.className = 'checkout-muted' + (type ? ' checkout-cep--' + type : '');
+}
+
+function chosenOption() {
+  return shippingQuote?.options?.find((o) => o.key === shippingChoice) || null;
+}
+
+function deadlineText(d) {
+  if (!d || (!d.min && !d.max)) return 'Prazo informado pela transportadora';
+  const lo = d.min || d.max;
+  const hi = d.max || d.min;
+  const unit = hi === 1 ? 'dia' : 'dias';
+  return lo === hi ? `Prazo estimado: ${hi} ${unit}` : `Prazo estimado: ${lo} a ${hi} ${unit}`;
+}
+
+function sortedOptions() {
+  const opts = [...(shippingQuote?.options || [])];
+  const days = (o) => o.deliveryDays?.max || o.deliveryDays?.min || 99;
+  if (shippingSort === 'days') return opts.sort((a, b) => days(a) - days(b) || a.priceCents - b.priceCents);
+  if (shippingSort === 'balance') {
+    const prices = opts.map((o) => o.priceCents);
+    const ds = opts.map(days);
+    const spread = (v, vs) => (Math.max(...vs) === Math.min(...vs) ? 0 : (v - Math.min(...vs)) / (Math.max(...vs) - Math.min(...vs)));
+    const score = (o) => spread(o.priceCents, prices) + spread(days(o), ds);
+    return opts.sort((a, b) => score(a) - score(b) || a.priceCents - b.priceCents);
+  }
+  return opts.sort((a, b) => a.priceCents - b.priceCents || days(a) - days(b));
+}
+
+function renderShippingOptions() {
+  const box = $('shipping-options');
+  const list = $('shipping-options-list');
+  const opts = sortedOptions();
+  $('shipping-refresh').hidden = false;
+  if (!opts.length) {
+    box.hidden = true;
+    $('shipping-sort').hidden = true;
+    setShippingStatus('Não encontramos opções de entrega automáticas para este CEP agora. Você pode continuar: a loja calcula o frete e informa o valor antes do pagamento.', 'warn');
+    renderAsideTotals();
+    return;
+  }
+  list.innerHTML = opts.map((o) => {
+    const tags = (o.tags || []).map((t) => `<span class="checkout-shipping__tag">${esc(SHIPPING_TAGS[t] || t)}</span>`).join('');
+    const notes = (o.notes || []).map((n) => `<small class="checkout-muted">${esc(n)}</small>`).join('');
+    return `<label class="checkout-shipping__option">
+      <input type="radio" name="shippingOption" value="${esc(o.key)}" ${o.key === shippingChoice ? 'checked' : ''} />
+      <span class="checkout-shipping__main">
+        <strong>${esc(o.carrier)} · ${esc(o.service)}</strong>
+        <span>${esc(deadlineText(o.deliveryDays))}</span>
+        <small class="checkout-muted">Cotação: ${esc(o.providerLabel)}</small>${notes}
+        ${tags ? `<span class="checkout-shipping__tags">${tags}</span>` : ''}
+      </span>
+      <span class="checkout-shipping__price">${esc(money(o.priceCents))}</span>
+    </label>`;
+  }).join('');
+  box.hidden = false;
+  $('shipping-sort').hidden = opts.length < 2;
+  const partial = shippingQuote.partial ? ' Uma das cotações não respondeu agora; mostramos as opções disponíveis.' : '';
+  setShippingStatus(`${opts.length} ${opts.length === 1 ? 'opção disponível' : 'opções disponíveis'} para este CEP. Escolha uma.${partial}`, 'ok');
+  list.querySelectorAll('input[name="shippingOption"]').forEach((r) => r.addEventListener('change', () => {
+    shippingChoice = r.value;
+    renderAsideTotals();
+  }));
+  renderAsideTotals();
+}
+
+function clearShippingQuote(message = 'Informe o CEP para ver as opções de entrega.') {
+  quoteSeq += 1;
+  shippingQuote = null;
+  shippingChoice = null;
+  $('shipping-options').hidden = true;
+  $('shipping-sort').hidden = true;
+  $('shipping-refresh').hidden = true;
+  setShippingStatus(message);
+  renderAsideTotals();
+}
+
+async function fetchShippingQuote() {
+  const cart = readCart();
+  const digits = String($('checkout-form').elements.namedItem('cep')?.value || '').replace(/\D/g, '');
+  if (!cart.length || digits.length !== 8) return;
+  const seq = ++quoteSeq;
+  shippingQuote = null;
+  shippingChoice = null;
+  $('shipping-options').hidden = true;
+  setShippingStatus('Calculando o frete…');
+  let res;
+  let data;
+  try {
+    ({ res, data } = await api('/api/v1/checkout/shipping-quotes', {
+      method: 'POST',
+      body: JSON.stringify({ cep: digits, items: cartToOrderItems(cart) }),
+    }));
+  } catch {
+    res = { ok: false, status: 0 };
+  }
+  if (seq !== quoteSeq) return;
+  if (res.status === 401) { goToLogin(); return; }
+  if (res.ok && data?.success) {
+    shippingQuote = data.data;
+    renderShippingOptions();
+    return;
+  }
+  $('shipping-refresh').hidden = false;
+  renderAsideTotals();
+  if (data?.data?.manualFallback) {
+    setShippingStatus(`${data.error?.message || 'O frete será calculado pela loja.'} Você pode continuar normalmente.`, 'warn');
+  } else {
+    setShippingStatus(data?.error?.message || 'Não foi possível calcular o frete agora. Tente de novo em instantes.', 'error');
+  }
+}
+
+function setupShipping() {
+  $('shipping-refresh').addEventListener('click', () => fetchShippingQuote());
+  const buttons = document.querySelectorAll('#shipping-sort [data-sort]');
+  buttons.forEach((b) => b.addEventListener('click', () => {
+    shippingSort = b.dataset.sort;
+    buttons.forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    renderShippingOptions();
+  }));
+}
+
 function setCouponStatus(text, type = '') {
   const el = $('coupon-status');
   el.textContent = text;
@@ -155,10 +387,17 @@ function removeCoupon() {
 function renderAsideTotals() {
   const box = $('aside-totals');
   if (!box) return;
-  if (!appliedCoupon) { box.innerHTML = ''; return; }
-  box.innerHTML = `<p><span>Peças</span><span>${esc(money(appliedCoupon.subtotalCents))}</span></p>`
-    + `<p class="is-discount"><span>Cupom ${esc(appliedCoupon.code)}</span><span>−${esc(money(appliedCoupon.discountCents))}</span></p>`
-    + '<p class="checkout-muted">O frete é somado depois da cotação.</p>';
+  const opt = chosenOption();
+  if (!appliedCoupon && !opt) { box.innerHTML = ''; return; }
+  let html = '';
+  if (appliedCoupon) {
+    html += `<p><span>Peças</span><span>${esc(money(appliedCoupon.subtotalCents))}</span></p>`
+      + `<p class="is-discount"><span>Cupom ${esc(appliedCoupon.code)}</span><span>−${esc(money(appliedCoupon.discountCents))}</span></p>`;
+  }
+  html += opt
+    ? `<p><span>Frete · ${esc(opt.service)}</span><span>${esc(money(opt.priceCents))}</span></p>`
+    : '<p class="checkout-muted">O frete é somado depois da cotação.</p>';
+  box.innerHTML = html;
 }
 
 let currentOrder = null;
@@ -218,8 +457,18 @@ async function createOrder() {
 
   showNotice('Criando pedido...', '');
   $('create-order-btn').disabled = true;
+  if (shippingQuote?.options?.length && !shippingChoice) {
+    $('create-order-btn').disabled = false;
+    showNotice('Escolha uma opção de frete para continuar.', 'error');
+    $('shipping-options-list').querySelector('input')?.focus();
+    return;
+  }
   const body = { ...payload, items: cartToOrderItems(cart), idempotencyKey };
   if (appliedCoupon) body.couponCode = appliedCoupon.code;
+  if (shippingChoice && shippingQuote) {
+    body.shippingQuoteId = shippingQuote.quoteId;
+    body.shippingOptionKey = shippingChoice;
+  }
   const { res, data } = await api('/api/v1/checkout/orders', {
     method: 'POST',
     body: JSON.stringify(body),
@@ -232,6 +481,7 @@ async function createOrder() {
       showCouponApplied();
       setCouponStatus(data.error.message, 'error');
     }
+    if (/^(QUOTE_|OPTION_)/.test(String(data?.error?.code || ''))) fetchShippingQuote();
     showNotice((data && data.error && data.error.message) || 'Não foi possível criar o pedido.', 'error');
     return;
   }
@@ -428,6 +678,9 @@ async function init() {
   account = await requireAccount();
   if (!account) return;
   fillFromAccount(account);
+  setupCep();
+  setupShipping();
+  loadSavedAddresses();
   $('coupon-apply').addEventListener('click', applyCoupon);
   $('coupon-remove').addEventListener('click', removeCoupon);
   $('coupon-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (!appliedCoupon) applyCoupon(); } });

@@ -81,7 +81,7 @@ class OrderHistoryTests(CouponCheckoutBase):
         labels = [e['label'] for e in data['timeline']]
         self.assertEqual(labels, ['Pedido feito', 'Frete calculado, aguardando o pagamento', 'Pagamento aprovado', 'Em separação', 'Pedido enviado'])
         self.assertEqual(data['trackingCode'], 'QB123456789BR')
-        self.assertEqual(data['progress']['current'], 3)
+        self.assertEqual(data['progress']['current'], 2)  # Enviado
         self.assertEqual(data['statusLabel'], 'Pedido enviado')
         self.assertNotIn('adminNote', data)
         admin_view = self.admin.get(f'/api/v1/admin/orders/{order.id}').json()['data']['order']

@@ -35,6 +35,11 @@ class Product(models.Model):
     price_pix_cents = models.IntegerField()
     price_normal_cents = models.IntegerField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
+    # Medidas da peça embalada, usadas na cotação de frete. Vazias = frete cotado à mão.
+    weight_grams = models.PositiveIntegerField(null=True, blank=True)
+    length_cm = models.PositiveSmallIntegerField(null=True, blank=True)
+    width_cm = models.PositiveSmallIntegerField(null=True, blank=True)
+    height_cm = models.PositiveSmallIntegerField(null=True, blank=True)
     created_at = models.DateTimeField()
     updated_at = models.DateTimeField()
 

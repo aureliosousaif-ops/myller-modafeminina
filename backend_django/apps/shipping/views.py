@@ -1,3 +1,4 @@
+from django.db import transaction
 from django.utils import timezone
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.response import Response
@@ -57,3 +58,292 @@ def admin_order_shipping(request, order_id):
     o.updated_at = timezone.now()
     o.save()
     return Response({"success":True,"data":{"order":{"id":str(o.id),"code":o.code,"status":o.status,"shippingCents":o.shipping_cents,"totalCents":o.total_cents,"subtotalCents":o.subtotal_cents}}})
+
+
+# ---------------- CEP (público) ----------------
+from django.db.models import Q
+from rest_framework.permissions import AllowAny
+
+from apps.customers.auth import is_rate_limited
+from . import cep as cep_lookup
+from . import deliveries as dlv
+
+
+@api_view(["GET"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def public_cep(request, cep):
+    digits = cep_lookup.normalize_cep(cep)
+    if not digits:
+        return Response({"success": False, "error": {"code": "INVALID_CEP", "message": "CEP inválido: use 8 números."}}, status=400)
+    if is_rate_limited("cep_lookup", request, limit=40, window_seconds=600):
+        return Response({"success": False, "error": {"code": "TOO_MANY_REQUESTS", "message": "Muitas consultas de CEP. Aguarde alguns minutos ou preencha o endereço."}}, status=429)
+    try:
+        address = cep_lookup.lookup(digits)
+    except cep_lookup.CepNotFound:
+        return Response({"success": False, "error": {"code": "CEP_NOT_FOUND", "message": "CEP não encontrado. Confira os números."}}, status=404)
+    except cep_lookup.CepUnavailable:
+        return Response({"success": False, "error": {"code": "CEP_UNAVAILABLE", "message": "Não foi possível consultar o CEP agora. Preencha o endereço manualmente."}}, status=503)
+    response = Response({"success": True, "data": {"address": address}})
+    response["Cache-Control"] = "public, max-age=86400"
+    return response
+
+
+# ---------------- Entregas (painel) ----------------
+def _delivery_error(e):
+    return Response({"success": False, "error": {"code": e.code, "message": e.message}}, status=e.status)
+
+
+def _delivery_row(o):
+    customer = o.customer.full_name if o.customer_id else (o.shipping_recipient_name or "")
+    return {
+        "id": str(o.id), "code": o.code, "status": o.status, "customerName": customer,
+        "city": o.shipping_city, "state": o.shipping_state, "cep": o.shipping_cep,
+        "deliveryStatus": o.delivery_status,
+        "deliveryStatusLabel": dlv.DELIVERY_STATUS.get(o.delivery_status) if o.delivery_status else None,
+        "carrierLabel": dlv.carrier_label(o), "service": o.shipping_service, "trackingCode": o.tracking_code,
+        "postedAt": o.posted_at.isoformat() if o.posted_at else None,
+        "estimatedDeliveryDate": o.estimated_delivery_date.isoformat() if o.estimated_delivery_date else None,
+        "late": bool(o.estimated_delivery_date and o.delivery_status not in ("DELIVERED", "RETURNED") and o.estimated_delivery_date < timezone.localdate()),
+        "createdAt": o.created_at.isoformat() if o.created_at else None,
+    }
+
+
+DELIVERY_TABS = {
+    "pending": Q(status__in=["PAID", "PICKING"]),
+    "shipped": Q(status="SHIPPED"),
+    "delivered": Q(status="DELIVERED"),
+}
+
+
+@api_view(["GET"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_deliveries(request):
+    if not _perm(request, "deliveries:read"): return _forbidden("deliveries:read")
+    tab = request.query_params.get("tab") or "pending"
+    if tab not in DELIVERY_TABS:
+        tab = "pending"
+    qs = Order.objects.filter(payment_status="PAID").filter(DELIVERY_TABS[tab]).select_related("customer")
+    q = (request.query_params.get("q") or "").strip()[:80]
+    if q:
+        qs = qs.filter(Q(code__icontains=q) | Q(tracking_code__icontains=q) | Q(customer__full_name__icontains=q) | Q(shipping_recipient_name__icontains=q))
+    qs = qs.order_by("created_at" if tab == "pending" else "-updated_at")[:200]
+    counts = {k: Order.objects.filter(payment_status="PAID").filter(v).count() for k, v in DELIVERY_TABS.items()}
+    response = Response({"success": True, "data": {"items": [_delivery_row(o) for o in qs], "counts": counts, "tab": tab}})
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+@api_view(["GET", "PATCH"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_order_delivery(request, order_id):
+    o = Order.objects.filter(id=order_id).select_related("customer").first()
+    if request.method == "GET":
+        if not _perm(request, "deliveries:read"): return _forbidden("deliveries:read")
+    else:
+        denied = _deny(request)
+        if denied: return denied
+        if not _perm(request, "deliveries:write"): return _forbidden("deliveries:write")
+    if not o: return Response({"success": False, "error": {"code": "NOT_FOUND", "message": "Pedido não encontrado."}}, status=404)
+    if request.method == "PATCH":
+        data = request.data if isinstance(request.data, dict) else {}
+        try:
+            dlv.update_details(o, data)
+        except dlv.DeliveryError as e:
+            return _delivery_error(e)
+    payload = dlv.delivery_payload(o, admin=True)
+    if o.payment_status != "PAID" or o.status not in dlv.DELIVERABLE_ORDER_STATUS:
+        payload["allowedEvents"] = []
+    response = Response({"success": True, "data": {"order": _delivery_row(o), "delivery": payload, "carriers": dlv.CARRIERS}})
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+@api_view(["POST"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_order_delivery_event(request, order_id):
+    denied = _deny(request)
+    if denied: return denied
+    if not _perm(request, "deliveries:write"): return _forbidden("deliveries:write")
+    data = request.data if isinstance(request.data, dict) else {}
+    with transaction.atomic():
+        o = Order.objects.select_for_update().filter(id=order_id).first()
+        if not o: return Response({"success": False, "error": {"code": "NOT_FOUND", "message": "Pedido não encontrado."}}, status=404)
+        try:
+            dlv.add_event(o, data, actor_name=getattr(request.user, "name", None))
+        except dlv.DeliveryError as e:
+            return _delivery_error(e)
+    o = Order.objects.select_related("customer").get(id=order_id)
+    return Response({"success": True, "data": {"order": _delivery_row(o), "delivery": dlv.delivery_payload(o, admin=True)}}, status=201)
+
+
+# ---------------- Integrações de frete (painel) ----------------
+import json
+import secrets as _secrets
+
+from django.core.cache import cache
+from django.http import HttpResponseRedirect
+from django.views.decorators.csrf import csrf_exempt
+
+from . import labels as shipping_labels
+from . import tracking as shipping_tracking
+from .providers import correios as correios_api
+from .providers import melhorenvio as me_api
+
+OAUTH_STATE_KEY = "melhorenvio:oauth-state:{state}"
+
+
+def _err(code, message, status):
+    return Response({"success": False, "error": {"code": code, "message": message}}, status=status)
+
+
+@api_view(["GET"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_shipping_integrations(request):
+    """Situação das integrações. Mostra só nomes de variáveis que faltam, nunca valores."""
+    if not _perm(request, "deliveries:read"): return _forbidden("deliveries:read")
+    token = me_api._stored_token() if not me_api.env("MELHORENVIO_ACCESS_TOKEN") else None
+    data = {
+        "melhorEnvio": {
+            "environment": me_api.environment(),
+            "missingForQuotes": me_api.missing_settings(),
+            "missingForLabels": me_api.missing_settings(for_labels=True),
+            "connected": me_api.is_connected(),
+            "connectionMode": "env_token" if me_api.env("MELHORENVIO_ACCESS_TOKEN") else ("oauth" if token else None),
+            "tokenExpiresAt": token.expires_at.isoformat() if token and token.expires_at else None,
+            "canConnect": _perm(request, "shipping:integrations") and not me_api.env("MELHORENVIO_ACCESS_TOKEN"),
+        },
+        "correios": {
+            "environment": correios_api.environment(),
+            "missing": correios_api.missing_settings(),
+            "services": [{"code": c, "name": n} for c, n in correios_api.services()],
+        },
+    }
+    response = Response({"success": True, "data": data})
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+@api_view(["POST"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_melhorenvio_authorize(request):
+    denied = _deny(request)
+    if denied: return denied
+    if not _perm(request, "shipping:integrations"): return _forbidden("shipping:integrations")
+    state = _secrets.token_urlsafe(24)
+    try:
+        url = me_api.authorize_url(state)
+    except me_api.NotConfigured as e:
+        return _err("NOT_CONFIGURED", e.message, 409)
+    admin = getattr(request.user, "admin", None)
+    cache.set(OAUTH_STATE_KEY.format(state=state), {"adminId": str(getattr(admin, "id", "")), "name": getattr(request.user, "name", "")}, timeout=600)
+    return Response({"success": True, "data": {"url": url}})
+
+
+@api_view(["GET"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([AllowAny])
+def melhorenvio_oauth_callback(request):
+    """Retorno do Melhor Envio (MELHORENVIO_REDIRECT_URI). Exige o state emitido e a sessão da mesma administradora."""
+    state = str(request.query_params.get("state") or "")
+    code = str(request.query_params.get("code") or "")
+    saved = cache.get(OAUTH_STATE_KEY.format(state=state)) if state else None
+    if saved:
+        cache.delete(OAUTH_STATE_KEY.format(state=state))  # uso único
+    admin = getattr(getattr(request, "user", None), "admin", None)
+    ok = bool(saved and code and admin and str(admin.id) == saved.get("adminId") and getattr(request.user, "role", None) in ("ADMIN",))
+    if ok:
+        try:
+            me_api.exchange_code(code, saved.get("name") or "")
+        except me_api.ProviderError:
+            ok = False
+    return HttpResponseRedirect("/admin/#/deliveries?melhorenvio=" + ("conectado" if ok else "erro"))
+
+
+@csrf_exempt
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def melhorenvio_webhook(request):
+    raw = request.body or b""
+    if len(raw) > 64 * 1024 or not me_api.verify_webhook(raw, request.headers.get("X-ME-Signature", "")):
+        return _err("INVALID_SIGNATURE", "Assinatura inválida.", 401)
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return _err("INVALID_INPUT", "Corpo inválido.", 400)
+    shipping_tracking.handle_me_webhook(payload)
+    return Response({"success": True})
+
+
+def _label_action(request, order_id, fn):
+    denied = _deny(request)
+    if denied: return denied
+    if not _perm(request, "shipping:labels"): return _forbidden("shipping:labels")
+    try:
+        result = fn()
+    except shipping_labels.LabelError as e:
+        return _err(e.code, e.message, e.status)
+    o = Order.objects.select_related("customer").get(id=order_id)
+    data = {"order": _delivery_row(o), "delivery": dlv.delivery_payload(o, admin=True)}
+    if isinstance(result, str):
+        data["url"] = result
+    return Response({"success": True, "data": data})
+
+
+@api_view(["POST", "DELETE"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_shipment_label(request, order_id):
+    """POST: coloca a etiqueta no carrinho do Melhor Envio. DELETE: tira do carrinho (antes de pagar)."""
+    data = request.data if isinstance(request.data, dict) else {}
+    if request.method == "DELETE":
+        return _label_action(request, order_id, lambda: shipping_labels.remove_from_cart(order_id))
+    return _label_action(request, order_id, lambda: shipping_labels.prepare(
+        order_id, recipient_document=data.get("recipientDocument"), invoice_key=data.get("invoiceKey")))
+
+
+@api_view(["POST"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_shipment_label_purchase(request, order_id):
+    data = request.data if isinstance(request.data, dict) else {}
+    try:
+        confirm = int(data.get("confirmPriceCents"))
+    except (TypeError, ValueError):
+        return _err("PRICE_CONFIRMATION", "Confirme o valor da etiqueta.", 400)
+    if data.get("confirm") is not True:
+        return _err("PRICE_CONFIRMATION", "A compra precisa de confirmação.", 400)
+    return _label_action(request, order_id, lambda: shipping_labels.purchase(order_id, confirm_price_cents=confirm))
+
+
+@api_view(["POST"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_shipment_label_print(request, order_id):
+    return _label_action(request, order_id, lambda: shipping_labels.print_url(order_id))
+
+
+@api_view(["POST"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_shipment_tracking_sync(request, order_id):
+    denied = _deny(request)
+    if denied: return denied
+    if not _perm(request, "deliveries:write"): return _forbidden("deliveries:write")
+    throttle = f"tracking-sync:{order_id}"
+    if not cache.add(throttle, 1, timeout=int(shipping_tracking.SYNC_INTERVAL.total_seconds())):
+        return _err("TOO_SOON", "O rastreio foi consultado há pouco. Tente de novo em alguns minutos.", 429)
+    try:
+        changed = shipping_tracking.sync_order(order_id)
+    except shipping_tracking.TrackingError as e:
+        if e.code != "TOO_SOON":
+            cache.delete(throttle)
+        return _err(e.code, e.message, e.status)
+    o = Order.objects.select_related("customer").get(id=order_id)
+    return Response({"success": True, "data": {"changed": changed, "order": _delivery_row(o), "delivery": dlv.delivery_payload(o, admin=True)}})

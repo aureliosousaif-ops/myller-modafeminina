@@ -69,6 +69,14 @@ class Order(models.Model):
     customer_note = models.TextField(null=True, blank=True)
     admin_note = models.TextField(null=True, blank=True)
     tracking_code = models.CharField(max_length=40, null=True, blank=True)
+    # Entrega (Etapa 1 de frete: preenchida pelo painel; integração com transportadora depois)
+    carrier = models.CharField(max_length=32, null=True, blank=True)
+    carrier_name = models.CharField(max_length=60, null=True, blank=True)
+    shipping_service = models.CharField(max_length=60, null=True, blank=True)
+    delivery_status = models.CharField(max_length=32, null=True, blank=True)
+    posted_at = models.DateTimeField(null=True, blank=True)
+    estimated_delivery_date = models.DateField(null=True, blank=True)
+    delivered_at = models.DateTimeField(null=True, blank=True)
     idempotency_key = models.CharField(max_length=191, unique=True, null=True, blank=True)
 
     shipping_address = models.ForeignKey(Address, db_column="shipping_address_id", null=True, blank=True, on_delete=models.SET_NULL, related_name="shipping_orders")
@@ -204,3 +212,22 @@ class OrderEvent(models.Model):
         managed = True
         db_table = "order_events"
         indexes = [models.Index(fields=["order", "created_at"], name="idx_order_events_order")]
+
+
+class DeliveryEvent(models.Model):
+    """Movimentação da entrega (informada no painel ou, no futuro, pela transportadora)."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    order = models.ForeignKey(Order, db_column="order_id", on_delete=models.CASCADE, related_name="delivery_events")
+    status = models.CharField(max_length=32)
+    description = models.CharField(max_length=200, null=True, blank=True)
+    location = models.CharField(max_length=120, null=True, blank=True)
+    occurred_at = models.DateTimeField()
+    source = models.CharField(max_length=16, default="MANUAL")
+    external_id = models.CharField(max_length=80, null=True, blank=True)  # evento do fornecedor (não repete)
+    created_by_name = models.CharField(max_length=120, null=True, blank=True)
+    created_at = models.DateTimeField()
+
+    class Meta:
+        managed = True
+        db_table = "delivery_events"
+        indexes = [models.Index(fields=["order", "occurred_at"], name="idx_delivery_events_order")]

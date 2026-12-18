@@ -84,7 +84,7 @@
 }
 .order-steps {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(6, 1fr);
   gap: 6px;
   margin: 16px 0 4px;
   padding: 0;
@@ -163,4 +163,44 @@
 .order-items div {
   padding: 6px 0;
   border-bottom: 1px solid rgba(168, 213, 234, 0.08);
+}
+
+.order-waiting {
+  margin: 12px 0 0;
+  color: #d5b85a;
+}
+.order-delivery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px 16px;
+  margin: 10px 0 0;
+}
+.order-delivery dt {
+  color: #9fb3bf;
+  font-size: 0.82rem;
+}
+.order-delivery dd {
+  margin: 2px 0 0;
+  color: #dce8ef;
+}
+.order-delivery code {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #0b1017;
+  color: #a8d5ea;
+  letter-spacing: 0.04em;
+}
+.order-late {
+  color: #d5b85a;
+}
+.order-event-note {
+  display: block;
+  color: #9fb3bf;
+  font-size: 0.88rem;
+}
+@media (max-width: 560px) {
+  .order-steps {
+    grid-template-columns: repeat(3, 1fr);
+    row-gap: 12px;
+  }
 }

@@ -5,3 +5,16 @@ urlpatterns = [
     path("orders/awaiting-shipping", views.admin_orders_awaiting_shipping),
     path("orders/<str:order_id>/shipping", views.admin_order_shipping),
 ]
+urlpatterns += [
+    path("deliveries", views.admin_deliveries),
+    path("orders/<uuid:order_id>/delivery", views.admin_order_delivery),
+    path("orders/<uuid:order_id>/delivery/events", views.admin_order_delivery_event),
+]
+urlpatterns += [
+    path("shipping/integrations", views.admin_shipping_integrations),
+    path("shipping/melhorenvio/authorize", views.admin_melhorenvio_authorize),
+    path("orders/<uuid:order_id>/shipment/label", views.admin_shipment_label),
+    path("orders/<uuid:order_id>/shipment/label/purchase", views.admin_shipment_label_purchase),
+    path("orders/<uuid:order_id>/shipment/label/print", views.admin_shipment_label_print),
+    path("orders/<uuid:order_id>/shipment/tracking/sync", views.admin_shipment_tracking_sync),
+]

@@ -9,7 +9,7 @@
     <link rel="icon" href="/assets/brand/myller-favicon-192.png" sizes="192x192" type="image/png" />
     <link rel="stylesheet" href="/css/fonts.css?v=2751d41a7e" />
     <link rel="stylesheet" href="/css/main.css?v=aab4ee8dd7" />
-    <link rel="stylesheet" href="/css/checkout.css?v=be4a1cc063" />
+    <link rel="stylesheet" href="/css/checkout.css?v=520ca0c9c6" />
     <script src="https://sdk.mercadopago.com/js/v2"></script>
   </head>
   <body class="checkout-page">
@@ -47,8 +47,15 @@
             </label>
 
             <h2 class="checkout-section-title">3. Endereço de entrega</h2>
+            <label id="saved-address-wrap" hidden>Usar um endereço salvo
+              <select id="saved-address" aria-describedby="saved-address-hint">
+                <option value="">Digitar outro endereço</option>
+              </select>
+              <small class="checkout-muted" id="saved-address-hint">Seus endereços ficam em Minha conta › Meus endereços.</small>
+            </label>
             <label>CEP
-              <input name="cep" required autocomplete="postal-code" />
+              <input name="cep" required autocomplete="postal-code" inputmode="numeric" maxlength="9" placeholder="00000-000" pattern="[0-9]{5}-?[0-9]{3}" aria-describedby="cep-status" />
+              <small class="checkout-muted" id="cep-status" role="status" aria-live="polite">Digite o CEP para preencher o endereço.</small>
             </label>
             <label>Rua
               <input name="street" required autocomplete="address-line1" />
@@ -69,17 +76,32 @@
                 <input name="city" required autocomplete="address-level2" />
               </label>
               <label>UF
-                <input name="state" required maxlength="2" autocomplete="address-level1" />
+                <input name="state" required maxlength="2" autocomplete="address-level1" pattern="[A-Za-z]{2}" />
               </label>
             </div>
 
-            <h2 class="checkout-section-title">4. Método de pagamento</h2>
+            <h2 class="checkout-section-title" id="shipping-title">4. Frete</h2>
+            <div class="checkout-shipping" aria-labelledby="shipping-title">
+              <p class="checkout-muted" id="shipping-status" role="status" aria-live="polite">Informe o CEP para ver as opções de entrega.</p>
+              <div class="checkout-shipping__sort" id="shipping-sort" role="group" aria-label="Ordenar opções de frete" hidden>
+                <button type="button" class="checkout-chip" data-sort="price" aria-pressed="true">Menor preço</button>
+                <button type="button" class="checkout-chip" data-sort="days" aria-pressed="false">Menor prazo</button>
+                <button type="button" class="checkout-chip" data-sort="balance" aria-pressed="false">Equilíbrio</button>
+              </div>
+              <fieldset class="checkout-shipping__options" id="shipping-options" hidden>
+                <legend class="sr-only">Opções de frete</legend>
+                <div id="shipping-options-list"></div>
+              </fieldset>
+              <button type="button" class="btn btn--ghost" id="shipping-refresh" hidden>Calcular de novo</button>
+            </div>
+
+            <h2 class="checkout-section-title">5. Método de pagamento</h2>
             <p class="checkout-muted">O preço pode variar por método. O valor final é calculado pelo servidor.</p>
             <div class="checkout-methods">
               <label class="checkout-method"><input type="radio" name="paymentMethodPreference" value="PIX" checked /> Pix (única opção para novas compras)</label>
             </div>
 
-            <h2 class="checkout-section-title">5. Cupom de desconto</h2>
+            <h2 class="checkout-section-title">6. Cupom de desconto</h2>
             <div class="checkout-coupon">
               <label class="checkout-coupon__field">Código do cupom (opcional)
                 <input name="couponCode" id="coupon-code" autocomplete="off" autocapitalize="characters" maxlength="32" />
@@ -93,12 +115,12 @@
           </form>
 
           <div id="order-status-panel" class="order-status-panel" style="display:none;">
-            <h2 class="checkout-section-title">6. Status do pedido</h2>
+            <h2 class="checkout-section-title">7. Status do pedido</h2>
             <div id="order-status-content"></div>
           </div>
 
           <div id="payment-panel" class="payment-panel" style="display:none;">
-            <h2 class="checkout-section-title">7. Pagamento</h2>
+            <h2 class="checkout-section-title">8. Pagamento</h2>
             <p class="checkout-muted" id="payment-amount-label"></p>
             <div id="paymentBrick_container"></div>
             <div id="pix-result" style="display:none;" class="pix-result">
@@ -123,7 +145,7 @@
             <ul>
               <li>O carrinho não reserva estoque.</li>
               <li>A reserva começa quando o pagamento é gerado (10 minutos).</li>
-              <li>Se o frete ainda não tiver sido calculado, o pedido ficará aguardando cotação.</li>
+              <li>O frete é calculado pelo CEP com as transportadoras disponíveis para o seu endereço. Se não houver cotação automática, a loja informa o valor antes do pagamento.</li>
               <li>Não feche esta página após gerar o Pix; você pode acompanhar o status aqui.</li>
             </ul>
           </div>
@@ -132,6 +154,6 @@
       </div>
     </main>
 
-    <script type="module" src="/js/pages/checkout.js?v=43db630b9b"></script>
+    <script type="module" src="/js/pages/checkout.js?v=0ace12bd22"></script>
   </body>
 </html>

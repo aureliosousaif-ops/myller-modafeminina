@@ -180,11 +180,15 @@ def admin_products(request):
     if price_error: return price_error
     section_error = _clean_section(data)
     if section_error: return section_error
+    measures, measures_error = _clean_measures(data)
+    if measures_error: return measures_error
     # Slug gerado automaticamente no backend (sem preenchimento manual). Colisão tratada com sufixo.
     now=timezone.now()
     p=None
     with transaction.atomic():
         p = _create_product_with_children(data, name, category_id, prices, now)
+        if p is not None and measures:
+            Product.objects.filter(id=p.id).update(**measures)
     if p is None:
         return Response({"success":False,"error":{"code":"CONFLICT","message":"Não foi possível gerar um slug único para o produto."}}, status=409)
     return Response({"success":True,"data":{"id":str(p.id)}}, status=201)
@@ -260,6 +264,31 @@ def _clean_prices(data, require_pix=False):
     return out, None
 
 
+MEASURE_FIELDS = {"weightGrams": ("weight_grams", 1, 30000, "Peso"), "lengthCm": ("length_cm", 1, 200, "Comprimento"),
+                  "widthCm": ("width_cm", 1, 200, "Largura"), "heightCm": ("height_cm", 1, 200, "Altura")}
+
+
+def _clean_measures(data):
+    """Peso (g) e medidas (cm) da peça embalada. Vazio limpa o campo (frete volta a ser cotado à mão)."""
+    out = {}
+    for key, (column, low, high, label) in MEASURE_FIELDS.items():
+        if key not in data:
+            continue
+        raw = data.get(key)
+        if raw in (None, ""):
+            out[column] = None
+            continue
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            value = None
+        if value is None or isinstance(raw, bool) or not (low <= value <= high):
+            unit = "g" if key == "weightGrams" else "cm"
+            return None, _invalid(f"{label} inválido: use um número inteiro de {low} a {high} {unit}.")
+        out[column] = value
+    return out, None
+
+
 def _clean_section(data):
     from .models import ProductSection
     if 'section' in data and data.get('section') and data.get('section') not in [c[0] for c in ProductSection.choices]:
@@ -280,6 +309,7 @@ def admin_product_detail(request, product_id):
         return Response({"success":True,"data":{"product":{
             "id":str(p.id),"externalKey":p.external_key,"name":p.name,"slug":p.slug,"categoryId":str(p.category_id),"description":p.description,"section":p.section,
             "pricePixCents":p.price_pix_cents,"priceNormalCents":p.price_normal_cents,"isActive":p.is_active,
+            "weightGrams":p.weight_grams,"lengthCm":p.length_cm,"widthCm":p.width_cm,"heightCm":p.height_cm,
             "category":{"id":str(p.category.id),"name":p.category.name,"slug":p.category.slug} if p.category_id else None,
             "images":[{"id":str(i.id),"url":i.url,"localPath":i.local_path,"altText":i.alt_text,"position":i.position,"isPrimary":i.is_primary} for i in p.images.all().order_by('position','created_at')],
             "variants":[{"id":str(v.id),"isActive":v.is_active,"size":{"id":str(v.size.id),"label":v.size.label},"inventory":({"quantityOnHand":v.inventory.quantity_on_hand,"quantityReserved":v.inventory.quantity_reserved,"minStock":v.inventory.min_stock} if hasattr(v,'inventory') and v.inventory else None)} for v in p.variants.all().order_by('size__sort_order','size__label')],
@@ -299,8 +329,12 @@ def admin_product_detail(request, product_id):
     if section_error: return section_error
     if 'categoryId' in data and not Category.objects.filter(id=data.get('categoryId')).exists():
         return Response({"success":False,"error":{"code":"INVALID_CATEGORY","message":"Categoria inválida."}}, status=400)
+    measures, measures_error = _clean_measures(data)
+    if measures_error: return measures_error
     with transaction.atomic():
         _apply_product_patch(p, data, prices)
+        if measures:
+            Product.objects.filter(id=p.id).update(**measures)
     return Response({"success":True,"data":{"id":str(p.id)}})
 
 

@@ -298,3 +298,97 @@ body.checkout-page  {
   color: #1f5f37;
   font-weight: 600;
 }
+
+/* CEP automático */
+.checkout-cep--ok {
+  color: #1f5f37;
+}
+.checkout-cep--error {
+  color: #9b1c1c;
+}
+.checkout-cep--warn {
+  color: #7a5b00;
+}
+#saved-address {
+  width: 100%;
+}
+
+/* Frete: opções cotadas no servidor */
+.checkout-shipping {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.checkout-shipping__sort {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.checkout-chip {
+  min-height: 36px;
+  padding: 6px 14px;
+  border: 1px solid #c9d6df;
+  border-radius: 999px;
+  background: #fff;
+  color: #242b32;
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+.checkout-chip[aria-pressed="true"] {
+  border-color: #285c80;
+  background: #285c80;
+  color: #fff;
+}
+.checkout-shipping__options {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+#shipping-options-list {
+  display: grid;
+  gap: 8px;
+}
+.checkout-shipping__option {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 12px;
+  align-items: start;
+  padding: 14px;
+  border: 1px solid #d7e0e6;
+  border-radius: 12px;
+  background: #fff;
+  cursor: pointer;
+}
+.checkout-shipping__option:has(input:checked) {
+  border-color: #285c80;
+  box-shadow: 0 0 0 2px rgba(40, 92, 128, 0.18);
+}
+.checkout-shipping__option input {
+  margin-top: 3px;
+  accent-color: #285c80;
+}
+.checkout-shipping__main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.checkout-shipping__price {
+  color: #0b1017;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.checkout-shipping__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+.checkout-shipping__tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #f3e8c4;
+  color: #5b4a12;
+  font-size: 0.78rem;
+  font-weight: 600;
+}

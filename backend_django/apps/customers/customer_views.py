@@ -11,6 +11,7 @@ from django.conf import settings
 from django.db import IntegrityError
 
 from apps.orders.events import STATUS_LABELS, timeline as order_timeline, progress as order_progress
+from apps.shipping.deliveries import delivery_payload
 from .models import Customer, Address, CustomerCredential, Favorite
 from .auth import (
     hash_customer_password,
@@ -428,6 +429,7 @@ def my_order_detail(request, order_id):
         "discountCents": o.discount_cents, "totalCents": o.total_cents, "createdAt": o.created_at,
         "statusLabel": STATUS_LABELS.get(o.status, o.status), "trackingCode": o.tracking_code,
         "timeline": order_timeline(o), "progress": order_progress(o),
+        "delivery": delivery_payload(o),
         "items": order_items,
     }}})
 

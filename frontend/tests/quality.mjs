@@ -388,6 +388,32 @@ assert.equal(model.count(), 0, 'remoção deve limpar o estado da sacola');
   assert.match(dash, /can\('reports:export'\)/, 'planilha só para quem pode exportar');
 }
 
+{
+  // Frete etapa 1: CEP automático, entrega no pedido e tela Entregas
+  const co = await readFile('js/pages/checkout.js', 'utf8');
+  const coHtml = await readFile('checkout/index.html', 'utf8');
+  assert.match(co, /\/api\/v1\/public\/cep\//, 'checkout consulta o CEP no servidor');
+  assert.match(coHtml, /id="cep-status"[^>]*role="status"/, 'resultado do CEP é anunciado');
+  assert.match(coHtml, /inputmode="numeric"/, 'teclado numérico para o CEP');
+  const acc = await readFile('js/pages/account.js', 'utf8');
+  assert.match(acc, /Movimentações da entrega/, 'cliente vê as movimentações');
+  const dash = await readFile('admin/dashboard.js', 'utf8');
+  assert.match(dash, /id: 'deliveries'[\s\S]*?perm: 'deliveries:read'/, 'tela Entregas exige permissão');
+  assert.match(dash, /can\('deliveries:write'\)/, 'só quem pode altera a entrega');
+}
+
+{
+  // Frete Melhor Envio + Correios: cotação no servidor, escolha obrigatória e etiqueta só com confirmação
+  const co = await readFile('js/pages/checkout.js', 'utf8');
+  assert.match(co, /\/api\/v1\/checkout\/shipping-quotes/, 'checkout cota o frete no servidor');
+  assert.match(co, /shippingQuoteId/, 'pedido envia a cotação escolhida');
+  assert.doesNotMatch(co, /shippingCents\s*:/, 'checkout não envia valor de frete');
+  assert.doesNotMatch(co, /MELHORENVIO_|CORREIOS_/, 'nenhuma credencial no navegador');
+  const dash = await readFile('admin/dashboard.js', 'utf8');
+  assert.match(dash, /confirmPriceCents/, 'compra de etiqueta exige o valor confirmado');
+  assert.match(dash, /can\('shipping:labels'\)/, 'só quem pode compra etiqueta');
+}
+
 const audit = spawnSync(process.execPath, ['scripts/audit-source.mjs', 'index.html'], {
   encoding: 'utf8',
 });
