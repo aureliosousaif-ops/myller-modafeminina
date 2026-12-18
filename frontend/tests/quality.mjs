@@ -279,6 +279,53 @@ assert.equal(model.count(), 0, 'remoção deve limpar o estado da sacola');
   assert.equal((html.match(/data-cms="/g) || []).length, 36, 'textos editáveis marcados no HTML');
 }
 
+// Vitrine: busca sem acento, tamanho, disponibilidade e ordenação.
+{
+  const { normalizeText, sortSizes } = await import('../js/modules/catalog.js');
+  const mk = (id, name, category, pricePix, allSizes, sizes, description = '') => ({
+    id, name, category, pricePix, allSizes, sizes, soldOut: sizes.length === 0, description, section: 'colecao',
+  });
+  const items = [
+    mk('a', 'Saia Midi Plissada', 'Saias', 129.9, ['P', 'M'], ['M']),
+    mk('b', 'Vestido Longo', 'Vestidos', 189.9, ['G'], [], 'Viscose floral'),
+    mk('c', 'Blusa Cetim', 'Blusas', 59.9, ['P', 'GG'], ['P', 'GG']),
+  ];
+  const cat = createCatalog({ products: items, filters: ['Todos', 'Blusas', 'Saias', 'Vestidos'] });
+  const ids = () => cat.visibleProducts().map((p) => p.id).join('');
+  assert.equal(normalizeText('  SAÍA Plissáda '), 'saia plissada', 'busca ignora acento e caixa');
+  assert.deepEqual(sortSizes(['GG', '40', 'M', 'P', '38', 'XYZ', 'M']), ['P', 'M', 'GG', '38', '40', 'XYZ']);
+  assert.deepEqual(cat.sizes, ['P', 'M', 'G', 'GG'], 'tamanhos em ordem de grade');
+  assert.equal(ids(), 'abc', 'sem filtro mostra tudo na ordem da API');
+  cat.setQuery('saía');
+  assert.equal(ids(), 'a', 'busca sem acento encontra pelo nome');
+  cat.setQuery('floral');
+  assert.equal(ids(), 'b', 'busca também na descrição');
+  cat.setQuery('blusas cetim');
+  assert.equal(ids(), 'c', 'várias palavras: todas precisam bater');
+  cat.setQuery('');
+  cat.setSize('P');
+  assert.equal(ids(), 'ac', 'tamanho: peças que têm o tamanho');
+  cat.setOnlyAvailable(true);
+  assert.equal(ids(), 'c', 'tamanho + disponível: só com estoque naquele tamanho');
+  cat.setSize('');
+  assert.equal(ids(), 'ac', 'só disponíveis esconde esgotadas');
+  assert.equal(cat.isRefined, true);
+  cat.clearRefinements();
+  assert.equal(cat.isRefined, false, 'limpar filtros volta ao padrão');
+  cat.setSort('price_asc');
+  assert.equal(ids(), 'cab', 'menor preço primeiro');
+  cat.setSort('price_desc');
+  assert.equal(ids(), 'bac', 'maior preço primeiro');
+  cat.setSort('hack');
+  assert.equal(cat.sort, 'recent', 'ordem inválida volta ao padrão');
+  cat.select('Saias');
+  cat.setQuery('vestido');
+  assert.equal(ids(), '', 'busca respeita a categoria escolhida');
+  assert.match(html, /id="catalogSearch"[^>]*type="search"|type="search"[^>]*id="catalogSearch"/, 'campo de busca na vitrine');
+  assert.match(html, /<span class="sr-only">Buscar peças<\/span>/, 'busca com rótulo acessível');
+  assert.match(main, /PAGE_SIZE = 12/, 'vitrine mostra 12 peças por vez');
+}
+
 const audit = spawnSync(process.execPath, ['scripts/audit-source.mjs', 'index.html'], {
   encoding: 'utf8',
 });

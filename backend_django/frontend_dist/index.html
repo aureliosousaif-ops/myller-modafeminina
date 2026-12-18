@@ -80,7 +80,7 @@
     <link rel="stylesheet" href="css/tokens.css?v=75e7197ab9" />
     <link rel="stylesheet" href="css/base.css?v=fb574bd41c" />
     <link rel="stylesheet" href="css/components.css?v=e59ec2ad3d" />
-    <link rel="stylesheet" href="css/sections.css?v=6edacbc272" />
+    <link rel="stylesheet" href="css/sections.css?v=74cc37c514" />
     <link rel="stylesheet" href="css/overlays.css?v=9a5d39168b" />
     <link rel="stylesheet" href="css/floating.css?v=3df9b7da85" />
     <link rel="stylesheet" href="css/themes.css?v=c0400a9fd5" />
@@ -110,6 +110,7 @@
           <path d="M4.5 7h15M10 7V4.8h4V7M6.5 7l.9 13h9.2l.9-13M10 11v5M14 11v5" />
         </symbol>
         <symbol id="i-check" viewBox="0 0 24 24"><path d="M4.5 12.5l5 5 10-11" /></symbol>
+        <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5L20 20" /></symbol>
         <symbol id="i-truck" viewBox="0 0 24 24">
           <path d="M3 6.5h11v10H3zM14 9.5h4l3 3v4h-7" />
           <circle cx="7" cy="17.5" r="1.8" />
@@ -391,8 +392,36 @@
             role="group"
             aria-label="Filtrar peças por categoria"
           ></div>
+          <form class="catalog-tools" id="catalogTools" role="search" aria-label="Buscar e filtrar peças" hidden>
+            <label class="catalog-tools__search">
+              <span class="sr-only">Buscar peças</span>
+              <svg class="ico" aria-hidden="true"><use href="#i-search" /></svg>
+              <input type="search" id="catalogSearch" name="q" placeholder="Buscar peças" autocomplete="off" maxlength="80" enterkeyhint="search" />
+            </label>
+            <label class="catalog-tools__field">
+              <span class="sr-only">Tamanho</span>
+              <select id="catalogSize" name="tamanho">
+                <option value="">Tamanho</option>
+              </select>
+            </label>
+            <label class="catalog-tools__field">
+              <span class="sr-only">Ordenar por</span>
+              <select id="catalogSort" name="ordem">
+                <option value="recent">Novidades</option>
+                <option value="price_asc">Menor preço</option>
+                <option value="price_desc">Maior preço</option>
+              </select>
+            </label>
+            <label class="catalog-tools__check">
+              <input type="checkbox" id="catalogAvailable" name="disponiveis" />
+              <span>Só disponíveis</span>
+            </label>
+          </form>
           <p class="results-info" id="resultsInfo" aria-live="polite"></p>
           <div class="grid" id="productGrid"></div>
+          <div class="catalog-more" id="catalogMore" hidden>
+            <button type="button" class="btn btn--ghost" id="catalogMoreBtn">Ver mais peças</button>
+          </div>
         </div>
       </section>
 
@@ -689,7 +718,7 @@
     </button>
 
     <script type="module" src="js/modules/site-content.js?v=d21fd680a0"></script>
-    <script type="module" src="js/main.js?v=146ba26546"></script>
+    <script type="module" src="js/main.js?v=4e1a2e8979"></script>
     <script type="module" src="js/modules/theme.js?v=6a455695cd"></script>
     <script type="module" src="js/modules/scroll-effects.js?v=2429202a8a"></script>
     <script type="module">

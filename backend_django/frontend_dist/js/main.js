@@ -5,7 +5,7 @@ import { waLink } from './modules/whatsapp.js?v=af413551b0';
 import { createProductView } from './modules/product-view.js?v=93f7ea67e8';
 import { createCart } from './modules/cart.js?v=2b946ae414';
 import { initNewsletter } from './modules/newsletter.js?v=fdfbe28e03';
-import { createCatalog } from './modules/catalog.js?v=632e274d55';
+import { createCatalog } from './modules/catalog.js?v=833d8ecca1';
 import { createOverlayController } from './modules/overlays.js?v=cb2c8a94a7';
 
 /* =========================================================
@@ -185,8 +185,18 @@ import { createOverlayController } from './modules/overlays.js?v=cb2c8a94a7';
 
   /* ---------- 7. FILTROS ---------- */
   let swapTimer;
+  const PAGE_SIZE = 12;
+  let shownCount = PAGE_SIZE;
   function buildFilters() {
     $('#filters').hidden = FILTERS.length <= 1;
+    $('#catalogTools').hidden = PRODUCTS.length === 0;
+    const sizes = catalog.sizes;
+    if (catalog.size && !sizes.includes(catalog.size)) catalog.setSize('');
+    $('#catalogSize').innerHTML =
+      '<option value="">Tamanho</option>' +
+      sizes.map((t) => `<option value="${esc(t)}">Tamanho ${esc(t)}</option>`).join('');
+    $('#catalogSize').value = catalog.size;
+    $('#catalogSize').closest('label').hidden = sizes.length === 0;
     $('#filters').innerHTML = FILTERS.map(
       (f) =>
         `<button type="button" class="pill" data-filter-btn="${esc(f)}" aria-pressed="${f === catalog.filter}">${esc(f)}</button>`,
@@ -224,6 +234,19 @@ import { createOverlayController } from './modules/overlays.js?v=cb2c8a94a7';
       $('#resultsInfo').textContent = 'Nenhuma peça disponível no momento.';
       return;
     }
+    if (!list.length && catalog.isRefined) {
+      const msg = catalog.query
+        ? `Olá! Procurei por "${catalog.query}" na loja e não encontrei. Vocês têm algo parecido?`
+        : 'Olá! Não encontrei o que procurava na loja. Podem me ajudar?';
+      grid.innerHTML = `<div class="empty"><svg class="ico" aria-hidden="true"><use href="#i-search"/></svg>
+      <h3>Nenhuma peça encontrada</h3>
+      <p>${catalog.query ? `Não achamos peças para “${esc(catalog.query)}”` : 'Nenhuma peça combina com esses filtros'}${currentFilter === ALL_FILTER ? '' : ` em ${esc(currentFilter)}`}. Tente outra palavra ou limpe os filtros.</p>
+      <div class="empty__actions"><button type="button" class="btn btn--primary" data-catalog-clear>Limpar filtros</button>
+      <a class="btn btn--ghost" href="${waLink(msg)}" target="_blank" rel="noopener noreferrer">Perguntar no WhatsApp</a></div></div>`;
+      $('#resultsInfo').textContent = 'Nenhuma peça encontrada.';
+      $('#catalogMore').hidden = true;
+      return;
+    }
     if (!list.length) {
       const msg = `Olá! Gostaria de ser avisada quando chegarem novidades em ${currentFilter} na MYLLER.`;
       grid.innerHTML = `<div class="empty reveal"><svg class="ico" aria-hidden="true"><use href="#i-hanger"/></svg>
@@ -231,10 +254,18 @@ import { createOverlayController } from './modules/overlays.js?v=cb2c8a94a7';
       <p>Ainda não temos peças em ${esc(currentFilter)}, mas logo teremos novidades.</p>
       <a class="btn btn--primary" href="${waLink(msg)}" target="_blank" rel="noopener noreferrer"><svg class="ico ico--fill" aria-hidden="true"><use href="#i-wa"/></svg>Avise-me pelo WhatsApp</a></div>`;
       $('#resultsInfo').textContent = 'Nenhuma peça nesta categoria por enquanto.';
+      $('#catalogMore').hidden = true;
     } else {
-      grid.innerHTML = list.map((p, i) => productView.card(p, i)).join('');
+      const shown = list.slice(0, shownCount);
+      grid.innerHTML = shown.map((p, i) => productView.card(p, i)).join('');
+      const where = currentFilter === ALL_FILTER ? 'todas as categorias' : currentFilter;
+      const total = `${list.length} ${list.length === 1 ? 'peça' : 'peças'}`;
       $('#resultsInfo').textContent =
-        `${list.length} ${list.length === 1 ? 'peça' : 'peças'} em ${currentFilter === 'Todos' ? 'todas as categorias' : currentFilter}`;
+        (catalog.query ? `${total} para “${catalog.query}” em ${where}` : `${total} em ${where}`) +
+        (shown.length < list.length ? ` · mostrando ${shown.length}` : '');
+      const rest = list.length - shown.length;
+      $('#catalogMore').hidden = rest <= 0;
+      $('#catalogMoreBtn').textContent = `Ver mais peças (${rest})`;
     }
     observeReveals(grid);
   }
@@ -253,9 +284,19 @@ import { createOverlayController } from './modules/overlays.js?v=cb2c8a94a7';
         });
     });
     if (!changed) return;
+    refreshGrid({ animate: true });
+  }
+  /** Redesenha a grade voltando à primeira página de resultados. */
+  function refreshGrid({ animate = false } = {}) {
+    shownCount = PAGE_SIZE;
     const grid = $('#productGrid');
-    grid.classList.add('is-swapping'); // fade out → troca → fade in
     clearTimeout(swapTimer);
+    if (!animate || isReduced()) {
+      grid.classList.remove('is-swapping');
+      renderGrid();
+      return;
+    }
+    grid.classList.add('is-swapping'); // fade out → troca → fade in
     swapTimer = setTimeout(() => {
       renderGrid();
       grid.classList.remove('is-swapping');
@@ -264,6 +305,49 @@ import { createOverlayController } from './modules/overlays.js?v=cb2c8a94a7';
   $('#filters').addEventListener('click', (e) => {
     const b = e.target.closest('[data-filter-btn]');
     if (b) setFilter(b.dataset.filterBtn);
+  });
+  let searchTimer;
+  $('#catalogSearch').addEventListener('input', (e) => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      catalog.setQuery(e.target.value.trim());
+      refreshGrid();
+    }, 200);
+  });
+  $('#catalogTools').addEventListener('submit', (e) => {
+    e.preventDefault(); // Enter no celular: aplica na hora e fecha o teclado
+    clearTimeout(searchTimer);
+    catalog.setQuery($('#catalogSearch').value.trim());
+    refreshGrid();
+    $('#catalogSearch').blur();
+  });
+  $('#catalogSize').addEventListener('change', (e) => {
+    catalog.setSize(e.target.value);
+    refreshGrid({ animate: true });
+  });
+  $('#catalogSort').addEventListener('change', (e) => {
+    catalog.setSort(e.target.value);
+    refreshGrid({ animate: true });
+  });
+  $('#catalogAvailable').addEventListener('change', (e) => {
+    catalog.setOnlyAvailable(e.target.checked);
+    refreshGrid({ animate: true });
+  });
+  $('#catalogMoreBtn').addEventListener('click', () => {
+    const before = shownCount;
+    shownCount += PAGE_SIZE;
+    renderGrid();
+    // Leva o foco para a primeira peça nova (teclado e leitor de tela).
+    $$('#productGrid .card')[before]?.querySelector('a, button')?.focus({ preventScroll: true });
+  });
+  $('#productGrid').addEventListener('click', (e) => {
+    if (!e.target.closest('[data-catalog-clear]')) return;
+    catalog.clearRefinements();
+    $('#catalogSearch').value = '';
+    $('#catalogSize').value = '';
+    $('#catalogAvailable').checked = false;
+    refreshGrid();
+    $('#catalogSearch').focus();
   });
 
   /* ---------- 8. MODAL DE VISUALIZAÇÃO RÁPIDA ---------- */

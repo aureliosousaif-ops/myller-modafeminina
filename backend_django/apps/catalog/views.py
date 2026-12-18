@@ -27,29 +27,94 @@ def _forbidden(key):
     return Response({"success": False, "error": {"code":"FORBIDDEN","message":f"Permission denied: '{key}' requires appropriate role."}}, status=403)
 
 
+PUBLIC_SORTS = {
+    "recent": ("-created_at",),
+    "price_asc": ("price_pix_cents", "-created_at"),
+    "price_desc": ("-price_pix_cents", "-created_at"),
+    "name": ("name",),
+}
+
+
+def _public_queryset():
+    from django.db.models import Prefetch
+
+    return (
+        Product.objects.filter(is_active=True)
+        .select_related('category')
+        .prefetch_related(
+            Prefetch('images', queryset=ProductImage.objects.order_by('position', 'created_at')),
+            'variants__size', 'variants__inventory',
+        )
+    )
+
+
+def _public_product(p):
+    images = list(p.images.all())  # já ordenadas pelo Prefetch (sem consulta extra por produto)
+    return {
+        "id": str(p.id), "externalKey": p.external_key, "name": p.name, "slug": p.slug,
+        "section": p.section, "description": p.description,
+        "pricePixCents": p.price_pix_cents, "priceNormalCents": p.price_normal_cents,
+        "category": {"id": str(p.category_id), "name": p.category.name, "slug": p.category.slug} if p.category_id else None,
+        "images": [{"id": str(i.id), "url": i.url, "altText": i.alt_text, "position": i.position, "isPrimary": i.is_primary} for i in images],
+        "variants": _public_variants(p),
+    }
+
+
+def _cents_param(value):
+    try:
+        v = int(str(value).strip())
+        return v if v >= 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
 @api_view(["GET"])
 @authentication_classes([])
 @permission_classes([AllowAny])
 def public_products(request):
-    qs = Product.objects.filter(is_active=True).select_related('category').prefetch_related('images','variants__size','variants__inventory')
-    q = (request.query_params.get('q') or '').strip()
-    section = (request.query_params.get('section') or '').strip()
-    category = (request.query_params.get('category') or '').strip()
-    if q: qs = qs.filter(Q(name__icontains=q)|Q(slug__icontains=q)|Q(external_key__icontains=q))
+    """Vitrine pública. Sem ``page`` devolve tudo (compatível com a loja atual).
+
+    Filtros opcionais: q, section, category, size, minPrice/maxPrice (centavos, preço PIX),
+    available=1 (só com estoque), sort=recent|price_asc|price_desc|name, page/pageSize.
+    """
+    params = request.query_params
+    qs = _public_queryset()
+    q = (params.get('q') or '').strip()[:80]
+    section = (params.get('section') or '').strip()
+    category = (params.get('category') or '').strip()
+    size = (params.get('size') or '').strip()[:50]
+    if q:
+        for term in q.split()[:5]:
+            qs = qs.filter(Q(name__icontains=term) | Q(category__name__icontains=term)
+                           | Q(description__icontains=term) | Q(external_key__icontains=term))
     if section: qs = qs.filter(section=section)
-    if category: qs = qs.filter(Q(category__slug=category)|Q(category__id=category))
-    items = []
-    for p in qs.order_by('-created_at'):
-        images = list(p.images.all().order_by('position','created_at'))
-        items.append({
-            "id": str(p.id), "externalKey": p.external_key, "name": p.name, "slug": p.slug,
-            "section": p.section, "description": p.description,
-            "pricePixCents": p.price_pix_cents, "priceNormalCents": p.price_normal_cents,
-            "category": {"id": str(p.category_id), "name": p.category.name, "slug": p.category.slug} if p.category_id else None,
-            "images": [{"id":str(i.id),"url":i.url,"altText":i.alt_text,"position":i.position,"isPrimary":i.is_primary} for i in images],
-            "variants": _public_variants(p),
-        })
-    return Response({"success": True, "data": {"items": items}})
+    if category:
+        import uuid as _uuid
+        cat_q = Q(category__slug=category)
+        try:
+            cat_q |= Q(category__id=_uuid.UUID(category))
+        except ValueError:
+            pass
+        qs = qs.filter(cat_q)
+    if size:
+        qs = qs.filter(variants__is_active=True, variants__size__label=size).distinct()
+    min_price = _cents_param(params.get('minPrice'))
+    max_price = _cents_param(params.get('maxPrice'))
+    if min_price is not None: qs = qs.filter(price_pix_cents__gte=min_price)
+    if max_price is not None: qs = qs.filter(price_pix_cents__lte=max_price)
+    qs = qs.order_by(*PUBLIC_SORTS.get(params.get('sort') or 'recent', PUBLIC_SORTS['recent']))
+
+    items = [_public_product(p) for p in qs]
+    if params.get('available') in ('1', 'true'):
+        items = [i for i in items if any(v["inStock"] for v in i["variants"])]
+    if params.get('page') is None:
+        return Response({"success": True, "data": {"items": items}})
+    page, page_size = parse_page(request, default_size=24, max_size=60)
+    total = len(items)
+    return Response({"success": True, "data": {
+        "items": items[(page - 1) * page_size: page * page_size],
+        "pagination": pagination_payload(page, page_size, total),
+    }})
 
 
 def _public_variants(product):
@@ -69,19 +134,10 @@ def _public_variants(product):
 @authentication_classes([])
 @permission_classes([AllowAny])
 def public_product_detail(request, external_key):
-    p = Product.objects.filter(external_key=external_key, is_active=True).select_related('category').prefetch_related('images','variants__size','variants__inventory').first()
+    p = _public_queryset().filter(external_key=external_key).first()
     if not p: return Response({"success": False, "error": {"code":"NOT_FOUND","message":"Product not found."}}, status=404)
-    images = list(p.images.all().order_by('position','created_at'))
-    return Response({"success": True, "data": {"product": {
-        "id": str(p.id), "externalKey": p.external_key, "name": p.name, "slug": p.slug,
-        "section": p.section, "description": p.description,
-        "pricePixCents": p.price_pix_cents, "priceNormalCents": p.price_normal_cents,
-        "category": {"id": str(p.category_id), "name": p.category.name, "slug": p.category.slug} if p.category_id else None,
-        "images": [{"id":str(i.id),"url":i.url,"altText":i.alt_text,"position":i.position,"isPrimary":i.is_primary} for i in images],
-        "variants": [{"id":str(v.id),"size":v.size.label if v.size_id else None,"isActive":v.is_active,
-                      "inventory": ({"quantityOnHand":v.inventory.quantity_on_hand,"quantityReserved":v.inventory.quantity_reserved,"quantityAvailable":v.inventory.quantity_on_hand-v.inventory.quantity_reserved} if hasattr(v,'inventory') and v.inventory else None)
-                     } for v in p.variants.all()],
-    }}})
+    # Mesmo formato da vitrine: disponibilidade sem expor a contagem exata do estoque.
+    return Response({"success": True, "data": {"product": _public_product(p)}})
 
 
 @api_view(["GET", "POST"])
