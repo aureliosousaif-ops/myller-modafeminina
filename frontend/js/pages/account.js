@@ -170,27 +170,57 @@ async function initProfile() {
   });
 }
 
+const PAY_LABELS = { PENDING: 'Aguardando pagamento', PAID: 'Pago', FAILED: 'Pagamento não aprovado', EXPIRED: 'PIX expirado', REFUNDED: 'Estornado', CANCELED: 'Pagamento cancelado' };
+
+function esc(v) {
+  return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
+
+function orderTrackingHtml(ord) {
+  const prog = ord.progress || { steps: [], current: 0 };
+  const steps = prog.canceled
+    ? '<p class="order-canceled">Pedido cancelado</p>'
+    : `<ol class="order-steps" aria-label="Andamento do pedido">${(prog.steps || []).map((label, i) => {
+      const cls = i < prog.current ? 'is-done' : i === prog.current ? 'is-now' : '';
+      const sr = i < prog.current ? ' (concluído)' : i === prog.current ? ' (etapa atual)' : '';
+      return `<li class="${cls}"${i === prog.current ? ' aria-current="step"' : ''}>${esc(label)}<span class="sr-only">${sr}</span></li>`;
+    }).join('')}</ol>`;
+  const tracking = ord.trackingCode
+    ? `<p class="order-tracking">Código de rastreio: <code>${esc(ord.trackingCode)}</code></p>`
+    : '';
+  const timeline = (ord.timeline || []).length
+    ? `<h3 style="margin:18px 0 0;font-size:1rem">Histórico</h3><ol class="order-timeline">${ord.timeline.map((e) => `<li class="${esc(e.tone || '')}"><time datetime="${esc(e.at)}">${esc(fmtDate(e.at))}</time>${esc(e.label)}</li>`).join('')}</ol>`
+    : '';
+  const items = (ord.items || []).map((it) => `<div>${esc(it.productName || 'Produto')} (${esc(it.size || '-')}) x${Number(it.quantity) || 0} — ${fmtMoney(it.lineTotalCents)}</div>`).join('');
+  const discount = ord.discountCents ? ` · Desconto: −${fmtMoney(ord.discountCents)}` : '';
+  const shipping = ord.shippingCents === null || ord.shippingCents === undefined ? 'a calcular' : fmtMoney(ord.shippingCents);
+  return `${steps}${tracking}${timeline}<h3 style="margin:18px 0 0;font-size:1rem">Itens</h3><div class="order-items">${items}</div><p class="checkout-muted" style="margin:10px 0 0">Subtotal: ${fmtMoney(ord.subtotalCents)} · Frete: ${shipping}${discount}</p>`;
+}
+
 async function initOrders() {
   const list = document.getElementById('ordersList');
   if (!list) return;
-  const customer = await requireCustomer();
+  const customer = await requireCustomer('/conta/login/?next=%2Fconta%2Fpedidos%2F');
   if (!customer) return;
   const { res, data } = await api('/api/v1/store/me/orders');
   if (!res.ok || !data?.success) { list.innerHTML = '<p class="checkout-muted">Não foi possível carregar seus pedidos.</p>'; return; }
   const items = data.data.items || [];
-  if (!items.length) { list.innerHTML = '<p class="checkout-muted">Você ainda não tem pedidos.</p>'; return; }
-  list.innerHTML = items.map((o) => `<article class="account-card"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><div><strong>Pedido ${o.code || o.id.slice(0, 8)}</strong><div class="checkout-muted">${fmtDate(o.createdAt)}</div></div><div style="text-align:right"><div><strong>${fmtMoney(o.totalCents)}</strong></div><div class="checkout-muted">${o.status} / ${o.paymentStatus}</div></div></div><details style="margin-top:10px"><summary style="cursor:pointer;color:#A8D5EA">Ver detalhes</summary><div data-order-detail="${o.id}" style="margin-top:10px" class="checkout-muted">Carregando...</div></details></article>`).join('');
+  if (!items.length) { list.innerHTML = '<p class="acc-empty">Você ainda não tem pedidos. <a href="/" style="color:#A8D5EA">Ver a loja</a></p>'; return; }
+  list.innerHTML = items.map((o) => {
+    const total = o.totalCents === null || o.totalCents === undefined ? 'Aguardando frete' : fmtMoney(o.totalCents);
+    const pay = o.status === 'CANCELED' ? '' : ` · ${esc(PAY_LABELS[o.paymentStatus] || o.paymentStatus || '')}`;
+    return `<article class="account-card"><div class="order-head"><div><strong>Pedido ${esc(o.code || String(o.id).slice(0, 8))}</strong><div class="checkout-muted">${esc(fmtDate(o.createdAt))}</div></div><div style="text-align:right"><strong>${esc(total)}</strong><div><span class="order-status">${esc(o.statusLabel || o.status)}</span><span class="checkout-muted">${pay}</span></div></div></div><details style="margin-top:10px"><summary style="cursor:pointer;color:#A8D5EA">Acompanhar pedido</summary><div data-order-detail="${esc(o.id)}" style="margin-top:10px">Carregando…</div></details></article>`;
+  }).join('');
   list.querySelectorAll('details').forEach((d) => {
     d.addEventListener('toggle', async () => {
       if (!d.open) return;
       const box = d.querySelector('[data-order-detail]');
       const id = box?.dataset.orderDetail;
       if (!id || box.dataset.loaded) return;
-      const r = await api(`/api/v1/store/me/orders/${id}`);
-      if (!r.res.ok || !r.data?.success) { box.textContent = 'Erro ao carregar detalhe.'; return; }
-      const ord = r.data.data.order;
+      const r = await api(`/api/v1/store/me/orders/${encodeURIComponent(id)}`);
+      if (!r.res.ok || !r.data?.success) { box.textContent = 'Não foi possível carregar o pedido.'; return; }
       box.dataset.loaded = '1';
-      box.innerHTML = `<div class="checkout-muted">Pagamento: ${ord.paymentMethod} | Subtotal: ${fmtMoney(ord.subtotalCents)} | Frete: ${fmtMoney(ord.shippingCents)} | Desconto: ${fmtMoney(ord.discountCents)}</div><div style="margin-top:8px">${(ord.items || []).map((it) => `<div style="padding:6px 0;border-bottom:1px solid rgba(168,213,234,.08)">${it.productName || 'Produto'} (${it.size || '-'}) x${it.quantity} — ${fmtMoney(it.lineTotalCents)}</div>`).join('')}</div>`;
+      box.innerHTML = orderTrackingHtml(r.data.data.order);
     });
   });
 }

@@ -89,3 +89,18 @@ class Address(models.Model):
         indexes = [
             models.Index(fields=["customer", "is_default"], name="addresses_cust_default_idx"),
         ]
+
+
+class Favorite(models.Model):
+    """Peça favoritada pela cliente (lista de desejos)."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    customer = models.ForeignKey(Customer, db_column="customer_id", on_delete=models.CASCADE, related_name="favorites")
+    product = models.ForeignKey("catalog.Product", db_column="product_id", on_delete=models.CASCADE, related_name="favorited_by")
+    created_at = models.DateTimeField()
+
+    class Meta:
+        managed = True
+        db_table = "customer_favorites"
+        constraints = [
+            models.UniqueConstraint(fields=["customer", "product"], name="uq_customer_favorite"),
+        ]

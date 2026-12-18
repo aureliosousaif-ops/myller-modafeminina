@@ -345,6 +345,41 @@ assert.equal(model.count(), 0, 'remoção deve limpar o estado da sacola');
   assert.match(checkoutHtml, /id="coupon-code"/, 'campo de cupom no checkout');
 }
 
+{
+  // Favoritos e acompanhamento do pedido
+  const { createFavorites, loginUrl } = await import('../js/modules/favorites.js');
+  assert.equal(loginUrl({ pathname: '/', search: '?peca=x' }), '/conta/login/?next=%2F%3Fpeca%3Dx');
+  const calls = [];
+  const fake = async (url, opts = {}) => {
+    calls.push([opts.method || 'GET', url]);
+    if (!opts.method) return { ok: true, status: 200, json: async () => ({ success: true, data: { keys: ['a'] } }) };
+    if (url.endsWith('/erro')) return { ok: false, status: 500, json: async () => ({ success: false }) };
+    return { ok: true, status: 200, json: async () => ({ success: true, data: {} }) };
+  };
+  const guest = createFavorites({ fetchImpl: async () => ({ ok: false, status: 401, json: async () => ({ success: false }) }) });
+  assert.equal(await guest.load(), false);
+  assert.equal((await guest.toggle('a')).needLogin, true, 'sem login pede login');
+  const fav = createFavorites({ fetchImpl: fake });
+  assert.equal(await fav.load(), true);
+  assert.ok(fav.has('a'));
+  assert.equal((await fav.toggle('b')).favorite, true);
+  assert.deepEqual(calls.at(-1), ['PUT', '/api/v1/store/me/favorites/b']);
+  await fav.toggle('a');
+  assert.deepEqual(calls.at(-1), ['DELETE', '/api/v1/store/me/favorites/a']);
+  const failed = await fav.toggle('erro');
+  assert.equal(failed.ok, false);
+  assert.equal(fav.has('erro'), false, 'falha desfaz o coração');
+  const view = await readFile('js/modules/product-view.js', 'utf8');
+  assert.match(view, /data-fav="/, 'card tem coração');
+  const favPage = await readFile('conta/favoritos/index.html', 'utf8');
+  assert.match(favPage, /src="\/js\/pages\/favorites\.js"/, 'página de favoritos carrega o script');
+  const accountJs = await readFile('js/pages/account.js', 'utf8');
+  assert.match(accountJs, /order-timeline/, 'pedido mostra o histórico');
+  assert.match(accountJs, /trackingCode/, 'pedido mostra o rastreio');
+  const home = await readFile('index.html', 'utf8');
+  assert.match(home, /href="\/conta\/favoritos\/"/, 'menu da conta leva aos favoritos');
+}
+
 const audit = spawnSync(process.execPath, ['scripts/audit-source.mjs', 'index.html'], {
   encoding: 'utf8',
 });

@@ -991,7 +991,14 @@ async function openOrder(id, onChange) {
     )
     .join('');
 
-  const events = [{ at: o.createdAt, text: 'Pedido criado', tone: '' }];
+  const statusEvents = (o.events || []).map((e) => ({
+    at: e.at,
+    text: e.label,
+    tone: e.tone === 'warn' ? 'gold' : e.tone || '',
+  }));
+  const events = statusEvents.length
+    ? statusEvents
+    : [{ at: o.createdAt, text: 'Pedido criado', tone: '' }];
   (o.payments || []).forEach((p) => {
     events.push({
       at: p.createdAt,
@@ -1007,7 +1014,7 @@ async function openOrder(id, onChange) {
       tone: '',
     }),
   );
-  if (o.updatedAt && o.updatedAt !== o.createdAt)
+  if (!statusEvents.length && o.updatedAt && o.updatedAt !== o.createdAt)
     events.push({
       at: o.updatedAt,
       text: `Última atualização · status atual: ${(ORDER_STATUS[o.status] || [o.status])[0]}`,
@@ -1023,6 +1030,7 @@ async function openOrder(id, onChange) {
           <label class="field"><span>Novo status</span><select class="select" id="os-next" required><option value="">Selecione</option>${transitions
             .map((t) => `<option value="${t}">${esc((ORDER_STATUS[t] || [t])[0])}</option>`)
             .join('')}</select></label>
+          <label class="field span-2" id="os-tracking-field" hidden><span>Código de rastreio <span class="hint">(aparece para a cliente em Meus pedidos)</span></span><input class="input" id="os-tracking" maxlength="40" autocomplete="off" value="${esc(o.trackingCode || '')}" placeholder="Ex.: QB123456789BR"></label>
           <label class="field span-2"><span>Nota interna <span class="hint">(opcional, visível só no painel)</span></span><textarea class="textarea" id="os-note" rows="2" maxlength="1000">${esc(o.adminNote || '')}</textarea></label>
           <p class="hint span-2 muted small">“Pago” só é aceito com pagamento confirmado pelo Mercado Pago. Pedidos pagos não podem ser cancelados por aqui.</p>
         </form></section>`
@@ -1039,7 +1047,7 @@ async function openOrder(id, onChange) {
           <div><dt>E-mail</dt><dd>${esc(o.customer?.email || '—')}</dd></div>
           <div><dt>Destinatário</dt><dd>${esc(ship.recipientName || '—')}</dd></div>
           <div><dt>Telefone</dt><dd>${esc(ship.phone || o.customer?.phone || '—')}</dd></div>
-          <div style="grid-column:1/-1"><dt>Endereço</dt><dd>${address.length ? address.map(esc).join('<br>') : '—'}</dd></div>
+          ${o.trackingCode ? `<div><dt>Rastreio</dt><dd>${esc(o.trackingCode)}</dd></div>` : ''}<div style="grid-column:1/-1"><dt>Endereço</dt><dd>${address.length ? address.map(esc).join('<br>') : '—'}</dd></div>
         </dl>
         ${o.customer && can('customers:read') ? `<button class="btn btn-ghost btn-sm" type="button" id="od-customer" style="margin-top:12px">Ver cadastro do cliente</button>` : ''}
       </section>
@@ -1065,6 +1073,10 @@ async function openOrder(id, onChange) {
       : '',
   });
   $('#od-customer')?.addEventListener('click', () => openCustomer(o.customer.id));
+  $('#os-next')?.addEventListener('change', (e) => {
+    const field = $('#os-tracking-field');
+    if (field) field.hidden = e.target.value !== 'SHIPPED';
+  });
   $('#order-status-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const next = $('#os-next').value;
@@ -1085,7 +1097,11 @@ async function openOrder(id, onChange) {
     setBusy(btn, true);
     const res = await api(`/api/v1/admin/orders/${encodeURIComponent(o.id)}/status`, {
       method: 'PATCH',
-      body: { status: next, adminNote: $('#os-note').value.trim() || null },
+      body: {
+        status: next,
+        adminNote: $('#os-note').value.trim() || null,
+        ...(next === 'SHIPPED' ? { trackingCode: $('#os-tracking').value.trim() } : {}),
+      },
     });
     setBusy(btn, false);
     if (!res.ok) {

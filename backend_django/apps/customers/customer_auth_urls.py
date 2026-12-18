@@ -12,4 +12,6 @@ urlpatterns = [
     path('store/me/addresses/<uuid:address_id>', v.address_detail),
     path('store/me/orders', v.my_orders),
     path('store/me/orders/<uuid:order_id>', v.my_order_detail),
+    path('store/me/favorites', v.favorites),
+    path('store/me/favorites/<str:external_key>', v.favorite_detail),
 ]

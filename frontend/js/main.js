@@ -7,6 +7,7 @@ import { createCart } from './modules/cart.js';
 import { initNewsletter } from './modules/newsletter.js';
 import { createCatalog } from './modules/catalog.js';
 import { createOverlayController } from './modules/overlays.js';
+import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favorites.js';
 
 /* =========================================================
    MYLLER — script
@@ -159,6 +160,29 @@ import { createOverlayController } from './modules/overlays.js';
       .join('');
     toggleSection('colecoes', catalogState.status !== 'ready' || list.length > 0);
   }
+
+  /* Favoritos (coração): salvos na conta da cliente */
+  const favorites = createFavorites();
+  const paintFavorites = () => paintFavoriteButtons(favorites);
+  document.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-fav]');
+    if (!btn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!favorites.logged) {
+      globalThis.location.assign(loginUrl());
+      return;
+    }
+    btn.disabled = true;
+    const result = await favorites.toggle(btn.dataset.fav);
+    btn.disabled = false;
+    if (result.needLogin) {
+      globalThis.location.assign(loginUrl());
+      return;
+    }
+    paintFavorites();
+    if (!result.ok) globalThis.alert(result.message);
+  }, true);
 
   /* delegação: abrir modal pelo card / botão "Adicionar à sacola" */
   document.addEventListener('click', (e) => {
@@ -407,7 +431,7 @@ import { createOverlayController } from './modules/overlays.js';
     <div class="qv__media">${productView.media(p, PRODUCTS.indexOf(p), true)}</div>
     <div class="qv__info">
       <p class="card__cat">${esc(p.category)}</p>
-      <h2 class="qv__title" id="qvTitle">${esc(p.name)}</h2>
+      <div class="qv__head"><h2 class="qv__title" id="qvTitle">${esc(p.name)}</h2>${productView.favButton(p, ' qv__fav')}</div>
       ${productView.price(p)}
       <p class="qv__desc">${esc(p.description || '')}</p>
       <fieldset>
@@ -430,6 +454,7 @@ import { createOverlayController } from './modules/overlays.js';
       </div>
     </div>`;
     updateModalLinks();
+    paintFavorites();
     if (opts && opts.hint) qvMessage('Escolha o tamanho para adicionar à sacola.', false);
     openLayer(modalLayer, '.sizes input');
   }
@@ -691,6 +716,13 @@ import { createOverlayController } from './modules/overlays.js';
     renderCatalog();
     renderCart();
     observeReveals(document);
+    paintFavorites();
+    openLinkedProduct();
+  }
+  /* /?peca=<id> abre a peça direto (link vindo de Meus favoritos) */
+  function openLinkedProduct() {
+    const id = new globalThis.URLSearchParams(globalThis.location.search).get('peca');
+    if (id && byId(id)) openModal(id);
   }
   document.addEventListener('click', (e) => {
     if (e.target.closest('[data-catalog-retry]')) loadCatalog();
@@ -699,6 +731,7 @@ import { createOverlayController } from './modules/overlays.js';
   /* ---------- 15. INIT ---------- */
   renderCart();
   loadCatalog();
+  favorites.load().then(paintFavorites);
   initCarousel();
   initScrollspy();
   observeReveals(document);

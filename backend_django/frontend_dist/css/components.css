@@ -683,3 +683,55 @@
   color: inherit;
   text-decoration: underline;
 }
+
+/* Favoritos (coração) */
+.fav-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid rgba(11, 16, 23, 0.08);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.92);
+  color: #0b1017;
+  cursor: pointer;
+  transition:
+    transform 0.15s var(--ease),
+    color 0.15s var(--ease);
+}
+.fav-btn:hover {
+  transform: scale(1.06);
+}
+.fav-btn:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.fav-btn .ico {
+  width: 20px;
+  height: 20px;
+}
+.fav-btn[aria-pressed='true'] {
+  color: #b3262e;
+}
+.fav-btn[aria-pressed='true'] .ico {
+  fill: currentColor;
+}
+.fav-btn:disabled {
+  opacity: 0.6;
+}
+.card__fav {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+}
+.qv__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.qv__fav {
+  flex: none;
+}

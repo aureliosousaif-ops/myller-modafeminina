@@ -37,7 +37,23 @@ class PaymentMethod(models.TextChoices):
     OTHER = "OTHER", "OTHER"
 
 
+class OrderQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        """Toda mudança de status/pagamento feita por .update() entra no histórico do pedido."""
+        if "status" not in kwargs and "payment_status" not in kwargs:
+            return super().update(**kwargs)
+        before = {row["id"]: (row["status"], row["payment_status"]) for row in self.values("id", "status", "payment_status")}
+        count = super().update(**kwargs)
+        if before:
+            from .events import record_change
+            for order_id, (old_status, old_pay) in before.items():
+                record_change(order_id, (old_status, old_pay), (kwargs.get("status", old_status), kwargs.get("payment_status", old_pay)))
+        return count
+
+
 class Order(models.Model):
+    objects = OrderQuerySet.as_manager()
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     code = models.CharField(max_length=64, unique=True)
     customer = models.ForeignKey(Customer, db_column="customer_id", null=True, blank=True, on_delete=models.SET_NULL, related_name="orders")
@@ -52,6 +68,7 @@ class Order(models.Model):
     payment_status = models.CharField(max_length=32, choices=PaymentStatus.choices, default=PaymentStatus.PENDING)
     customer_note = models.TextField(null=True, blank=True)
     admin_note = models.TextField(null=True, blank=True)
+    tracking_code = models.CharField(max_length=40, null=True, blank=True)
     idempotency_key = models.CharField(max_length=191, unique=True, null=True, blank=True)
 
     shipping_address = models.ForeignKey(Address, db_column="shipping_address_id", null=True, blank=True, on_delete=models.SET_NULL, related_name="shipping_orders")
@@ -84,6 +101,21 @@ class Order(models.Model):
             models.CheckConstraint(condition=models.Q(payment_method__isnull=True) | models.Q(payment_method__in=[c[0] for c in PaymentMethod.choices]), name="chk_orders_payment_method"),
             models.CheckConstraint(condition=models.Q(payment_status__in=[c[0] for c in PaymentStatus.choices]), name="chk_orders_payment_status"),
         ]
+
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        instance = super().from_db(db, field_names, values)
+        instance._tracked_state = (instance.__dict__.get("status"), instance.__dict__.get("payment_status"))
+        return instance
+
+    def save(self, *args, **kwargs):
+        previous = getattr(self, "_tracked_state", None)
+        super().save(*args, **kwargs)
+        current = (self.status, self.payment_status)
+        if previous != current:
+            from .events import record_change
+            record_change(self.id, previous, current)
+            self._tracked_state = current
 
 
 class OrderItem(models.Model):
@@ -156,3 +188,19 @@ class CouponRedemption(models.Model):
         managed = True
         db_table = "coupon_redemptions"
         indexes = [models.Index(fields=["coupon", "customer"], name="idx_coupon_red_cust")]
+
+
+class OrderEvent(models.Model):
+    """Histórico do pedido: uma linha por mudança de status ou de pagamento."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    order = models.ForeignKey(Order, db_column="order_id", on_delete=models.CASCADE, related_name="events")
+    status = models.CharField(max_length=32)
+    payment_status = models.CharField(max_length=32, null=True, blank=True)
+    previous_status = models.CharField(max_length=32, null=True, blank=True)
+    previous_payment_status = models.CharField(max_length=32, null=True, blank=True)
+    created_at = models.DateTimeField()
+
+    class Meta:
+        managed = True
+        db_table = "order_events"
+        indexes = [models.Index(fields=["order", "created_at"], name="idx_order_events_order")]

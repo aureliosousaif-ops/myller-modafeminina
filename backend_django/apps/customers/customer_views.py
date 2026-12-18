@@ -8,7 +8,10 @@ from rest_framework.response import Response
 from apps.core.security import is_trusted_origin
 from django.conf import settings
 
-from .models import Customer, Address, CustomerCredential
+from django.db import IntegrityError
+
+from apps.orders.events import STATUS_LABELS, timeline as order_timeline, progress as order_progress
+from .models import Customer, Address, CustomerCredential, Favorite
 from .auth import (
     hash_customer_password,
     verify_customer_password,
@@ -389,8 +392,10 @@ def my_orders(request):
             "code": o.code,
             "status": o.status,
             "paymentStatus": o.payment_status,
+            "statusLabel": STATUS_LABELS.get(o.status, o.status),
             "totalCents": o.total_cents,
             "shippingCents": o.shipping_cents,
+            "trackingCode": o.tracking_code,
             "createdAt": o.created_at,
         })
     return Response({"success": True, "data": {"items": items}})
@@ -421,5 +426,55 @@ def my_order_detail(request, order_id):
         "id": str(o.id), "code": o.code, "status": o.status, "paymentStatus": o.payment_status,
         "paymentMethod": o.payment_method, "subtotalCents": o.subtotal_cents, "shippingCents": o.shipping_cents,
         "discountCents": o.discount_cents, "totalCents": o.total_cents, "createdAt": o.created_at,
+        "statusLabel": STATUS_LABELS.get(o.status, o.status), "trackingCode": o.tracking_code,
+        "timeline": order_timeline(o), "progress": order_progress(o),
         "items": order_items,
     }}})
+
+
+FAVORITES_LIMIT = 200
+
+
+@api_view(["GET"])
+@authentication_classes([CustomerSessionAuthentication])
+@permission_classes([AllowAny])
+def favorites(request):
+    customer, _session = _get_auth_customer(request)
+    if not customer:
+        return _auth_required()
+    keys = list(
+        Favorite.objects.filter(customer_id=customer.id)
+        .order_by("-created_at")
+        .values_list("product__external_key", flat=True)[:FAVORITES_LIMIT]
+    )
+    response = Response({"success": True, "data": {"keys": keys}})
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+@api_view(["PUT", "DELETE"])
+@authentication_classes([CustomerSessionAuthentication])
+@permission_classes([AllowAny])
+def favorite_detail(request, external_key):
+    customer, _session = _get_auth_customer(request)
+    if not customer:
+        return _auth_required()
+    if not is_trusted_origin(request):
+        return _deny_origin()
+    from apps.catalog.models import Product
+    product = Product.objects.filter(external_key=str(external_key)[:255]).only("id", "is_active").first()
+    if request.method == "DELETE":
+        if product:
+            Favorite.objects.filter(customer_id=customer.id, product_id=product.id).delete()
+        return Response({"success": True, "data": {"favorite": False}})
+    if not product or not product.is_active:
+        return Response({"success": False, "error": {"code": "NOT_FOUND", "message": "Peça não encontrada."}}, status=404)
+    if Favorite.objects.filter(customer_id=customer.id, product_id=product.id).exists():
+        return Response({"success": True, "data": {"favorite": True}})
+    if Favorite.objects.filter(customer_id=customer.id).count() >= FAVORITES_LIMIT:
+        return Response({"success": False, "error": {"code": "FAVORITES_FULL", "message": "Sua lista de favoritos está cheia. Remova alguma peça para adicionar outra."}}, status=409)
+    try:
+        Favorite.objects.create(customer_id=customer.id, product_id=product.id, created_at=timezone.now())
+    except IntegrityError:
+        pass  # dois cliques ao mesmo tempo: já está nos favoritos
+    return Response({"success": True, "data": {"favorite": True}})

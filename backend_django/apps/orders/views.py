@@ -1,3 +1,4 @@
+import re
 import secrets
 
 from django.utils import timezone
@@ -13,6 +14,7 @@ from apps.core.security import is_trusted_origin
 from apps.catalog.models import Product, ProductVariant
 from .models import Order, OrderItem, PaymentStatus, CouponRedemption
 from . import coupons
+from . import events as order_events
 from apps.customers.auth import CustomerSessionAuthentication, is_rate_limited
 
 
@@ -27,6 +29,8 @@ def _perm(request,key):
     return bool(role and role in ROLE_PERMISSIONS.get(key,[]))
 def _forbidden(key):
     return Response({"success":False,"error":{"code":"FORBIDDEN","message":f"Permission denied: '{key}' requires appropriate role."}}, status=403)
+
+TRACKING_RE = re.compile(r'^[A-Z0-9-]{4,40}$')
 
 ALLOWED_TRANSITIONS = {
   'DRAFT': ['AWAITING_SHIPPING', 'CANCELED'],
@@ -77,6 +81,8 @@ def admin_order_detail(request, order_id):
         "inventoryMovements":[{"id":str(m.id),"type":m.type,"quantity":m.quantity,"createdAt":m.created_at.isoformat() if m.created_at else None} for m in o.inventory_movements.all().order_by('-created_at')[:50]],
         "createdAt":o.created_at.isoformat() if o.created_at else None,"updatedAt":o.updated_at.isoformat() if o.updated_at else None,
         "allowedTransitions": _effective_transitions(o, list(o.payments.all())),
+        "trackingCode": o.tracking_code,
+        "events": order_events.timeline(o),
     }}})
 
 
@@ -103,6 +109,12 @@ def admin_order_status(request, order_id):
     data=request.data if isinstance(request.data,dict) else {}
     new_status = data.get('status')
     admin_note = data.get('adminNote')
+    tracking = data.get('trackingCode')
+    if tracking is not None:
+        tracking = str(tracking).strip().upper()
+        if tracking and not TRACKING_RE.match(tracking):
+            return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Código de rastreio inválido: use de 4 a 40 letras, números ou hífen."}}, status=400)
+        tracking = tracking or None
     if not new_status or new_status not in ALLOWED_TRANSITIONS:
         # still validate known statuses
         from apps.orders.models import OrderStatus as OS
@@ -135,6 +147,7 @@ def admin_order_status(request, order_id):
         return Response({"success":True,"data":{"order":{"id":str(o.id),"code":o.code,"status":o.status,"paymentStatus":o.payment_status},"cancellation":{"reservationReleaseAttempted":True}}})
     o.status = new_status
     if admin_note is not None: o.admin_note = admin_note
+    if tracking is not None: o.tracking_code = tracking
     if new_status == 'PAID': o.payment_status='PAID'
     o.updated_at=timezone.now(); o.save()
     return Response({"success":True,"data":{"order":{"id":str(o.id),"code":o.code,"status":o.status,"paymentStatus":o.payment_status}}})

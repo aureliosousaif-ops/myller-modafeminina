@@ -1,0 +1,166 @@
+/* Área da cliente: favoritos e acompanhamento do pedido. */
+
+/* Páginas da conta são sempre escuras (o tema claro da loja não se aplica aqui). */
+:root:root body {
+  background: #0b1017;
+  color: #dce8ef;
+}
+.fav-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 16px;
+}
+.fav-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid rgba(168, 213, 234, 0.12);
+  border-radius: 16px;
+  background: #111821;
+}
+.fav-card__media {
+  display: block;
+  aspect-ratio: 3/4;
+  background: #1b3547;
+}
+.fav-card__media img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.fav-card__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px;
+}
+.fav-card__name {
+  margin: 0;
+  color: #dce8ef;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.fav-card__price {
+  color: #a8d5ea;
+  font-weight: 600;
+}
+.fav-card__state {
+  color: #d5b85a;
+  font-size: 0.88rem;
+}
+.fav-card__actions {
+  display: flex;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 8px;
+}
+.fav-card__actions > * {
+  flex: 1;
+  text-align: center;
+  text-decoration: none;
+}
+.acc-empty {
+  padding: 28px 20px;
+  border: 1px dashed rgba(168, 213, 234, 0.2);
+  border-radius: 16px;
+  color: #9fb3bf;
+  text-align: center;
+}
+
+/* Acompanhamento do pedido */
+.order-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+}
+.order-status {
+  display: inline-block;
+  margin-top: 4px;
+  color: #a8d5ea;
+  font-weight: 600;
+}
+.order-steps {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+  margin: 16px 0 4px;
+  padding: 0;
+  list-style: none;
+}
+.order-steps li {
+  padding-top: 10px;
+  border-top: 4px solid #232c35;
+  color: #6f8796;
+  font-size: 0.8rem;
+}
+.order-steps li.is-done {
+  border-top-color: #285c80;
+  color: #a8d5ea;
+}
+.order-steps li.is-now {
+  border-top-color: #a8d5ea;
+  color: #dce8ef;
+  font-weight: 600;
+}
+.order-canceled {
+  margin: 12px 0 0;
+  color: #ff9c9c;
+  font-weight: 600;
+}
+.order-tracking {
+  margin: 12px 0 0;
+  color: #dce8ef;
+}
+.order-tracking code {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #0b1017;
+  color: #a8d5ea;
+  font-size: 0.95rem;
+  letter-spacing: 0.04em;
+}
+.order-timeline {
+  margin: 12px 0 0;
+  padding: 0 0 0 18px;
+  border-left: 2px solid #232c35;
+  list-style: none;
+}
+.order-timeline li {
+  position: relative;
+  padding: 0 0 12px;
+  color: #dce8ef;
+}
+.order-timeline li::before {
+  position: absolute;
+  top: 6px;
+  left: -24px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #527b91;
+  content: '';
+}
+.order-timeline li.ok::before {
+  background: #4fb286;
+}
+.order-timeline li.warn::before {
+  background: #d5b85a;
+}
+.order-timeline li.danger::before {
+  background: #e05a5a;
+}
+.order-timeline time {
+  display: block;
+  color: #9fb3bf;
+  font-size: 0.82rem;
+}
+.order-items {
+  margin-top: 12px;
+}
+.order-items div {
+  padding: 6px 0;
+  border-bottom: 1px solid rgba(168, 213, 234, 0.08);
+}

@@ -44,6 +44,10 @@ export function createProductView({
     );
   }
 
+  function favButton(product, extra = '') {
+    return `<button type="button" class="fav-btn${extra}" data-fav="${escape(product.id)}" data-fav-name="${escape(product.name)}" aria-pressed="false" aria-label="Favoritar ${escape(product.name)}"><svg class="ico" aria-hidden="true"><use href="#i-heart"/></svg></button>`;
+  }
+
   function card(product, index, variant = '') {
     const modifier = variant ? ` card--${variant}` : '';
     const imageSizes =
@@ -61,7 +65,7 @@ export function createProductView({
         : '';
     return `<div class="card-wrap reveal" style="--d:${Math.min(index, 6) * 100}ms">
     <article class="card${modifier}">
-      <div class="card__media">${media(product, index, false, { sizes: imageSizes })}${badge}</div>
+      <div class="card__media">${media(product, index, false, { sizes: imageSizes })}${badge}${favButton(product, ' card__fav')}</div>
       <div class="card__body">
         <p class="card__cat">${escape(product.category)}</p>
         <h3 class="card__name"><button type="button" class="card__open" data-open="${escape(product.id)}">${escape(product.name)}</button></h3>
@@ -81,5 +85,5 @@ export function createProductView({
     return `<div class="ph ph--mini" role="img" aria-label="${escape(product.name)}"><svg class="ico" aria-hidden="true"><use href="#i-hanger"/></svg></div>`;
   }
 
-  return Object.freeze({ price, media, card, cartThumbnail });
+  return Object.freeze({ price, media, card, cartThumbnail, favButton });
 }
