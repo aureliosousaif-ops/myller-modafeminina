@@ -217,6 +217,10 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 FRONTEND_DIST_DIR = BASE_DIR / "frontend_dist"
 WHITENOISE_ROOT = str(FRONTEND_DIST_DIR) if FRONTEND_DIST_DIR.exists() else None
 WHITENOISE_INDEX_FILE = True
+# HTML/JS/CSS sem versão no nome: revalidar sempre (ver apps/core/static_headers.py).
+from apps.core.static_headers import add_headers as _whitenoise_add_headers  # noqa: E402
+
+WHITENOISE_ADD_HEADERS_FUNCTION = _whitenoise_add_headers
 
 # CORS / CSRF (frontend + admin same-origin by default)
 CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS") or env_list("CORS_ORIGIN", [
