@@ -197,19 +197,29 @@ class CubeBlobProductImageStorage:
             raise
         return StoredFile(url=public_url, storage_key=object_id, local_path=None)
 
-    @classmethod
-    def object_id_from_url(cls, url: str | None) -> str | None:
-        import re
-        if not url or not str(url).startswith(cls.CDN_PREFIX):
+    def _find_object_id_by_url(self, url: str | None) -> str | None:
+        """O link do CDN não traz o id do arquivo: procura pelo nome (único, gerado no envio)."""
+        if not url or not str(url).startswith(self.CDN_PREFIX):
             return None
-        first = str(url)[len(cls.CDN_PREFIX):].split('/', 1)[0]
-        return first if re.fullmatch(r'[0-9A-HJKMNP-TV-Z]{26}', first) else None
+        from urllib.parse import urlencode
+        name = str(url).split('?')[0].rstrip('/').rsplit('/', 1)[-1]
+        if not name:
+            return None
+        query = {'search': name, 'limit': 20}
+        if self.prefix:
+            query['prefix'] = f'{self.prefix}/'
+        _s, listing = self._api('GET', f'/blob/objects?{urlencode(query)}')
+        for obj in listing.get('objects') or []:
+            path = str(obj.get('path') or '')
+            if obj.get('publicUrl') == url or path == name or path.endswith('/' + name):
+                return str(obj.get('id') or '') or None
+        return None
 
     def delete(self, *, storage_key: str | None = None, local_path: str | None = None, url: str | None = None) -> None:
-        object_id = storage_key if storage_key and not local_path else None
-        object_id = object_id or self.object_id_from_url(url)
-        if object_id:
-            self._api('DELETE', f'/blob/objects/{object_id}')
+        if url and str(url).startswith(self.CDN_PREFIX):
+            object_id = storage_key if storage_key and not local_path else self._find_object_id_by_url(url)
+            if object_id:
+                self._api('DELETE', f'/blob/objects/{object_id}')
             return
         # Foto antiga gravada no disco (antes do Blob): apaga do jeito antigo.
         if local_path or (url and not str(url).startswith('http')):

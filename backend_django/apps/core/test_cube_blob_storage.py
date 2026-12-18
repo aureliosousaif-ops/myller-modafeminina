@@ -108,12 +108,41 @@ class CubeBlobStorageTests(SimpleTestCase):
                 CubeBlobProductImageStorage().save(content=b"x", content_type="image/png", filename="a.png")
         m.assert_not_called()
 
-    def test_delete_by_public_url(self):
+    def test_delete_by_public_url_finds_id_by_name(self):
+        calls = []
+        listing = {"objects": [
+            {"id": "01OTHEROTHEROTHEROTHEROTHE", "path": "myller/product-images/outro.jpg", "publicUrl": "https://cdn.cubehost.dev/zzz/outro.jpg"},
+            {"id": OBJ_ID, "path": "myller/product-images/foto.jpg", "publicUrl": PUBLIC},
+        ], "nextCursor": None}
+
+        def fake(req, timeout=None):
+            calls.append(req)
+            if req.get_method() == "GET":
+                return _Resp(200, listing)
+            return _Resp(204)
+        with mock.patch("urllib.request.urlopen", side_effect=fake):
+            CubeBlobProductImageStorage().delete(local_path=None, url=PUBLIC)
+        get, delete = calls
+        self.assertIn("search=foto.jpg", get.full_url)
+        self.assertIn("prefix=myller%2Fproduct-images%2F", get.full_url)
+        self.assertEqual(delete.get_method(), "DELETE")
+        self.assertTrue(delete.full_url.endswith(f"/blob/objects/{OBJ_ID}"))
+
+    def test_delete_with_known_id_skips_search(self):
         calls = []
         with mock.patch("urllib.request.urlopen", side_effect=self._flow(calls)):
+            CubeBlobProductImageStorage().delete(storage_key=OBJ_ID, local_path=None, url=PUBLIC)
+        self.assertEqual([c.get_method() for c in calls], ["DELETE"])
+
+    def test_delete_not_found_does_nothing(self):
+        calls = []
+
+        def fake(req, timeout=None):
+            calls.append(req)
+            return _Resp(200, {"objects": [], "nextCursor": None})
+        with mock.patch("urllib.request.urlopen", side_effect=fake):
             CubeBlobProductImageStorage().delete(local_path=None, url=PUBLIC)
-        self.assertEqual(calls[0].get_method(), "DELETE")
-        self.assertTrue(calls[0].full_url.endswith(f"/blob/objects/{OBJ_ID}"))
+        self.assertEqual([c.get_method() for c in calls], ["GET"])
 
     def test_delete_old_local_photo_does_not_call_blob(self):
         with mock.patch("urllib.request.urlopen") as m, \
@@ -122,11 +151,6 @@ class CubeBlobStorageTests(SimpleTestCase):
             CubeBlobProductImageStorage().delete(local_path=None, url="https://outro.site/foto.jpg")
         m.assert_not_called()
         local_delete.assert_called_once()
-
-    def test_object_id_from_url(self):
-        self.assertEqual(CubeBlobProductImageStorage.object_id_from_url(PUBLIC), OBJ_ID)
-        self.assertIsNone(CubeBlobProductImageStorage.object_id_from_url("https://cdn.cubehost.dev/s/token/a.jpg"))
-        self.assertIsNone(CubeBlobProductImageStorage.object_id_from_url(None))
 
 
 @override_settings(PRODUCT_IMAGE_STORAGE_BACKEND="local")
