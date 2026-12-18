@@ -287,7 +287,12 @@ PRODUCT_IMAGE_LOCAL_DIR = env("PRODUCT_IMAGE_LOCAL_DIR") or str(BASE_DIR / "uplo
 PRODUCT_IMAGE_PUBLIC_BASE_URL = env("PRODUCT_IMAGE_PUBLIC_BASE_URL", "/uploads/product-images")
 PRODUCT_IMAGE_MAX_BYTES = int(env("PRODUCT_IMAGE_MAX_BYTES", str(5 * 1024 * 1024)) or str(5 * 1024 * 1024))
 PRODUCT_IMAGE_MAX_COUNT = int(env("PRODUCT_IMAGE_MAX_COUNT", "8") or "8")
-PRODUCT_IMAGE_STORAGE_BACKEND = env("PRODUCT_IMAGE_STORAGE_BACKEND", "local")  # local | s3
+# Blob da Cube: a chave fica só na variável de ambiente (nomes CUBE_* são reservados pela Cube).
+CUBE_BLOB_API_KEY = env("MYLLER_BLOB_API_KEY")
+CUBE_BLOB_API_BASE_URL = env("CUBE_BLOB_API_BASE_URL", "https://app.cubehosting.com.br/api")
+CUBE_BLOB_PREFIX = env("CUBE_BLOB_PREFIX", "myller/product-images")
+# Com a chave presente, o padrão passa a ser o Blob; sem ela, disco local (dev/testes).
+PRODUCT_IMAGE_STORAGE_BACKEND = env("PRODUCT_IMAGE_STORAGE_BACKEND", "cube_blob" if CUBE_BLOB_API_KEY else "local")  # local | s3 | cube_blob
 PRODUCT_IMAGE_S3_BUCKET = env("PRODUCT_IMAGE_S3_BUCKET")
 PRODUCT_IMAGE_S3_REGION = env("PRODUCT_IMAGE_S3_REGION")
 PRODUCT_IMAGE_S3_ENDPOINT_URL = env("PRODUCT_IMAGE_S3_ENDPOINT_URL")

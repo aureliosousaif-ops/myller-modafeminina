@@ -363,7 +363,10 @@ def admin_product_image_upload(request, product_id):
     # Save to configured storage backend (local dev / persistent mounted volume / S3-compatible).
     try:
         stored = get_product_image_storage().save(content=raw, content_type=content_type, filename=filename)
-    except Exception:
+    except Exception as exc:
+        # Só o tipo e a mensagem (CubeBlobError nunca inclui a chave).
+        import logging
+        logging.getLogger('myller.storage').warning('Falha ao armazenar imagem: %s: %s', type(exc).__name__, exc)
         return JsonResponse({"success":False,"error":{"code":"STORAGE_ERROR","message":"Falha ao armazenar imagem."}}, status=500)
 
     now=timezone.now()

@@ -24,6 +24,8 @@ def get_product_image_storage():
     backend = (getattr(settings, 'PRODUCT_IMAGE_STORAGE_BACKEND', 'local') or 'local').lower()
     if backend == 's3':
         return S3ProductImageStorage()
+    if backend == 'cube_blob':
+        return CubeBlobProductImageStorage()
     return LocalProductImageStorage()
 
 
@@ -103,3 +105,112 @@ class S3ProductImageStorage:
         if not key or not self.bucket:
             return
         self._client().delete_object(Bucket=self.bucket, Key=key)
+
+
+class CubeBlobError(RuntimeError):
+    """Falha no Blob da Cube. A mensagem nunca contém a chave nem cabeçalhos."""
+
+
+class CubeBlobProductImageStorage:
+    """Blob da Cube Hosting (API HTTP própria, não S3).
+
+    Envio em 3 passos (docs.cubehosting.com.br/hosting/blob):
+    POST /blob/objects -> PUT do arquivo no link assinado (sem a chave) -> POST /blob/objects/{id}/complete.
+    As fotos são públicas: o link https://cdn.cubehost.dev/<id>/<nome> não vence.
+    """
+
+    CDN_PREFIX = 'https://cdn.cubehost.dev/'
+
+    def __init__(self):
+        self.api_base = (getattr(settings, 'CUBE_BLOB_API_BASE_URL', '') or 'https://app.cubehosting.com.br/api').rstrip('/')
+        self.api_key = getattr(settings, 'CUBE_BLOB_API_KEY', '') or ''
+        self.prefix = (getattr(settings, 'CUBE_BLOB_PREFIX', 'myller/product-images') or 'myller/product-images').strip('/')
+        self.timeout = float(getattr(settings, 'CUBE_BLOB_TIMEOUT_SECONDS', 20) or 20)
+
+    # -- HTTP -------------------------------------------------------------
+    def _request(self, method: str, url: str, *, body: bytes | None = None, headers: dict | None = None, auth: bool = True):
+        import json
+        import urllib.error
+        import urllib.request
+
+        hdrs = dict(headers or {})
+        if auth:
+            if not self.api_key:
+                raise CubeBlobError('Chave do Blob não configurada (MYLLER_BLOB_API_KEY).')
+            hdrs['Authorization'] = f'Bearer {self.api_key}'
+        req = urllib.request.Request(url, data=body, method=method, headers=hdrs)
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                status, raw = resp.status, resp.read()
+        except urllib.error.HTTPError as e:
+            code = ''
+            try:
+                code = str(json.loads(e.read() or b'{}').get('code') or '')
+            except Exception:
+                pass
+            raise CubeBlobError(f'Blob respondeu HTTP {e.code} {code}'.strip()) from None
+        except Exception as e:
+            raise CubeBlobError(f'Falha de comunicação com o Blob ({type(e).__name__}).') from None
+        if not raw:
+            return status, {}
+        try:
+            return status, json.loads(raw)
+        except ValueError:
+            return status, {}
+
+    def _api(self, method: str, path: str, payload: dict | None = None):
+        import json
+        body = json.dumps(payload).encode() if payload is not None else None
+        headers = {'Content-Type': 'application/json', 'Accept': 'application/json'} if body is not None else {'Accept': 'application/json'}
+        return self._request(method, f'{self.api_base}{path}', body=body, headers=headers)
+
+    # -- API pública da classe -----------------------------------------
+    def save(self, *, content: bytes, content_type: str, filename: str) -> StoredFile:
+        ext = _ext_for(content_type, filename)
+        path = f"{self.prefix}/{uuid.uuid4().hex}{ext}" if self.prefix else f"{uuid.uuid4().hex}{ext}"
+        _s, created = self._api('POST', '/blob/objects', {
+            'path': path,
+            'sizeBytes': len(content),
+            'contentType': content_type,
+            'visibility': 'public',
+            'shouldOverwrite': False,
+        })
+        obj = created.get('object') or {}
+        upload = created.get('upload') or {}
+        object_id = str(obj.get('id') or '')
+        if not object_id or upload.get('type', 'single') != 'single' or not str(upload.get('url') or '').startswith('https://'):
+            raise CubeBlobError('Resposta inesperada do Blob ao criar o arquivo.')
+        try:
+            put_headers = {str(k): str(v) for k, v in (upload.get('headers') or {}).items()}
+            put_headers.setdefault('content-type', content_type)
+            self._request(str(upload.get('method') or 'PUT').upper(), str(upload['url']), body=content, headers=put_headers, auth=False)
+            _s, done = self._api('POST', f'/blob/objects/{object_id}/complete')
+            public_url = str((done.get('object') or {}).get('publicUrl') or '')
+            if not public_url.startswith(self.CDN_PREFIX):
+                raise CubeBlobError('Blob não devolveu um link público válido.')
+        except Exception:
+            # Não deixa arquivo pendente ocupando cota.
+            try:
+                self._api('DELETE', f'/blob/objects/{object_id}')
+            except Exception:
+                pass
+            raise
+        return StoredFile(url=public_url, storage_key=object_id, local_path=None)
+
+    @classmethod
+    def object_id_from_url(cls, url: str | None) -> str | None:
+        import re
+        if not url or not str(url).startswith(cls.CDN_PREFIX):
+            return None
+        first = str(url)[len(cls.CDN_PREFIX):].split('/', 1)[0]
+        return first if re.fullmatch(r'[0-9A-HJKMNP-TV-Z]{26}', first) else None
+
+    def delete(self, *, storage_key: str | None = None, local_path: str | None = None, url: str | None = None) -> None:
+        object_id = storage_key if storage_key and not local_path else None
+        object_id = object_id or self.object_id_from_url(url)
+        if object_id:
+            self._api('DELETE', f'/blob/objects/{object_id}')
+            return
+        # Foto antiga gravada no disco (antes do Blob): apaga do jeito antigo.
+        if local_path or (url and not str(url).startswith('http')):
+            LocalProductImageStorage().delete(storage_key=None, local_path=local_path, url=url)
