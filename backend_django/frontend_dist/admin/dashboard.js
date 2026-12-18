@@ -507,9 +507,18 @@ const VIEWS = [
     render: renderCustomers,
   },
   {
-    id: 'cms',
+    id: 'texts',
     label: 'Conteúdo do site',
     icon: 'layout',
+    perm: 'content:read',
+    group: 'Configurações',
+    subtitle: 'Textos da loja: edite, confira na prévia e publique.',
+    render: renderTexts,
+  },
+  {
+    id: 'cms',
+    label: 'Banners e páginas',
+    icon: 'image',
     perm: 'categories:read',
     group: 'Configurações',
     subtitle: 'Informações públicas, banners e páginas institucionais.',
@@ -2325,6 +2334,243 @@ const CMS_FIELDS = [
   ['announcementText', 'Aviso no topo da loja', 'text', true],
   ['footerText', 'Texto do rodapé', 'text', true],
 ];
+
+/* ---------- Textos do site (CMS) ---------- */
+const TEXT_STATUS = {
+  ORIGINAL: ['Original', ''],
+  CUSTOM: ['Alterado', 'ok'],
+  DRAFT: ['Rascunho', 'warn'],
+};
+const TEXT_ACTIONS = {
+  DRAFT: 'Rascunho salvo',
+  PUBLISH: 'Publicado',
+  DISCARD: 'Rascunho descartado',
+  RESTORE: 'Versão restaurada como rascunho',
+};
+const textFilters = { q: '', page: '', status: '' };
+
+async function renderTexts(root, alive) {
+  const res = await api('/api/v1/admin/cms/content');
+  if (!alive()) return;
+  if (!res.ok) {
+    root.innerHTML = errorState(res.error, 'txt-retry');
+    $('#txt-retry')?.addEventListener('click', () => renderTexts(root, alive));
+    return;
+  }
+  const { items, canWrite, canPublish } = res.data;
+  const pages = [...new Set(items.map((i) => i.page))];
+  const drafts = items.filter((i) => i.hasDraft).length;
+
+  root.innerHTML = `
+    <div class="notice info">${icon('info')}<div><strong>Como funciona</strong>Edite o texto, salve como rascunho e confira na prévia. A loja só muda quando você clicar em Publicar.${canPublish ? '' : ' Seu perfil pode preparar rascunhos; a publicação é feita pela proprietária.'}</div></div>
+    <div class="toolbar">
+      <label class="search"><span class="sr-only">Buscar textos</span>${icon('search')}<input class="input" id="t-q" type="search" placeholder="Buscar por texto ou campo" value="${esc(textFilters.q)}" /></label>
+      <select class="select" id="t-page" aria-label="Página"><option value="">Página: todas</option>${pages.map((p) => `<option value="${esc(p)}" ${textFilters.page === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>
+      <select class="select" id="t-status" aria-label="Situação"><option value="">Situação: todas</option>${Object.entries(TEXT_STATUS)
+        .map(([k, [label]]) => `<option value="${k}" ${textFilters.status === k ? 'selected' : ''}>${esc(label)}</option>`)
+        .join('')}</select>
+      <a class="btn btn-ghost btn-sm" href="/?cms_preview=1" target="_blank" rel="noopener">${icon('layout')}Ver prévia${drafts ? ` (${num(drafts)} rascunho${drafts > 1 ? 's' : ''})` : ''}</a>
+    </div>
+    <div id="t-list"></div>`;
+
+  const list = $('#t-list');
+  const draw = () => {
+    const q = textFilters.q.trim().toLowerCase();
+    const shown = items.filter(
+      (i) =>
+        (!textFilters.page || i.page === textFilters.page) &&
+        (!textFilters.status || i.status === textFilters.status) &&
+        (!q || `${i.label} ${i.section} ${i.publishedText} ${i.draftText || ''}`.toLowerCase().includes(q)),
+    );
+    if (!shown.length) {
+      list.innerHTML = stateBox('empty', 'Nenhum texto encontrado', 'Ajuste a busca ou os filtros.');
+      return;
+    }
+    const groups = new Map();
+    shown.forEach((i) => {
+      const k = `${i.page} › ${i.section}`;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(i);
+    });
+    list.innerHTML = [...groups.entries()]
+      .map(
+        ([title, rows]) => `<section class="panel">
+          <div class="panel-head"><div><h2>${esc(title)}</h2></div></div>
+          <ul class="list">${rows
+            .map((i) => {
+              const [stLabel, stTone] = TEXT_STATUS[i.status] || [i.status, ''];
+              const meta = i.hasDraft
+                ? `Rascunho ${i.draftUpdatedBy ? `de ${i.draftUpdatedBy} ` : ''}${i.draftUpdatedAt ? relTime(i.draftUpdatedAt) : ''}`
+                : i.publishedAt
+                  ? `Publicado ${i.publishedBy ? `por ${i.publishedBy} ` : ''}${relTime(i.publishedAt)}`
+                  : 'Texto original do site';
+              return `<li><div class="grow"><div class="title">${esc(i.label)}</div><div class="cell-sub">${esc(i.hasDraft ? i.draftText : i.publishedText)}</div><div class="cell-sub muted small">${esc(meta)}</div></div><span class="badge ${stTone}">${esc(stLabel)}</span><button class="btn btn-ghost btn-sm" type="button" data-text-edit="${esc(i.key)}">${canWrite ? 'Editar' : 'Ver'}</button></li>`;
+            })
+            .join('')}</ul>
+        </section>`,
+      )
+      .join('');
+    $$('[data-text-edit]', list).forEach((b) =>
+      b.addEventListener('click', () =>
+        openTextEditor(
+          items.find((i) => i.key === b.dataset.textEdit),
+          { canWrite, canPublish },
+          () => renderTexts(root, alive),
+        ),
+      ),
+    );
+  };
+  draw();
+  $('#t-q').addEventListener('input', (e) => {
+    textFilters.q = e.target.value;
+    draw();
+  });
+  $('#t-page').addEventListener('change', (e) => {
+    textFilters.page = e.target.value;
+    draw();
+  });
+  $('#t-status').addEventListener('change', (e) => {
+    textFilters.status = e.target.value;
+    draw();
+  });
+}
+
+async function openTextEditor(item, { canWrite, canPublish }, onChanged) {
+  if (!item) return;
+  const path = `/api/v1/admin/cms/content/${encodeURIComponent(item.key)}`;
+  const initial = item.hasDraft ? item.draftText : item.publishedText;
+  const field = item.multiline
+    ? `<textarea class="textarea" id="tx-text" rows="5" maxlength="${item.maxLength}" ${canWrite ? '' : 'disabled'}>${esc(initial)}</textarea>`
+    : `<input class="input" id="tx-text" type="text" maxlength="${item.maxLength}" value="${esc(initial)}" ${canWrite ? '' : 'disabled'} />`;
+  const body = drawer.open({
+    title: item.label,
+    subtitle: `${item.page} › ${item.section}`,
+    body: `
+      <section><h3 class="section-title">No site agora</h3><p class="cell-sub">${esc(item.publishedText)}</p></section>
+      <section><h3 class="section-title">${canWrite ? 'Novo texto' : 'Rascunho'}</h3>
+        <label class="field"><span class="sr-only">Texto</span>${field}</label>
+        <p class="hint muted small"><span id="tx-count">0</span>/${num(item.maxLength)} caracteres · só texto, sem formatação. O visual do site é mantido.</p>
+        ${item.hasDraft ? `<p class="hint small">${icon('alert')} Há um rascunho ainda não publicado.</p>` : ''}
+      </section>
+      ${canWrite ? `<section><button class="btn btn-ghost btn-sm" type="button" id="tx-original" ${item.status === 'ORIGINAL' && !item.hasDraft ? 'disabled' : ''}>${icon('refresh')}Voltar ao texto original</button></section>` : ''}
+      <section><h3 class="section-title">Histórico</h3><div id="tx-history">${skeleton(3)}</div></section>`,
+    foot: canWrite
+      ? `${item.hasDraft ? '<button class="btn btn-ghost" type="button" id="tx-discard">Descartar rascunho</button>' : ''}
+         <button class="btn btn-ghost" type="button" id="tx-cancel">Cancelar</button>
+         <button class="btn btn-ghost" type="button" id="tx-draft">Salvar rascunho</button>
+         ${canPublish ? '<button class="btn btn-primary" type="button" id="tx-publish">Publicar</button>' : ''}`
+      : '',
+  });
+  const input = $('#tx-text', body);
+  const count = $('#tx-count', body);
+  const sync = () => (count.textContent = String(input.value.trim().length));
+  input.addEventListener('input', sync);
+  sync();
+
+  const saveDraft = async () => {
+    const text = input.value.trim();
+    if (!text) {
+      fieldError(input, 'O texto não pode ficar vazio.');
+      return null;
+    }
+    const current = item.hasDraft ? item.draftText : item.publishedText;
+    if (text === current && item.hasDraft) return item;
+    const res = await api(`${path}/draft`, { method: 'PUT', body: { text } });
+    if (!res.ok) {
+      toast(res.error, 'err');
+      return null;
+    }
+    return res.data;
+  };
+
+  $('#tx-cancel')?.addEventListener('click', () => drawer.close());
+  $('#tx-draft')?.addEventListener('click', async (e) => {
+    setBusy(e.currentTarget, true);
+    const saved = await saveDraft();
+    setBusy(e.currentTarget, false);
+    if (!saved) return;
+    toast('Rascunho salvo. Confira na prévia antes de publicar.');
+    drawer.close();
+    onChanged();
+  });
+  $('#tx-publish')?.addEventListener('click', async (e) => {
+    const text = input.value.trim();
+    const ok = await confirmDialog({
+      title: 'Publicar texto?',
+      text: `“${text}” vai aparecer na loja para todas as clientes.`,
+      okLabel: 'Publicar',
+    });
+    if (!ok) return;
+    const btn = e.currentTarget;
+    setBusy(btn, true);
+    const saved = await saveDraft();
+    if (!saved) return setBusy(btn, false);
+    const res = await api(`${path}/publish`, { method: 'POST', body: { expectedText: saved.draftText } });
+    setBusy(btn, false);
+    if (!res.ok) return toast(res.error, 'err');
+    toast('Texto publicado na loja.');
+    drawer.close();
+    onChanged();
+  });
+  $('#tx-discard')?.addEventListener('click', async (e) => {
+    const ok = await confirmDialog({ title: 'Descartar rascunho?', text: 'O texto publicado continua como está.', okLabel: 'Descartar', danger: true });
+    if (!ok) return;
+    setBusy(e.currentTarget, true);
+    const res = await api(`${path}/discard`, { method: 'POST' });
+    if (!res.ok) return toast(res.error, 'err');
+    toast('Rascunho descartado.');
+    drawer.close();
+    onChanged();
+  });
+  $('#tx-original')?.addEventListener('click', async () => {
+    const ok = await confirmDialog({
+      title: 'Voltar ao texto original?',
+      text: `O texto original (“${item.defaultText}”) vira um rascunho. A loja só muda quando você publicar.`,
+      okLabel: 'Criar rascunho',
+    });
+    if (!ok) return;
+    const res = await api(`${path}/restore`, { method: 'POST', body: { original: true } });
+    if (!res.ok) return toast(res.error, 'err');
+    toast('Texto original colocado como rascunho.');
+    drawer.close();
+    onChanged();
+  });
+
+  const hist = await api(`${path}/history`);
+  const box = $('#tx-history', body);
+  if (!box) return;
+  if (!hist.ok) {
+    box.innerHTML = errorState(hist.error);
+    return;
+  }
+  if (!hist.data.items.length) {
+    box.innerHTML = stateBox('empty', 'Sem alterações ainda', 'Este texto ainda é o original do site.');
+    return;
+  }
+  box.innerHTML = `<ul class="list">${hist.data.items
+    .map(
+      (h) =>
+        `<li><div class="grow"><div class="title">${esc(TEXT_ACTIONS[h.action] || h.action)}</div><div class="cell-sub">${esc(h.newText ?? h.previousText ?? '')}</div><div class="cell-sub muted small">${esc(h.actorName || 'Sistema')} · ${esc(fmtDate(h.createdAt))}</div></div>${
+          canWrite && (h.newText ?? h.previousText) ? `<button class="btn btn-ghost btn-sm" type="button" data-text-restore="${esc(h.id)}">Usar esta versão</button>` : ''
+        }</li>`,
+    )
+    .join('')}</ul>`;
+  $$('[data-text-restore]', box).forEach((b) =>
+    b.addEventListener('click', async () => {
+      const ok = await confirmDialog({
+        title: 'Usar esta versão?',
+        text: 'Ela vira um rascunho. A loja só muda quando você publicar.',
+        okLabel: 'Criar rascunho',
+      });
+      if (!ok) return;
+      const res = await api(`${path}/restore`, { method: 'POST', body: { revisionId: b.dataset.textRestore } });
+      if (!res.ok) return toast(res.error, 'err');
+      toast('Versão colocada como rascunho.');
+      drawer.close();
+      onChanged();
+    }),
+  );
+}
 
 async function renderCms(root, alive) {
   const [settings, banners, pages] = await Promise.all([

@@ -22,6 +22,7 @@ const sections = await readFile('css/sections.css', 'utf8');
 for (const path of [
   'js/config.js',
   'js/modules/catalog-api.js',
+  'js/modules/site-content.js',
   'js/main.js',
   'js/modules/theme.js',
   'js/modules/scroll-effects.js',
@@ -250,6 +251,33 @@ model.change('item', 'P', 1);
 assert.equal(model.count(), 3, 'quantidade deve atualizar pelo modelo');
 model.remove('item', 'P');
 assert.equal(model.count(), 0, 'remoção deve limpar o estado da sacola');
+
+// CMS: textos publicados entram só por textContent, nunca como HTML.
+{
+  const { applyTexts, loadSiteContent } = await import('../js/modules/site-content.js');
+  const makeEl = (key, text) => ({ dataset: { cms: key }, textContent: text });
+  const els = [makeEl('hero.subtitle', 'Original'), makeEl('hero.badge_1', 'Pix'), makeEl('other', 'Fica')];
+  const root = { querySelectorAll: (sel) => (sel === '[data-cms]' ? els : []) };
+  const n = applyTexts({ 'hero.subtitle': '<b>Novo</b>', 'hero.badge_1': '   ', other: 42 }, root);
+  assert.equal(n, 1, 'só textos válidos são aplicados');
+  assert.equal(els[0].textContent, '<b>Novo</b>', 'texto vai como textContent (literal, sem HTML)');
+  assert.equal(els[1].textContent, 'Pix', 'texto vazio mantém o original');
+  assert.equal(els[2].textContent, 'Fica', 'valor não-texto mantém o original');
+  assert.equal(applyTexts(null, root), 0, 'sem dados não altera nada');
+  const fail = await loadSiteContent({ root, fetchImpl: async () => { throw new Error('offline'); } });
+  assert.equal(fail.applied, 0, 'API fora do ar mantém os textos originais');
+  const ok = await loadSiteContent({
+    root,
+    fetchImpl: async (url) => {
+      assert.equal(url, '/api/v1/public/site-content', 'endpoint público dos textos');
+      return { ok: true, json: async () => ({ success: true, data: { texts: { 'hero.badge_1': 'Pix na hora' } } }) };
+    },
+  });
+  assert.equal(ok.applied, 1, 'textos publicados chegam à página');
+  assert.equal(els[1].textContent, 'Pix na hora');
+  assert.match(html, /<script type="module" src="js\/modules\/site-content\.js"><\/script>/, 'loja carrega o módulo do CMS');
+  assert.equal((html.match(/data-cms="/g) || []).length, 36, 'textos editáveis marcados no HTML');
+}
 
 const audit = spawnSync(process.execPath, ['scripts/audit-source.mjs', 'index.html'], {
   encoding: 'utf8',

@@ -244,15 +244,13 @@
         <div class="hero__blob blob--3" aria-hidden="true"></div>
         <div class="container hero__grid">
           <div class="hero__copy">
-            <p class="eyebrow rise">MYLLER · Moda feminina</p>
+            <p class="eyebrow rise" data-cms="hero.eyebrow">MYLLER · Moda feminina</p>
             <h1 class="hero__title rise" id="hero-title" style="--rd: 120ms">
-              Enviamos para todo o <em>Brasil!</em>
+              <span data-cms="hero.title_start">Enviamos para todo o</span> <em data-cms="hero.title_highlight">Brasil!</em>
             </h1>
-            <p class="hero__sub rise" style="--rd: 260ms">
-              Frete mais barato para todo o Tocantins!
-            </p>
+            <p class="hero__sub rise" style="--rd: 260ms" data-cms="hero.subtitle">Frete mais barato para todo o Tocantins!</p>
             <div class="hero__cta rise" style="--rd: 400ms">
-              <a class="btn btn--primary" href="#novidades">Ver novidades</a>
+              <a class="btn btn--primary" href="#novidades" data-cms="hero.cta_primary">Ver novidades</a>
               <a
                 class="btn btn--ghost"
                 data-wa
@@ -260,14 +258,13 @@
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                <svg class="ico ico--fill" aria-hidden="true"><use href="#i-wa" /></svg>Falar no
-                WhatsApp
+                <svg class="ico ico--fill" aria-hidden="true"><use href="#i-wa" /></svg><span data-cms="hero.cta_whatsapp">Falar no WhatsApp</span>
               </a>
             </div>
             <ul class="hero__perks rise" style="--rd: 520ms">
-              <li>Pagamento via Pix</li>
-              <li>Envio nacional</li>
-              <li>Atendimento no WhatsApp</li>
+              <li data-cms="hero.badge_1">Pagamento via Pix</li>
+              <li data-cms="hero.badge_2">Envio nacional</li>
+              <li data-cms="hero.badge_3">Atendimento no WhatsApp</li>
             </ul>
           </div>
 
@@ -352,9 +349,9 @@
       <section class="section" id="novidades" aria-labelledby="t-novidades">
         <div class="container">
           <header class="section-head reveal">
-            <p class="eyebrow">Novidades</p>
-            <h2 class="section-title" id="t-novidades">NEW DROP PATYS</h2>
-            <p class="section-sub">Peças fresquinhas, escolhidas a dedo para o seu próximo look.</p>
+            <p class="eyebrow" data-cms="novidades.eyebrow">Novidades</p>
+            <h2 class="section-title" id="t-novidades" data-cms="novidades.title">NEW DROP PATYS</h2>
+            <p class="section-sub" data-cms="novidades.subtitle">Peças fresquinhas, escolhidas a dedo para o seu próximo look.</p>
           </header>
           <div class="track" id="dropTrack"></div>
           <div class="carousel-nav">
@@ -372,11 +369,9 @@
       <section class="section section--tint" id="colecoes" aria-labelledby="t-colecoes">
         <div class="container">
           <header class="section-head reveal">
-            <p class="eyebrow">Lançamentos</p>
-            <h2 class="section-title" id="t-colecoes">NEW COLEÇÃO E LANÇAMENTOS</h2>
-            <p class="section-sub">
-              Conjuntos pensados para você se sentir bonita, confiante e estilosa.
-            </p>
+            <p class="eyebrow" data-cms="colecoes.eyebrow">Lançamentos</p>
+            <h2 class="section-title" id="t-colecoes" data-cms="colecoes.title">NEW COLEÇÃO E LANÇAMENTOS</h2>
+            <p class="section-sub" data-cms="colecoes.subtitle">Conjuntos pensados para você se sentir bonita, confiante e estilosa.</p>
           </header>
           <div class="editorial" id="colGrid"></div>
         </div>
@@ -386,9 +381,9 @@
       <section class="section" id="categorias" aria-labelledby="t-categorias">
         <div class="container">
           <header class="section-head reveal">
-            <p class="eyebrow">Categorias</p>
-            <h2 class="section-title" id="t-categorias">TODAS AS PEÇAS</h2>
-            <p class="section-sub">Escolha uma categoria e encontre a peça perfeita.</p>
+            <p class="eyebrow" data-cms="categorias.eyebrow">Categorias</p>
+            <h2 class="section-title" id="t-categorias" data-cms="categorias.title">TODAS AS PEÇAS</h2>
+            <p class="section-sub" data-cms="categorias.subtitle">Escolha uma categoria e encontre a peça perfeita.</p>
           </header>
           <div
             class="filters"
@@ -409,22 +404,15 @@
               <div class="about__frame">
                 <span class="about__mark">M</span>
                 <svg class="ico"><use href="#i-hanger" /></svg>
-                <span class="about__cap">Moda feminina</span>
+                <span class="about__cap" data-cms="sobre.caption">Moda feminina</span>
               </div>
             </div>
             <div class="about__text reveal" style="--d: 120ms">
-              <p class="eyebrow">Nossa história</p>
-              <h2 class="section-title section-title--left" id="t-sobre">Sobre a MYLLER</h2>
-              <p>
-                A MYLLER nasceu do sonho de criar uma loja de moda feminina pensada para mulheres
-                que amam se sentir bonitas, confiantes e estilosas. Tudo começou com a vontade de
-                oferecer peças escolhidas com carinho, acompanhando tendências sem abrir mão da
-                qualidade e delicadeza. Mais do que vender roupas, queremos fazer parte da
-                autoestima, dos momentos especiais e da confiança de cada mulher. A MYLLER nasceu
-                com propósito, dedicação e veio para ficar.
-              </p>
+              <p class="eyebrow" data-cms="sobre.eyebrow">Nossa história</p>
+              <h2 class="section-title section-title--left" id="t-sobre" data-cms="sobre.title">Sobre a MYLLER</h2>
+              <p data-cms="sobre.text">A MYLLER nasceu do sonho de criar uma loja de moda feminina pensada para mulheres que amam se sentir bonitas, confiantes e estilosas. Tudo começou com a vontade de oferecer peças escolhidas com carinho, acompanhando tendências sem abrir mão da qualidade e delicadeza. Mais do que vender roupas, queremos fazer parte da autoestima, dos momentos especiais e da confiança de cada mulher. A MYLLER nasceu com propósito, dedicação e veio para ficar.</p>
               <blockquote class="about__quote">
-                “A MYLLER nasceu com propósito, dedicação e veio para ficar.”
+                “<span data-cms="sobre.quote">A MYLLER nasceu com propósito, dedicação e veio para ficar.</span>”
               </blockquote>
             </div>
           </div>
@@ -433,22 +421,22 @@
               <div class="perk__ico">
                 <svg class="ico" aria-hidden="true"><use href="#i-heart" /></svg>
               </div>
-              <h3>Peças escolhidas com carinho</h3>
-              <p>Cada peça é selecionada com cuidado, qualidade e delicadeza.</p>
+              <h3 data-cms="sobre.perk1_title">Peças escolhidas com carinho</h3>
+              <p data-cms="sobre.perk1_text">Cada peça é selecionada com cuidado, qualidade e delicadeza.</p>
             </li>
             <li class="perk reveal" style="--d: 120ms">
               <div class="perk__ico">
                 <svg class="ico" aria-hidden="true"><use href="#i-truck" /></svg>
               </div>
-              <h3>Envio para todo o Brasil</h3>
-              <p>Frete mais barato para todo o Tocantins.</p>
+              <h3 data-cms="sobre.perk2_title">Envio para todo o Brasil</h3>
+              <p data-cms="sobre.perk2_text">Frete mais barato para todo o Tocantins.</p>
             </li>
             <li class="perk reveal" style="--d: 240ms">
               <div class="perk__ico">
                 <svg class="ico" aria-hidden="true"><use href="#i-chat" /></svg>
               </div>
-              <h3>Atendimento pelo WhatsApp</h3>
-              <p>Tire dúvidas e finalize seu pedido direto na conversa.</p>
+              <h3 data-cms="sobre.perk3_title">Atendimento pelo WhatsApp</h3>
+              <p data-cms="sobre.perk3_text">Tire dúvidas e finalize seu pedido direto na conversa.</p>
             </li>
           </ul>
         </div>
@@ -458,11 +446,8 @@
       <section class="newsletter" aria-labelledby="nl-title">
         <div class="container">
           <div class="nl on-dark reveal">
-            <h2 id="nl-title">Receba novidades em primeira mão</h2>
-            <p class="nl__lead">
-              Cadastre seu e-mail e saiba antes de todo mundo sobre lançamentos e novas peças da
-              MYLLER.
-            </p>
+            <h2 id="nl-title" data-cms="newsletter.title">Receba novidades em primeira mão</h2>
+            <p class="nl__lead" data-cms="newsletter.lead">Cadastre seu e-mail e saiba antes de todo mundo sobre lançamentos e novas peças da MYLLER.</p>
             <form class="nl__form" id="nlForm" novalidate>
               <label class="sr-only" for="nlEmail">Seu e-mail</label>
               <input
@@ -475,7 +460,7 @@
                 placeholder="Seu melhor e-mail"
                 aria-describedby="nlMsg"
               />
-              <button class="btn btn--light" type="submit">Quero receber</button>
+              <button class="btn btn--light" type="submit" data-cms="newsletter.button">Quero receber</button>
             </form>
             <p class="nl__msg" id="nlMsg" role="status" aria-live="polite"></p>
           </div>
@@ -492,10 +477,7 @@
             <a class="logo" href="#home" aria-label="MYLLER, voltar ao início">
               <span class="logo__mark" aria-hidden="true"></span>
             </a>
-            <p>
-              Moda feminina escolhida com carinho, para mulheres que amam se sentir bonitas e
-              confiantes.
-            </p>
+            <p data-cms="footer.tagline">Moda feminina escolhida com carinho, para mulheres que amam se sentir bonitas e confiantes.</p>
           </div>
           <div>
             <h3>Navegação</h3>
@@ -550,12 +532,12 @@
             </div>
             <h3>Informações</h3>
             <ul>
-              <li><span class="footer__shipping">Envio para todo o Brasil</span></li>
-              <li><a href="#contato" data-wa-policy>Trocas e devoluções</a></li>
+              <li><span class="footer__shipping" data-cms="footer.shipping">Envio para todo o Brasil</span></li>
+              <li><a href="#contato" data-wa-policy data-cms="footer.returns">Trocas e devoluções</a></li>
             </ul>
           </div>
         </div>
-        <p class="footer__bottom">© 2026 MYLLER. Todos os direitos reservados.</p>
+        <p class="footer__bottom" data-cms="footer.copyright">© 2026 MYLLER. Todos os direitos reservados.</p>
       </div>
     </footer>
 
@@ -706,6 +688,7 @@
       <svg class="ico" aria-hidden="true"><use href="#i-up" /></svg>
     </button>
 
+    <script type="module" src="js/modules/site-content.js"></script>
     <script type="module" src="js/main.js"></script>
     <script type="module" src="js/modules/theme.js"></script>
     <script type="module" src="js/modules/scroll-effects.js"></script>

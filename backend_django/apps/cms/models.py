@@ -61,3 +61,62 @@ class CmsPage(models.Model):
         indexes = [
             models.Index(fields=["is_published"], name="cms_pages_is_published_idx"),
         ]
+
+
+class ContentBlock(models.Model):
+    """Texto editável da loja (chave em apps/cms/content_registry.py).
+
+    ``published_text`` nulo = a loja usa o texto original do HTML.
+    ``draft_text`` nulo = não há rascunho pendente.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    key = models.CharField(max_length=120, unique=True)
+    published_text = models.TextField(null=True, blank=True)
+    draft_text = models.TextField(null=True, blank=True)
+    published_at = models.DateTimeField(null=True, blank=True)
+    published_by = models.ForeignKey(
+        "accounts.AdminUser", db_column="published_by_id", null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="+",
+    )
+    draft_updated_at = models.DateTimeField(null=True, blank=True)
+    draft_updated_by = models.ForeignKey(
+        "accounts.AdminUser", db_column="draft_updated_by_id", null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="+",
+    )
+    created_at = models.DateTimeField()
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        managed = True
+        db_table = "cms_content_blocks"
+
+
+class ContentRevision(models.Model):
+    """Histórico de cada texto: quem mudou, quando, de quê para quê."""
+
+    ACTIONS = [
+        ("DRAFT", "Rascunho salvo"),
+        ("PUBLISH", "Publicado"),
+        ("DISCARD", "Rascunho descartado"),
+        ("RESTORE", "Versão restaurada como rascunho"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    block = models.ForeignKey(ContentBlock, db_column="block_id", on_delete=models.CASCADE, related_name="revisions")
+    action = models.CharField(max_length=16, choices=ACTIONS)
+    previous_text = models.TextField(null=True, blank=True)
+    new_text = models.TextField(null=True, blank=True)
+    actor = models.ForeignKey(
+        "accounts.AdminUser", db_column="actor_id", null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="+",
+    )
+    actor_name = models.CharField(max_length=191, blank=True, default="")
+    created_at = models.DateTimeField()
+
+    class Meta:
+        managed = True
+        db_table = "cms_content_revisions"
+        indexes = [
+            models.Index(fields=["block", "-created_at"], name="cms_rev_block_created_idx"),
+        ]

@@ -1,3 +1,5 @@
+import { contentReady } from './site-content.js';
+
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 function clamp(value, min, max) {
@@ -53,11 +55,8 @@ function updateProgress(bar, entries) {
     bar.style.transform = `scaleX(${document.documentElement.scrollHeight <= viewport ? 1 : window.scrollY / (document.documentElement.scrollHeight - viewport)})`;
 }
 
-const visuals = [
-  ...document.querySelectorAll('#sobre .about__text > p:not(.eyebrow), .nl__lead, .section-sub'),
-]
-  .map(enhanceText)
-  .filter(Boolean);
+// Os textos do CMS entram antes de quebrar as frases em palavras.
+let visuals = [];
 const progressBar = createProgressBar();
 let ticking = false;
 
@@ -74,3 +73,12 @@ refresh();
 window.addEventListener('scroll', refresh, { passive: true });
 window.addEventListener('resize', refresh, { passive: true });
 reduceMotion.addEventListener?.('change', refresh);
+
+contentReady.finally(() => {
+  visuals = [
+    ...document.querySelectorAll('#sobre .about__text > p:not(.eyebrow), .nl__lead, .section-sub'),
+  ]
+    .map(enhanceText)
+    .filter(Boolean);
+  refresh();
+});
