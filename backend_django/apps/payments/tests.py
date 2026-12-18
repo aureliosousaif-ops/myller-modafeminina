@@ -5,7 +5,6 @@ from unittest.mock import patch
 
 from django.test import TestCase, Client, override_settings
 from django.utils import timezone
-from django.db import connection
 
 from apps.catalog.models import Category, Product, Size, ProductVariant
 from apps.inventory.models import Inventory, InventoryMovement
@@ -14,37 +13,7 @@ from apps.payments.models import Payment
 from apps.payments.mercadopago import verify_webhook_signature, map_mp_status
 
 
-def create_unmanaged_tables():
-    # Local test DB only. Needed because models are managed=False.
-    from apps.customers.models import Customer, Address
-    from apps.accounts.models import AdminUser
-    from django.db.backends.sqlite3.schema import DatabaseSchemaEditor
-    models = [Category, Size, Product, ProductVariant, Customer, Address, AdminUser, Order, OrderItem, Payment, Inventory, InventoryMovement]
-    existing = set(connection.introspection.table_names())
-    orig_enter = DatabaseSchemaEditor.__enter__
-    def _enter(self):
-        self.connection.connection.execute('PRAGMA foreign_keys=OFF')
-        return super(DatabaseSchemaEditor, self).__enter__()
-    DatabaseSchemaEditor.__enter__ = _enter
-    try:
-        with connection.schema_editor(atomic=False) as schema_editor:
-            for m in models:
-                if m._meta.db_table not in existing:
-                    schema_editor.create_model(m)
-    finally:
-        DatabaseSchemaEditor.__enter__ = orig_enter
-        try:
-            connection.connection.execute('PRAGMA foreign_keys=ON')
-        except Exception:
-            pass
-
-
 class PaymentsBase(TestCase):
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        create_unmanaged_tables()
-
     def setUp(self):
         self.client = Client(HTTP_HOST='localhost')
         now = timezone.now()

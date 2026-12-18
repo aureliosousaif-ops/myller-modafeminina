@@ -3,7 +3,6 @@ from datetime import timedelta
 
 from django.test import TestCase, Client
 from django.utils import timezone
-from django.db import connection
 
 from apps.accounts.models import AdminUser
 from apps.accounts.security import hash_password
@@ -15,37 +14,7 @@ from apps.payments.models import Payment
 from apps.cms.models import SiteSetting, HomeBanner, CmsPage
 
 
-def create_unmanaged_tables():
-    """Cria tabelas unmanaged apenas no banco de teste local (SQLite)."""
-    models = [Category, Size, Product, ProductVariant, ProductImage, Customer, Address, CustomerCredential, CustomerSession, AdminUser, Order, OrderItem, Payment, Inventory, InventoryMovement, SiteSetting, HomeBanner, CmsPage]
-    existing = set(connection.introspection.table_names())
-    if connection.vendor == 'sqlite':
-        connection.connection.execute('PRAGMA foreign_keys=OFF')
-    from django.db.backends.sqlite3.schema import DatabaseSchemaEditor
-    orig_enter = DatabaseSchemaEditor.__enter__
-    def _enter(self):
-        self.connection.connection.execute('PRAGMA foreign_keys=OFF')
-        return super(DatabaseSchemaEditor, self).__enter__()
-    DatabaseSchemaEditor.__enter__ = _enter
-    try:
-        with connection.schema_editor(atomic=False) as schema_editor:
-            for m in models:
-                if m._meta.db_table not in existing:
-                    schema_editor.create_model(m)
-    finally:
-        DatabaseSchemaEditor.__enter__ = orig_enter
-        try:
-            connection.connection.execute('PRAGMA foreign_keys=ON')
-        except Exception:
-            pass
-
-
 class ApiContractTests(TestCase):
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        create_unmanaged_tables()
-
     def setUp(self):
         self.client = Client(HTTP_HOST='localhost')
         now = timezone.now()
@@ -197,11 +166,6 @@ class ApiContractTests(TestCase):
 
 
 class CustomerAuthTests(TestCase):
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        create_unmanaged_tables()
-
     def setUp(self):
         from django.core.cache import cache
         cache.clear()

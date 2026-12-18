@@ -1,6 +1,6 @@
 from pathlib import Path
 import os
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, unquote
 
 # PyMySQL as pure-Python MySQL driver (works well on Linux hosts without mysqlclient build deps).
 # If mysqlclient is installed instead, Django can use it via the same MySQL backend.
@@ -98,6 +98,20 @@ DB_PASSWORD = env("DB_PASSWORD")
 DB_HOST = env("DB_HOST")
 DB_PORT = env("DB_PORT")
 
+MYSQL_DEFAULT_INIT_COMMAND = (
+    "SET sql_mode='STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION', "
+    "time_zone='+00:00'"
+)
+
+
+def _mysql_options() -> dict:
+    # utf8mb4 obrigatório (acentos/emoji); sessão em UTC (USE_TZ=True grava UTC).
+    return {
+        "charset": env("DB_CHARSET", "utf8mb4"),
+        "init_command": env("DB_INIT_COMMAND", MYSQL_DEFAULT_INIT_COMMAND),
+    }
+
+
 def _db_from_url(url: str):
     u = urlparse(url)
     scheme = (u.scheme or "").lower()
@@ -105,17 +119,16 @@ def _db_from_url(url: str):
     name = (u.path or "").lstrip("/")
     common = {
         "NAME": name,
-        "USER": u.username or "",
-        "PASSWORD": u.password or "",
+        # Senhas com caracteres especiais vêm percent-encoded na URL (ex.: %40 = @).
+        "USER": unquote(u.username or ""),
+        "PASSWORD": unquote(u.password or ""),
         "HOST": u.hostname or "",
         "PORT": str(u.port) if u.port else "",
-        "CONN_MAX_AGE": int(env("DB_CONN_MAX_AGE", "0") or "0"),
+        "CONN_MAX_AGE": int(env("DB_CONN_MAX_AGE", "60") or "0"),
+        "CONN_HEALTH_CHECKS": True,
     }
     if scheme in ("mysql", "mariadb"):
-        options = {
-            "charset": env("DB_CHARSET", "utf8mb4"),
-            "init_command": env("DB_INIT_COMMAND", "SET sql_mode='STRICT_TRANS_TABLES'"),
-        }
+        options = _mysql_options()
         connect_timeout = env("DB_CONNECT_TIMEOUT")
         if connect_timeout:
             options["connect_timeout"] = int(connect_timeout)
@@ -148,7 +161,7 @@ db_cfg = _db_from_url(DATABASE_URL) if DATABASE_URL else None
 if not db_cfg and (DB_ENGINE in ("mysql", "mariadb") or (DB_HOST and DB_NAME and DB_USER)):
     # Discrete vars (useful when Cube panel provides separate fields)
     engine = "django.db.backends.mysql" if DB_ENGINE in ("mysql", "mariadb", "") else DB_ENGINE
-    options = {"charset": env("DB_CHARSET", "utf8mb4"), "init_command": env("DB_INIT_COMMAND", "SET sql_mode='STRICT_TRANS_TABLES'")}
+    options = _mysql_options()
     connect_timeout = env("DB_CONNECT_TIMEOUT")
     if connect_timeout:
         options["connect_timeout"] = int(connect_timeout)
@@ -164,7 +177,8 @@ if not db_cfg and (DB_ENGINE in ("mysql", "mariadb") or (DB_HOST and DB_NAME and
             "HOST": DB_HOST,
             "PORT": DB_PORT or "3306",
             "OPTIONS": options,
-            "CONN_MAX_AGE": int(env("DB_CONN_MAX_AGE", "0") or "0"),
+            "CONN_MAX_AGE": int(env("DB_CONN_MAX_AGE", "60") or "0"),
+            "CONN_HEALTH_CHECKS": True,
         }
     }
 

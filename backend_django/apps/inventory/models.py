@@ -25,7 +25,7 @@ class Inventory(models.Model):
     updated_at = models.DateTimeField()
 
     class Meta:
-        managed = False
+        managed = True
         db_table = "inventory"
 
 
@@ -34,7 +34,7 @@ class InventoryMovement(models.Model):
     variant = models.ForeignKey(ProductVariant, db_column="variant_id", on_delete=models.PROTECT, related_name="inventory_movements")
     order = models.ForeignKey(Order, db_column="order_id", null=True, blank=True, on_delete=models.SET_NULL, related_name="inventory_movements")
     payment = models.ForeignKey(Payment, db_column="payment_id", null=True, blank=True, on_delete=models.SET_NULL, related_name="inventory_movements")
-    type = models.TextField(choices=InventoryMovementType.choices)
+    type = models.CharField(max_length=32, choices=InventoryMovementType.choices)
     quantity = models.IntegerField()
     reason = models.TextField(null=True, blank=True)
     created_by_admin_user = models.ForeignKey(AdminUser, db_column="created_by_admin_user_id", null=True, blank=True, on_delete=models.SET_NULL, related_name="inventory_movements")
@@ -42,5 +42,13 @@ class InventoryMovement(models.Model):
     created_at = models.DateTimeField()
 
     class Meta:
-        managed = False
+        managed = True
         db_table = "inventory_movements"
+        indexes = [
+            models.Index(fields=["variant", "created_at"], name="inv_mov_variant_created_idx"),
+            models.Index(fields=["type"], name="inv_mov_type_idx"),
+            models.Index(fields=["created_at"], name="inv_mov_created_idx"),
+        ]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(type__in=[c[0] for c in InventoryMovementType.choices]), name="chk_inventory_movements_type"),
+        ]

@@ -1,4 +1,4 @@
-﻿import uuid
+import uuid
 from django.db import models
 
 
@@ -6,14 +6,17 @@ class Customer(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     full_name = models.TextField()
     email = models.CharField(max_length=254, unique=True, null=True, blank=True)
-    phone = models.TextField(null=True, blank=True)
+    phone = models.CharField(max_length=64, null=True, blank=True)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField()
     updated_at = models.DateTimeField()
 
     class Meta:
-        managed = False
+        managed = True
         db_table = "customers"
+        indexes = [
+            models.Index(fields=["phone"], name="customers_phone_idx"),
+        ]
 
 
 class CustomerCredential(models.Model):
@@ -34,7 +37,7 @@ class CustomerCredential(models.Model):
     updated_at = models.DateTimeField()
 
     class Meta:
-        managed = False
+        managed = True
         db_table = "customer_credentials"
 
 
@@ -55,8 +58,11 @@ class CustomerSession(models.Model):
     updated_at = models.DateTimeField()
 
     class Meta:
-        managed = False
+        managed = True
         db_table = "customer_sessions"
+        indexes = [
+            models.Index(fields=["customer", "expires_at"], name="customer_sessions_cust_exp_idx"),
+        ]
 
 
 class Address(models.Model):
@@ -72,11 +78,14 @@ class Address(models.Model):
     district = models.TextField()
     city = models.TextField()
     state = models.TextField()
-    country = models.TextField(default="BR")
+    country = models.CharField(max_length=8, default="BR")
     is_default = models.BooleanField(default=False)
     created_at = models.DateTimeField()
     updated_at = models.DateTimeField()
 
     class Meta:
-        managed = False
+        managed = True
         db_table = "addresses"
+        indexes = [
+            models.Index(fields=["customer", "is_default"], name="addresses_cust_default_idx"),
+        ]

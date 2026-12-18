@@ -4,7 +4,7 @@ import hmac
 from datetime import timedelta
 
 from django.utils import timezone
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q, F
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import AllowAny
@@ -212,7 +212,10 @@ def create_payment(request, order_id):
     method = data.get('method')
     idempotency_key = (data.get('idempotencyKey') or '').strip()
     payer_email = (data.get('payerEmail') or '').strip() or 'comprador@example.com'
-    if method not in ('PIX', 'CARD') or len(idempotency_key) < 8:
+    if method == 'CARD':
+        # Cartão desabilitado para novas compras; histórico CARD é preservado no banco.
+        return Response({"success": False, "error": {"code": "PAYMENT_METHOD_NOT_ALLOWED", "message": "Novas compras aceitam somente PIX."}}, status=400)
+    if method != 'PIX' or len(idempotency_key) < 8:
         return Response({"success": False, "error": {"code": "INVALID_INPUT", "message": "Invalid payment data."}}, status=400)
 
     existing = Payment.objects.select_related('order').filter(idempotency_key=idempotency_key).first()
@@ -272,13 +275,13 @@ def create_payment(request, order_id):
                     created_at=now, updated_at=now,
                 )
                 Order.objects.filter(id=order.id).update(payment_method=method, payment_status='PENDING', updated_at=now)
-        except Exception as e:
-            if 'unique' in str(e).lower() or 'UNIQUE' in str(e):
-                conflicted = Payment.objects.filter(idempotency_key=idempotency_key).first()
-                if conflicted:
-                    if str(conflicted.order_id) != str(order_id) or conflicted.method != method:
-                        return Response({"success": False, "error": {"code": "IDEMPOTENCY_CONFLICT", "message": "Idempotency key already used for a different payment attempt."}}, status=409)
-                    return Response({"success": True, "data": {"payment": _public_payment(conflicted), "idempotent": True}}, status=200)
+        except IntegrityError:
+            # Corrida na mesma idempotencyKey (MySQL: "Duplicate entry"; SQLite: "UNIQUE constraint").
+            conflicted = Payment.objects.filter(idempotency_key=idempotency_key).first()
+            if conflicted:
+                if str(conflicted.order_id) != str(order_id) or conflicted.method != method:
+                    return Response({"success": False, "error": {"code": "IDEMPOTENCY_CONFLICT", "message": "Idempotency key already used for a different payment attempt."}}, status=409)
+                return Response({"success": True, "data": {"payment": _public_payment(conflicted), "idempotent": True}}, status=200)
             raise
 
     # External MP call after reservation.

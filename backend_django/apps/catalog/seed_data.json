@@ -1,0 +1,119 @@
+{
+  "source": "frontend/js/data/products.js",
+  "products": [
+    {
+      "externalKey": "conjunto-alfaiataria-marrom",
+      "name": "Conjunto Alfaiataria Marrom",
+      "category": "Conjuntos",
+      "section": "COLECAO",
+      "pricePixCents": 8990,
+      "priceNormalCents": 12000,
+      "sizes": [
+        "P",
+        "M",
+        "G"
+      ],
+      "description": "Conjunto de alfaiataria em tom marrom, pensado para looks elegantes e cheios de presença.",
+      "image": {
+        "url": "/assets/img/products/conjunto-alfaiataria-marrom-480.webp",
+        "srcset": "/assets/img/products/conjunto-alfaiataria-marrom-480.webp 480w, /assets/img/products/conjunto-alfaiataria-marrom-800.webp 800w",
+        "altText": "Conjunto Alfaiataria Marrom"
+      }
+    },
+    {
+      "externalKey": "conjunto-livia",
+      "name": "Conjunto Livia",
+      "category": "Conjuntos",
+      "section": "COLECAO",
+      "pricePixCents": 11000,
+      "priceNormalCents": null,
+      "sizes": [
+        "P",
+        "M",
+        "G"
+      ],
+      "description": "Conjunto delicado e atual, escolhido com carinho para você se sentir confiante.",
+      "image": {
+        "url": "/assets/img/products/conjunto-livia-480.webp",
+        "srcset": "/assets/img/products/conjunto-livia-480.webp 480w, /assets/img/products/conjunto-livia-800.webp 800w",
+        "altText": "Conjunto Livia"
+      }
+    },
+    {
+      "externalKey": "conjunto-lyris",
+      "name": "Conjunto Lyris",
+      "category": "Conjuntos",
+      "section": "COLECAO",
+      "pricePixCents": 11000,
+      "priceNormalCents": null,
+      "sizes": [
+        "P",
+        "M",
+        "G"
+      ],
+      "description": "Conjunto versátil para produções estilosas, do dia a dia aos momentos especiais.",
+      "image": {
+        "url": "/assets/img/products/conjunto-lyris-480.webp",
+        "srcset": "/assets/img/products/conjunto-lyris-480.webp 480w, /assets/img/products/conjunto-lyris-800.webp 800w",
+        "altText": "Conjunto Lyris"
+      }
+    },
+    {
+      "externalKey": "blusa-alca-fina",
+      "name": "Blusa Alça Fina",
+      "category": "Blusas",
+      "section": "DROP",
+      "pricePixCents": 4500,
+      "priceNormalCents": null,
+      "sizes": [
+        "P",
+        "M",
+        "G"
+      ],
+      "description": "Blusa de alça fina, leve e fácil de combinar.",
+      "image": {
+        "url": "/assets/img/products/blusa-alca-fina-480.webp",
+        "srcset": "/assets/img/products/blusa-alca-fina-480.webp 480w, /assets/img/products/blusa-alca-fina-800.webp 800w",
+        "altText": "Blusa Alça Fina"
+      }
+    },
+    {
+      "externalKey": "vestido-lua",
+      "name": "Vestido Lua",
+      "category": "Vestidos",
+      "section": "DROP",
+      "pricePixCents": 10000,
+      "priceNormalCents": null,
+      "sizes": [
+        "P",
+        "M",
+        "G"
+      ],
+      "description": "Vestido para quem ama feminilidade e conforto em um só look.",
+      "image": {
+        "url": "/assets/img/products/vestido-lua-480.webp",
+        "srcset": "/assets/img/products/vestido-lua-480.webp 480w, /assets/img/products/vestido-lua-800.webp 800w",
+        "altText": "Vestido Lua"
+      }
+    },
+    {
+      "externalKey": "vestido-mavi-azul-degrade",
+      "name": "Vestido Mavi Azul Degradê",
+      "category": "Vestidos",
+      "section": "DROP",
+      "pricePixCents": 9999,
+      "priceNormalCents": 14500,
+      "sizes": [
+        "P",
+        "M",
+        "G"
+      ],
+      "description": "Vestido em azul degradê, para um visual marcante e delicado.",
+      "image": {
+        "url": "/assets/img/products/vestido-mavi-azul-degrade-480.webp",
+        "srcset": "/assets/img/products/vestido-mavi-azul-degrade-480.webp 480w, /assets/img/products/vestido-mavi-azul-degrade-800.webp 800w",
+        "altText": "Vestido Mavi Azul Degradê"
+      }
+    }
+  ]
+}

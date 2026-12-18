@@ -20,7 +20,7 @@ class SiteSetting(models.Model):
     created_at = models.DateTimeField()
 
     class Meta:
-        managed = False
+        managed = True
         db_table = "site_settings"
 
 
@@ -38,8 +38,11 @@ class HomeBanner(models.Model):
     updated_at = models.DateTimeField()
 
     class Meta:
-        managed = False
+        managed = True
         db_table = "home_banners"
+        indexes = [
+            models.Index(fields=["is_active", "position"], name="home_banners_active_pos_idx"),
+        ]
 
 
 class CmsPage(models.Model):
@@ -53,5 +56,8 @@ class CmsPage(models.Model):
     updated_at = models.DateTimeField()
 
     class Meta:
-        managed = False
+        managed = True
         db_table = "cms_pages"
+        indexes = [
+            models.Index(fields=["is_published"], name="cms_pages_is_published_idx"),
+        ]

@@ -17,7 +17,7 @@ class Category(models.Model):
     updated_at = models.DateTimeField()
 
     class Meta:
-        managed = False
+        managed = True
         db_table = "categories"
 
     def __str__(self):
@@ -31,7 +31,7 @@ class Product(models.Model):
     slug = models.CharField(max_length=255, unique=True)
     category = models.ForeignKey(Category, db_column="category_id", on_delete=models.PROTECT, related_name="products")
     description = models.TextField(null=True, blank=True)
-    section = models.TextField(choices=ProductSection.choices)
+    section = models.CharField(max_length=32, choices=ProductSection.choices)
     price_pix_cents = models.IntegerField()
     price_normal_cents = models.IntegerField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
@@ -39,8 +39,15 @@ class Product(models.Model):
     updated_at = models.DateTimeField()
 
     class Meta:
-        managed = False
+        managed = True
         db_table = "products"
+        indexes = [
+            models.Index(fields=["section"], name="products_section_idx"),
+        ]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(section__in=[c[0] for c in ProductSection.choices]), name="chk_products_section"),
+            models.CheckConstraint(condition=models.Q(price_pix_cents__gte=0), name="chk_products_price_pix"),
+        ]
 
 
 class ProductImage(models.Model):
@@ -56,8 +63,11 @@ class ProductImage(models.Model):
     updated_at = models.DateTimeField()
 
     class Meta:
-        managed = False
+        managed = True
         db_table = "product_images"
+        indexes = [
+            models.Index(fields=["product", "is_primary"], name="product_images_primary_idx"),
+        ]
 
 
 class Size(models.Model):
@@ -68,7 +78,7 @@ class Size(models.Model):
     updated_at = models.DateTimeField()
 
     class Meta:
-        managed = False
+        managed = True
         db_table = "sizes"
 
 
@@ -81,6 +91,8 @@ class ProductVariant(models.Model):
     updated_at = models.DateTimeField()
 
     class Meta:
-        managed = False
+        managed = True
         db_table = "product_variants"
-        unique_together = (("product", "size"),)
+        constraints = [
+            models.UniqueConstraint(fields=["product", "size"], name="product_variants_product_size_key"),
+        ]

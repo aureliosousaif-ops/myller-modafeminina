@@ -1,4 +1,7 @@
+import secrets
+
 from django.utils import timezone
+from django.db import IntegrityError
 from django.db.models import Q
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import AllowAny
@@ -128,7 +131,7 @@ def checkout_config(request):
     # Sandbox-safe default; reads MP public key from env via settings
     from django.conf import settings
     pk = getattr(settings, 'MERCADO_PAGO_PUBLIC_KEY', '') if hasattr(settings,'MERCADO_PAGO_PUBLIC_KEY') else __import__('os').environ.get('MP_PUBLIC_KEY','')
-    return Response({"success":True,"data":{"environment": __import__('os').environ.get('MP_ENVIRONMENT','sandbox'), "publicKey": pk, "enabled": bool(pk), "methods":["PIX","CARD"], "note":"Sandbox only. No real payments in this environment."}})
+    return Response({"success":True,"data":{"environment": __import__('os').environ.get('MP_ENVIRONMENT','sandbox'), "publicKey": pk, "enabled": bool(pk), "methods":["PIX"], "note":"Novas compras somente por PIX."}})
 
 
 def _ensure_origin(request):
@@ -151,6 +154,9 @@ def checkout_orders(request):
     pref=data.get('paymentMethodPreference')
     if not idempotency_key or len(idempotency_key) < 8:
         return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"idempotencyKey é obrigatório."}}, status=400)
+    if pref not in (None, '', 'PIX'):
+        # Cartão desabilitado para novas compras; histórico CARD é preservado no banco.
+        return Response({"success":False,"error":{"code":"PAYMENT_METHOD_NOT_ALLOWED","message":"Novas compras aceitam somente PIX."}}, status=400)
     if not customer.get('fullName') or not customer.get('email') or not customer.get('phone'):
         return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Dados do cliente inválidos."}}, status=400)
     if not shipping.get('cep') or not shipping.get('street') or not shipping.get('number') or not shipping.get('district') or not shipping.get('city') or not shipping.get('state'):
@@ -183,23 +189,28 @@ def checkout_orders(request):
                 available = ((inv.quantity_on_hand - inv.quantity_reserved) if inv else 0)
                 if available < qty:
                     return Response({"success":False,"error":{"code":"OUT_OF_STOCK","message":f"Sem estoque para {product.name} ({size_label})."}}, status=409)
-                unit = product.price_pix_cents if pref!='CARD' else (product.price_normal_cents if product.price_normal_cents is not None else None)
+                unit = product.price_pix_cents
                 if unit is None:
                     return Response({"success":False,"error":{"code":"PRICE_UNAVAILABLE","message":"Preço indisponível para método selecionado."}}, status=400)
                 subtotal += unit*qty
                 order_items.append((product,variant,unit,qty,size_label))
-            code = f"MYL-{timezone.now().strftime('%Y%m%d%H%M%S')}"
-            order=Order.objects.create(code=code, customer=None, status='AWAITING_SHIPPING', channel='WEB', currency='BRL', subtotal_cents=subtotal, discount_cents=0, shipping_cents=None, total_cents=None, payment_method=('CARD' if pref=='CARD' else 'PIX'), payment_status='PENDING', customer_note=None, admin_note=None, idempotency_key=idempotency_key,
+            code = _new_order_code()
+            order=Order.objects.create(code=code, customer=None, status='AWAITING_SHIPPING', channel='WEB', currency='BRL', subtotal_cents=subtotal, discount_cents=0, shipping_cents=None, total_cents=None, payment_method='PIX', payment_status='PENDING', customer_note=None, admin_note=None, idempotency_key=idempotency_key,
                                        shipping_recipient_name=customer.get('fullName'), shipping_phone=customer.get('phone'), shipping_cep=shipping.get('cep'), shipping_street=shipping.get('street'), shipping_number=shipping.get('number'), shipping_complement=shipping.get('complement'), shipping_district=shipping.get('district'), shipping_city=shipping.get('city'), shipping_state=str(shipping.get('state')).upper(), shipping_country='BR', created_at=now, updated_at=now)
             for product,variant,unit,qty,size_label in order_items:
                 OrderItem.objects.create(order=order, product=product, variant=variant, product_name_snapshot=product.name, sku_snapshot=None, size_snapshot=size_label, color_snapshot=None, unit_price_cents=unit, quantity=qty, line_total_cents=unit*qty, created_at=now, updated_at=now)
-    except Exception as e:
-        if 'unique' in str(e).lower():
-            existing=Order.objects.filter(idempotency_key=idempotency_key).first()
-            if existing:
-                return Response({"success":True,"data":{"order":_public_order(existing),"idempotent":True,"nextStep":"AWAITING_SHIPPING_QUOTE","message":"Pedido já existia para esta idempotencyKey."}}, status=200)
+    except IntegrityError:
+        # Corrida na mesma idempotencyKey (MySQL: "Duplicate entry"; SQLite: "UNIQUE constraint").
+        existing=Order.objects.filter(idempotency_key=idempotency_key).first()
+        if existing:
+            return Response({"success":True,"data":{"order":_public_order(existing),"idempotent":True,"nextStep":"AWAITING_SHIPPING_QUOTE","message":"Pedido já existia para esta idempotencyKey."}}, status=200)
         raise
     return Response({"success":True,"data":{"order":_public_order(order),"nextStep":"AWAITING_SHIPPING_QUOTE","message":"Pedido criado. Aguardando cotação de frete pelo administrador."}}, status=201)
+
+
+def _new_order_code():
+    # Timestamp + sufixo aleatório: evita colisão de dois pedidos no mesmo segundo.
+    return f"MYL-{timezone.now().strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(3).upper()}"
 
 
 def _public_order(o):
