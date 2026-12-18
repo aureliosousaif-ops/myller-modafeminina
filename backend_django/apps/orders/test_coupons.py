@@ -27,6 +27,8 @@ def _now():
 @override_settings(SECURE_SSL_REDIRECT=False)
 class CouponCheckoutBase(TestCase):
     def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
         call_command('seed_catalog', '--stock', '5', stdout=StringIO())
         self.product = Product.objects.get(external_key='vestido-lua')
         self.price = self.product.price_pix_cents
@@ -220,3 +222,23 @@ class CouponAdminTests(TestCase):
         res = c.post('/api/v1/admin/coupons', data=json.dumps({'code': 'X123', 'kind': 'PERCENT', 'value': 5}), content_type='application/json', HTTP_SEC_FETCH_SITE='cross-site')
         self.assertEqual(res.status_code, 403)
         self.assertFalse(Coupon.objects.exists())
+
+
+@override_settings(CHECKOUT_COUPON_RATE_LIMIT=3, CHECKOUT_ORDER_RATE_LIMIT=2)
+class CheckoutRateLimitTests(CouponCheckoutBase):
+    def test_coupon_preview_is_rate_limited_per_customer(self):
+        codes = [self._preview('NAOEXISTE').status_code for _ in range(3)]
+        self.assertNotIn(429, codes)
+        r = self._preview('NAOEXISTE')
+        self.assertEqual(r.status_code, 429)
+        self.assertEqual(r.json()['error']['code'], 'TOO_MANY_REQUESTS')
+        # Outra cliente não é afetada
+        bia = self._client_for(self._customer('bia@test.com', 'Bia'))
+        self.assertNotEqual(self._preview('NAOEXISTE', client=bia).status_code, 429)
+
+    def test_order_creation_is_rate_limited(self):
+        self._order(key='idem-rl-0001')
+        self._order(key='idem-rl-0002')
+        r = self._order(key='idem-rl-0003')
+        self.assertEqual(r.status_code, 429)
+        self.assertEqual(Order.objects.count(), 2)

@@ -13,7 +13,7 @@ from apps.core.security import is_trusted_origin
 from apps.catalog.models import Product, ProductVariant
 from .models import Order, OrderItem, PaymentStatus, CouponRedemption
 from . import coupons
-from apps.customers.auth import CustomerSessionAuthentication
+from apps.customers.auth import CustomerSessionAuthentication, is_rate_limited
 
 
 def _deny(request):
@@ -205,6 +205,17 @@ def _login_required():
     return Response({"success":False,"error":{"code":"LOGIN_REQUIRED","message":"Entre ou crie sua conta para finalizar a compra."}}, status=401)
 
 
+def _too_many():
+    return Response({"success":False,"error":{"code":"TOO_MANY_REQUESTS","message":"Muitas tentativas. Aguarde alguns minutos e tente novamente."}}, status=429)
+
+
+def _limited(scope, request, account):
+    from django.conf import settings
+    limit=int(getattr(settings, scope.upper()+'_RATE_LIMIT', 20))
+    window=int(getattr(settings, scope.upper()+'_RATE_WINDOW_SECONDS', 600))
+    return is_rate_limited(scope, request, email=str(account.id), limit=limit, window_seconds=window)
+
+
 def _auth_customer(request):
     return getattr(getattr(request, "user", None), "customer", None)
 
@@ -218,6 +229,7 @@ def checkout_coupon(request):
     if denied: return denied
     account=_auth_customer(request)
     if account is None: return _login_required()
+    if _limited('checkout_coupon', request, account): return _too_many()
     data=request.data if isinstance(request.data,dict) else {}
     try:
         subtotal, _lines = _resolve_items(data.get('items'))
@@ -238,6 +250,7 @@ def checkout_orders(request):
     if denied: return denied
     account=_auth_customer(request)
     if account is None: return _login_required()
+    if _limited('checkout_order', request, account): return _too_many()
     data=request.data if isinstance(request.data,dict) else {}
     customer=dict(data.get('customer') or {})
     # Nome e e-mail vêm da conta; o telefone e o destinatário podem vir do formulário.
