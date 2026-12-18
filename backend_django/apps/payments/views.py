@@ -23,6 +23,7 @@ from .mercadopago import (
     is_final_failure,
     verify_webhook_signature,
     MercadoPagoConfigError,
+    MercadoPagoApiError,
 )
 
 RESERVATION_MINUTES = 10
@@ -344,6 +345,24 @@ def create_payment(request, order_id):
     except MercadoPagoConfigError as e:
         # provider unavailable/config error; keep reservation/payment pending? safer to return 503
         return Response({"success": False, "error": {"code": "PAYMENT_PROVIDER_UNAVAILABLE", "message": str(e)}}, status=503)
+    except MercadoPagoApiError as e:
+        if not e.definitive:
+            # Timeout/5xx/429: não dá para saber se o pagamento foi criado; mantém a reserva
+            # e a mesma idempotencyKey para nova tentativa (mesmo tratamento de falha de rede).
+            md = dict(payment.metadata or {})
+            md['providerCreateState'] = 'uncertain'
+            md['providerCreateError'] = f'http_{e.http_status}' if e.http_status else 'invalid_response'
+            Payment.objects.filter(id=payment.id).update(metadata=md, updated_at=timezone.now())
+            return Response({"success": False, "error": {"code": "PAYMENT_PROVIDER_ERROR", "message": "Payment provider request failed. Retry with the same idempotency key."}}, status=502)
+        # Recusa definitiva (4xx): o pagamento não existe no provedor. Libera o estoque reservado.
+        md = dict(payment.metadata or {})
+        md['providerCreateState'] = 'rejected'
+        md['providerCreateError'] = f'http_{e.http_status}'
+        now_fail = timezone.now()
+        Payment.objects.filter(id=payment.id).update(status='FAILED', metadata=md, updated_at=now_fail)
+        release_reservation(order.id, payment.id, f"release:{payment.id}:provider_rejected")
+        Order.objects.filter(id=order.id).update(payment_status='FAILED', updated_at=now_fail)
+        return Response({"success": False, "error": {"code": "PAYMENT_PROVIDER_REJECTED", "message": "O Mercado Pago recusou a criação do PIX. Tente novamente com uma nova tentativa de pagamento."}}, status=502)
     except Exception:
         md = dict(payment.metadata or {})
         md['providerCreateState'] = 'uncertain'

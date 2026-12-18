@@ -8,6 +8,43 @@ class MercadoPagoConfigError(RuntimeError):
     pass
 
 
+class MercadoPagoApiError(RuntimeError):
+    """Resposta HTTP de erro do Mercado Pago (o SDK 2.x não lança exceção sozinho)."""
+
+    def __init__(self, http_status, message: str = "", *, definitive: bool = False):
+        self.http_status = http_status
+        # definitive=True: o provedor recusou a requisição (4xx exceto 408/409/429);
+        # o pagamento com certeza NÃO foi criado.
+        self.definitive = definitive
+        super().__init__(f"Mercado Pago HTTP {http_status}: {message}".strip())
+
+
+def _timeout_seconds() -> float:
+    try:
+        return max(1.0, int(_env("MERCADO_PAGO_TIMEOUT_MS", "10000")) / 1000)
+    except ValueError:
+        return 10.0
+
+
+def _unwrap(result, *, require_id: bool) -> dict:
+    """Valida o envelope {"status": <http>, "response": {...}} do SDK 2.x."""
+    if not isinstance(result, dict) or not isinstance(result.get("status"), int):
+        raise MercadoPagoApiError(None, "resposta inesperada do SDK")
+    http_status = result["status"]
+    body = result.get("response")
+    if not 200 <= http_status < 300:
+        message = ""
+        if isinstance(body, dict):
+            message = str(body.get("message") or body.get("error") or "")[:200]
+        definitive = 400 <= http_status < 500 and http_status not in (408, 409, 429)
+        raise MercadoPagoApiError(http_status, message, definitive=definitive)
+    if not isinstance(body, dict):
+        raise MercadoPagoApiError(http_status, "corpo vazio ou inválido")
+    if require_id and not body.get("id"):
+        raise MercadoPagoApiError(http_status, "resposta sem id de pagamento")
+    return body
+
+
 def _env(name: str, default: str = "") -> str:
     v = os.environ.get(name)
     return v if v is not None and v != "" else default
@@ -41,26 +78,26 @@ def get_mp_client():
     return sdk, cfg
 
 
+def _request_options(idempotency_key: str | None = None):
+    from mercadopago.config import RequestOptions
+
+    headers = {"x-idempotency-key": idempotency_key} if idempotency_key else None
+    # O SDK 2.x exige RequestOptions (um dict comum gera ValueError).
+    # A chave de idempotência precisa ser estável entre tentativas: sem o
+    # header, o SDK gera um UUID novo a cada chamada.
+    return RequestOptions(custom_headers=headers, connection_timeout=_timeout_seconds())
+
+
 def create_payment(payload: dict, idempotency_key: str) -> dict:
     sdk, _cfg = get_mp_client()
-    # SDK python uses request_options dict in newer versions; fall back gracefully.
-    request_options = {"idempotency_key": idempotency_key}
-    try:
-        result = sdk.payment().create(payload, request_options)
-    except TypeError:
-        result = sdk.payment().create(payload)
-    # SDK may return {"status": ..., "response": {...}}
-    if isinstance(result, dict) and "response" in result:
-        return result["response"] or {}
-    return result or {}
+    result = sdk.payment().create(payload, _request_options(idempotency_key))
+    return _unwrap(result, require_id=True)
 
 
 def get_payment(external_id: str) -> dict:
     sdk, _cfg = get_mp_client()
-    result = sdk.payment().get(external_id)
-    if isinstance(result, dict) and "response" in result:
-        return result["response"] or {}
-    return result or {}
+    result = sdk.payment().get(external_id, _request_options())
+    return _unwrap(result, require_id=True)
 
 
 def map_mp_status(status: str) -> dict:

@@ -184,6 +184,16 @@ if not db_cfg and (DB_ENGINE in ("mysql", "mariadb") or (DB_HOST and DB_NAME and
 
 if db_cfg:
     DATABASES = db_cfg
+    _default_db = DATABASES["default"]
+    if IS_PRODUCTION and not (_default_db.get("HOST") and _default_db.get("NAME") and _default_db.get("USER")):
+        raise RuntimeError("Configuração de banco incompleta em produção: host, nome do banco e usuário são obrigatórios.")
+elif IS_PRODUCTION:
+    # Nunca cair no SQLite em produção: pedidos seriam gravados num arquivo efêmero
+    # e perdidos no próximo deploy. Falha alto na inicialização.
+    raise RuntimeError(
+        "Banco não configurado em produção: defina DATABASE_URL (mysql://...) "
+        "ou DB_ENGINE=mysql com DB_HOST, DB_NAME, DB_USER e DB_PASSWORD."
+    )
 else:
     DATABASES = {
         "default": {
