@@ -6,6 +6,8 @@ PyMySQL>=1.1,<2.0
 cryptography>=43,<47
 # SDK oficial usado por apps/payments/mercadopago.py (PIX).
 mercadopago>=2.2,<3.0
+# Leitura de PDF na importação de várias peças (apps/catalog/bulk_import.py).
+pypdf>=5,<7
 PyJWT>=2.10,<3.0
 python-dotenv>=1.0,<2.0
 whitenoise>=6.8,<7.0

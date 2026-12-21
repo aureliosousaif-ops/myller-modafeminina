@@ -650,6 +650,7 @@ import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favor
         const logged = !!(res.ok && data?.success && data?.data?.customer);
         if (guest) guest.hidden = logged;
         if (auth) auth.hidden = !logged;
+        initAdminNavLink();
       } catch {
         if (guest) guest.hidden = false;
         if (auth) auth.hidden = true;

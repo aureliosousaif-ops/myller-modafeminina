@@ -316,6 +316,7 @@
 .qv__desc {
   color: var(--muted);
   margin: 4px 0 6px;
+  white-space: pre-line; /* mantém as quebras de linha da descrição (ex.: vinda do PDF) */
 }
 .qv fieldset {
   border: 0;

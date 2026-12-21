@@ -264,6 +264,7 @@ const drawer = {
   onClose: null,
   open({ title, subtitle = '', body = '', foot = '' }) {
     this.el = this.el || $('#drawer');
+    this.el.classList.remove('is-wide'); // só a importação usa a versão larga
     $('#drawer-title').textContent = title;
     $('#drawer-subtitle').textContent = subtitle;
     $('#drawer-body').innerHTML = body;
@@ -2506,6 +2507,12 @@ async function renderProducts(root, alive) {
       `<button class="btn btn-gold" type="button" id="pr-new">${icon('plus')}<span class="btn-label">Novo produto</span></button>`,
     );
     $('#pr-new').addEventListener('click', () => openProductForm(null, () => load()));
+    const bar = $('#pr-new').parentElement;
+    bar.insertAdjacentHTML(
+      'afterbegin',
+      `<button class="btn btn-ghost" type="button" id="pr-import">${icon('upload')}<span class="btn-label">Importar peças</span></button>`,
+    );
+    $('#pr-import').addEventListener('click', () => openImportForm(() => load()));
   }
   const refs = await loadCatalogRefs();
   if (!alive()) return;
@@ -2657,6 +2664,253 @@ async function renderProducts(root, alive) {
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+
+// ---------------------------------------------------------------------------
+// Importar várias peças (planilha ou PDF com tabela)
+// ---------------------------------------------------------------------------
+const IMPORT_ACCEPT =
+  '.csv,.xlsx,.pdf,text/csv,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+function importRowHtml(r, i) {
+  const bad = r.errors.length > 0;
+  const line = esc(String(r.line ?? ''));
+  const sizes = r.sizes
+    .map((z) => `<span class="imp-size">${esc(z.label)} <b>${z.stock}</b></span>`)
+    .join('');
+  const notes = [
+    ...r.errors.map((e) => `<li class="imp-err">${icon('alert')}${esc(e)}</li>`),
+    ...r.warnings.map((w) => `<li class="imp-warn">${icon('info')}${esc(w)}</li>`),
+  ].join('');
+  const price = r.pricePixCents ? (r.pricePixCents / 100).toFixed(2).replace('.', ',') : '';
+  const photos = r.photos || [];
+  const photoHtml = photos.length
+    ? `<div class="imp-photos">${photos
+        .slice(0, 3)
+        .map((ph, n) =>
+          ph.src
+            ? `<img src="${esc(ph.src)}" alt="Foto ${n + 1} de ${esc(r.name || 'peça')}" width="48" height="60" loading="lazy" />`
+            : `<span class="imp-photo-off" title="Foto grande: aparece depois de importar">${icon('image')}</span>`,
+        )
+        .join(
+          '',
+        )}${photos.length > 3 ? `<span class="imp-photo-more">+${photos.length - 3}</span>` : ''}</div>`
+    : '<span class="muted small">Sem foto</span>';
+  return `<tr class="${bad ? 'is-bad' : 'is-ok'}" data-row="${i}">
+    <td class="imp-line" data-label="Linha">${line}</td>
+    <td class="imp-photo-cell" data-label="Fotos">${photoHtml}</td>
+    <td data-label="Nome"><input class="input imp-input" data-f="name" value="${esc(r.name)}" aria-label="Nome, linha ${line}" maxlength="200" placeholder="Nome da peça" /></td>
+    <td data-label="Categoria"><input class="input imp-input" data-f="category" value="${esc(r.category)}" aria-label="Categoria, linha ${line}" maxlength="100" placeholder="Categoria" list="imp-cats" /></td>
+    <td data-label="Preço PIX"><div class="imp-money"><span aria-hidden="true">R$</span><input class="input imp-input imp-price" data-f="price" inputmode="decimal" value="${price}" aria-label="Preço PIX, linha ${line}" placeholder="0,00" /></div></td>
+    <td data-label="Tamanhos"><div class="imp-sizes">${sizes || '<span class="muted">—</span>'}</div></td>
+    <td class="imp-status" data-label="Situação">${bad ? '<span class="badge danger">Corrigir</span>' : '<span class="badge ok">Pronta</span>'}${notes ? `<ul class="imp-notes">${notes}</ul>` : ''}</td>
+  </tr>`;
+}
+
+function readImportEdits(body, rows) {
+  body.querySelectorAll('tr[data-row]').forEach((tr) => {
+    const r = rows[Number(tr.dataset.row)];
+    r.name = tr.querySelector('[data-f=name]').value.trim();
+    r.category = tr.querySelector('[data-f=category]').value.trim();
+    const raw = tr.querySelector('[data-f=price]').value.replace(/[^\d,.]/g, '');
+    const num = Number(raw.includes(',') ? raw.replace(/\./g, '').replace(',', '.') : raw);
+    r.pricePixCents = raw && Number.isFinite(num) ? Math.round(num * 100) : null;
+  });
+  return rows;
+}
+
+async function openImportForm(onDone) {
+  const refs = await loadCatalogRefs();
+  const fmtSize = (n) =>
+    n < 1024 * 1024
+      ? `${Math.max(1, Math.round(n / 1024))} KB`
+      : `${(n / 1048576).toFixed(1).replace('.', ',')} MB`;
+  const body = drawer.open({
+    title: 'Importar peças',
+    subtitle: 'Cadastre várias peças de uma vez. Nada é gravado antes da sua confirmação.',
+    body: `<ol class="imp-steps">
+        <li><span class="imp-num">1</span><div><strong>Envie o arquivo</strong><span>Planilha ou PDF com uma peça por linha.</span></div></li>
+        <li><span class="imp-num">2</span><div><strong>Confira a prévia</strong><span>Corrija nome, categoria e preço aqui.</span></div></li>
+        <li><span class="imp-num">3</span><div><strong>Importe</strong><span>Entram desativadas; depois é pôr fotos e ativar.</span></div></li>
+      </ol>
+      <label class="imp-drop" id="imp-drop">
+        <input class="sr-only" type="file" id="imp-file" accept="${IMPORT_ACCEPT}" />
+        <span class="imp-drop__icon">${icon('upload')}</span>
+        <strong id="imp-drop-title">Arraste o arquivo aqui ou clique para escolher</strong>
+        <span class="imp-drop__hint" id="imp-drop-hint">Excel (.xlsx), CSV ou PDF (com as fotos) · até 300 peças; PDF até 25 MB</span>
+      </label>
+      <div class="imp-options">
+        <label class="field imp-defcat"><span>Categoria das peças sem categoria no arquivo</span>
+          <input class="input" id="imp-defcat" list="imp-cats" maxlength="100" placeholder="Ex.: Vestidos" /></label>
+        <label class="check"><input type="checkbox" id="imp-newcat" /> <span>Criar as categorias que ainda não existem</span></label>
+        <a class="btn btn-ghost btn-sm" href="/api/v1/admin/products/import/template" download>${icon('download')}Baixar planilha modelo</a>
+      </div>
+      <details class="imp-help"><summary>Quais colunas o arquivo pode ter?</summary>
+        <p><strong>Obrigatórias:</strong> Nome, Categoria e Preço (ou Preço PIX).</p>
+        <p><strong>Opcionais:</strong> Preço normal, Tamanhos, Estoque, Seção (Coleção ou Drop), Descrição, Código e Peso (g).</p>
+        <p><strong>Tamanhos:</strong> “P, M, G” usa o mesmo estoque para todos; “P:2, M:4” informa o estoque de cada um. Sem tamanho, a peça fica com tamanho único (U).</p>
+        <p><strong>PDF em tabela:</strong> uma peça por linha; a foto ao lado de cada linha vai para aquela peça.</p>
+        <p><strong>PDF catálogo:</strong> uma peça por página, com o nome na primeira linha, o preço em R$ (“De R$ 209,90 por R$ 189,90” também vale) e, se quiser, “Tamanhos: P, M, G”, “Estoque: 3”, “Categoria: Vestidos” e “Ref: VST-01”. O resto do texto vira a descrição, com as mesmas quebras de linha; as fotos da página vão para a peça, a maior como principal.</p>
+        <p>PDF escaneado (foto de papel) não tem texto para ler: use a planilha. Planilhas não trazem fotos.</p>
+      </details>
+      <datalist id="imp-cats">${refs.categories.map((c) => `<option value="${esc(c.name)}"></option>`).join('')}</datalist>
+      <div id="imp-result" aria-live="polite"></div>`,
+  });
+  drawer.el.classList.add('is-wide');
+  let rows = [];
+  let file = null;
+  const result = body.querySelector('#imp-result');
+  const drop = body.querySelector('#imp-drop');
+  const newCat = body.querySelector('#imp-newcat');
+  const defCat = body.querySelector('#imp-defcat');
+  const draw = (data) => {
+    rows = data.rows;
+    const onlyBad = data.invalid > 0;
+    result.innerHTML = `<div class="imp-stats">
+        <div class="imp-stat"><span>Lidas</span><strong>${data.total}</strong></div>
+        <div class="imp-stat is-ok"><span>Prontas</span><strong>${data.valid}</strong></div>
+        <div class="imp-stat"><span>Fotos</span><strong>${rows.reduce((t, row) => t + (row.photos || []).length, 0)}</strong></div>
+        <div class="imp-stat ${data.invalid ? 'is-bad' : ''}"><span>Para corrigir</span><strong>${data.invalid}</strong></div>
+      </div>
+      ${data.invalid ? `<label class="check imp-filter"><input type="checkbox" id="imp-only-bad" ${onlyBad ? 'checked' : ''} /> <span>Mostrar só as que precisam de correção</span></label>` : ''}
+      <div class="table-wrap imp-wrap"><table class="table imp-table"><thead><tr><th>Linha</th><th>Fotos</th><th>Nome</th><th>Categoria</th><th>Preço PIX</th><th>Tamanhos e estoque</th><th>Situação</th></tr></thead>
+      <tbody>${rows.map(importRowHtml).join('')}</tbody></table></div>
+      <div class="imp-bar">
+        <p class="muted small">${data.invalid ? 'As linhas “Corrigir” ficam de fora se você importar agora.' : 'Tudo certo. As peças entram desativadas.'}</p>
+        ${data.invalid ? `<button class="btn btn-ghost" type="button" id="imp-recheck">${icon('refresh')}Conferir correções</button>` : ''}
+        <button class="btn btn-gold" type="button" id="imp-go" ${data.valid ? '' : 'disabled'}>${icon('check')}Importar ${data.valid} ${data.valid === 1 ? 'peça' : 'peças'}</button>
+      </div>`;
+    const table = result.querySelector('.imp-table');
+    const filter = result.querySelector('#imp-only-bad');
+    const applyFilter = () => table.classList.toggle('only-bad', !!filter?.checked);
+    filter?.addEventListener('change', applyFilter);
+    applyFilter();
+    result.querySelector('#imp-recheck')?.addEventListener('click', () => send(true));
+    result.querySelector('#imp-go')?.addEventListener('click', () => send(false));
+  };
+  const send = async (onlyCheck) => {
+    const btn = result.querySelector(onlyCheck ? '#imp-recheck' : '#imp-go');
+    readImportEdits(result, rows);
+    if (!onlyCheck) {
+      const ok = await confirmDialog({
+        title: 'Importar peças?',
+        text: 'As peças prontas serão criadas desativadas, com o estoque informado. As linhas com erro ficam de fora.',
+        okLabel: 'Importar',
+      });
+      if (!ok) return;
+    }
+    setBusy(btn, true);
+    const payload = {
+      rows: rows.map((row) => ({
+        ...row,
+        images: (row.photos || []).map((ph) => ph.ref),
+        photos: undefined,
+      })),
+      createCategories: newCat.checked,
+      dryRun: onlyCheck,
+    };
+    let res;
+    if (!onlyCheck && payload.rows.some((row) => row.images.length) && file) {
+      // As fotos não voltam pela rede: o servidor lê de novo o mesmo PDF.
+      const form = new globalThis.FormData();
+      form.append('file', file);
+      form.append('payload', JSON.stringify(payload));
+      res = await api('/api/v1/admin/products/import', { method: 'POST', raw: form });
+    } else {
+      res = await api('/api/v1/admin/products/import', { method: 'POST', body: payload });
+    }
+    setBusy(btn, false);
+    if (!res.ok) {
+      toast(res.error, 'err');
+      return;
+    }
+    if (onlyCheck) {
+      const seen = new Map(rows.map((row) => [row.line, row.photos]));
+      res.data.rows.forEach((row) => {
+        row.photos = seen.get(row.line) || [];
+      });
+      draw(res.data);
+      toast(
+        res.data.invalid
+          ? `Ainda faltam ${res.data.invalid} para corrigir`
+          : 'Todas as peças estão prontas',
+      );
+      return;
+    }
+    const n = res.data.created.length;
+    const ph = res.data.photosSaved || 0;
+    const phFail = res.data.photosFailed || [];
+    toast(`${n} ${n === 1 ? 'peça importada' : 'peças importadas'} (desativadas)`);
+    result.innerHTML = `<div class="imp-done">${icon('check')}<div><strong>${n} ${n === 1 ? 'peça criada' : 'peças criadas'}</strong>
+        <span>${ph ? `${ph} ${ph === 1 ? 'foto salva' : 'fotos salvas'}. ` : ''}Estão desativadas: confira na lista de produtos e ative.${res.data.skipped.length ? ` ${res.data.skipped.length} linha(s) ficaram de fora por erro.` : ''}${phFail.length ? ` Não deu para salvar as fotos de: ${esc(phFail.join(', '))}; envie pelo cadastro da peça.` : ''}</span></div></div>
+      <div class="imp-bar"><button class="btn btn-ghost" type="button" id="imp-again">${icon('upload')}Importar outro arquivo</button>
+      <button class="btn btn-primary" type="button" id="imp-close">Ver produtos</button></div>`;
+    result.querySelector('#imp-close').addEventListener('click', () => drawer.close());
+    result.querySelector('#imp-again').addEventListener('click', () => {
+      file = null;
+      result.innerHTML = '';
+      setDrop();
+      drop.focus();
+    });
+    onDone?.();
+  };
+  const setDrop = () => {
+    drop.classList.toggle('has-file', !!file);
+    body.querySelector('#imp-drop-title').textContent = file
+      ? file.name
+      : 'Arraste o arquivo aqui ou clique para escolher';
+    body.querySelector('#imp-drop-hint').textContent = file
+      ? `${fmtSize(file.size)} · clique para trocar de arquivo`
+      : 'Excel (.xlsx), CSV ou PDF (com as fotos) · até 300 peças; PDF até 25 MB';
+  };
+  const read = async () => {
+    if (!file) return;
+    const isPdf = /\.pdf$/i.test(file.name);
+    if (file.size > (isPdf ? 25 : 5) * 1024 * 1024) {
+      result.innerHTML = stateBox(
+        'error',
+        'Arquivo grande demais',
+        `O limite é ${isPdf ? 25 : 5} MB. Divida em arquivos menores.`,
+      );
+      return;
+    }
+    drop.classList.add('is-busy');
+    result.innerHTML = skeleton(5);
+    const form = new globalThis.FormData();
+    form.append('file', file);
+    form.append('createCategories', newCat.checked ? 'true' : '');
+    form.append('defaultCategory', defCat.value.trim());
+    const res = await api('/api/v1/admin/products/import/preview', { method: 'POST', raw: form });
+    drop.classList.remove('is-busy');
+    if (!res.ok) {
+      result.innerHTML = stateBox('error', 'Não deu para ler o arquivo', res.error);
+      return;
+    }
+    draw(res.data);
+  };
+  const pick = (f) => {
+    if (!f) return;
+    file = f;
+    setDrop();
+    read();
+  };
+  body.querySelector('#imp-file').addEventListener('change', (ev) => pick(ev.target.files[0]));
+  ['dragenter', 'dragover'].forEach((t) =>
+    drop.addEventListener(t, (ev) => {
+      ev.preventDefault();
+      drop.classList.add('is-over');
+    }),
+  );
+  ['dragleave', 'drop'].forEach((t) =>
+    drop.addEventListener(t, () => drop.classList.remove('is-over')),
+  );
+  drop.addEventListener('drop', (ev) => {
+    ev.preventDefault();
+    pick(ev.dataTransfer?.files?.[0]);
+  });
+  // Mudar a opção de categorias refaz a prévia com o mesmo arquivo.
+  newCat.addEventListener('change', () => file && read());
+  defCat.addEventListener('change', () => file && read());
+}
 
 async function openProductForm(id, onSaved) {
   const editable = id ? can('products:update') : can('products:create');
@@ -3829,12 +4083,6 @@ const ASAAS_FIELDS = [
   ],
 ];
 let pixTab = 'mercadopago';
-const MP_SOURCE = {
-  panel: ['Credenciais do painel', 'ok'],
-  env: ['Variáveis da hospedagem', 'info'],
-  none: ['Nenhuma credencial', 'warn'],
-};
-
 // ---------------------------------------------------------------------------
 // Cupons de desconto
 // ---------------------------------------------------------------------------
@@ -4032,14 +4280,102 @@ function openCouponForm(coupon, onSaved) {
 }
 
 async function renderMercadoPago(root, alive) {
-  const res = await api(`/api/v1/admin/settings/${pixTab}`);
+  const other = pixTab === 'asaas' ? 'mercadopago' : 'asaas';
+  const [res, otherRes] = await Promise.all([
+    api(`/api/v1/admin/settings/${pixTab}`),
+    api(`/api/v1/admin/settings/${other}`),
+  ]);
   if (!alive()) return;
   if (!res.ok) {
     root.innerHTML = errorState(res.error, 'mp-retry');
     $('#mp-retry')?.addEventListener('click', () => renderMercadoPago(root, alive));
     return;
   }
+  pixSummary[pixTab] = res.data;
+  if (otherRes.ok) pixSummary[other] = otherRes.data;
   drawMercadoPago(root, res.data, alive);
+}
+
+const pixSummary = {};
+const PIX_ENV = { sandbox: 'Sandbox (teste)', production: 'Produção' };
+
+// Passos para o PIX funcionar, na ordem em que a loja resolve cada um.
+function pixSteps(d) {
+  const p = d.panel;
+  const name = d.providerName;
+  const fromPanel = p.accessToken.configured;
+  const creds = fromPanel || d.env.accessToken;
+  const tested = d.source !== 'none';
+  const hook = p.webhookSecret.configured || d.env.webhookSecret;
+  const result = p.lastTestResult;
+  let testHelp = `Clique em “Testar conexão com ${name}”. O teste não cria cobrança.`;
+  if (result === 'ENVIRONMENT_MISMATCH')
+    testHelp =
+      d.environment === 'production'
+        ? `Estas credenciais são de uma conta de teste, mas o ambiente escolhido é Produção. Para testar, mude o ambiente para Sandbox e cole as mesmas credenciais. Para vender, use as credenciais de produção da conta principal da loja.`
+        : `Estas credenciais são de produção, mas o ambiente escolhido é Sandbox. Use as credenciais de teste ou mude o ambiente para Produção.`;
+  else if (result === 'INVALID_CREDENTIAL')
+    testHelp = `O ${name} recusou as credenciais. Copie de novo e salve.`;
+  else if (result === 'TEMPORARY_FAILURE' || result === 'COMMUNICATION_ERROR')
+    testHelp = `O ${name} não respondeu. Tente o teste de novo em alguns minutos.`;
+  else if (result === 'INCOMPLETE') testHelp = 'Falta uma das credenciais. Preencha e salve.';
+  return [
+    {
+      done: !!creds,
+      title: 'Credenciais',
+      ok:
+        d.source === 'env'
+          ? `Nas variáveis da hospedagem${fromPanel ? '; as do painel só valem depois de um teste com sucesso' : ''}`
+          : `Salvas no painel · ${PIX_ENV[d.environment]}`,
+      todo: `Cole as credenciais do ${name} no formulário abaixo e salve.`,
+    },
+    {
+      done: tested,
+      title: 'Conexão testada',
+      ok:
+        d.source === 'panel' && p.validatedAt
+          ? `Validada em ${fmtDate(p.validatedAt)}`
+          : 'Credenciais das variáveis em uso pelos pagamentos',
+      todo: testHelp,
+    },
+    {
+      done: !!hook,
+      title: 'Webhook',
+      ok: 'Confirmação automática configurada',
+      todo:
+        d.provider === 'asaas'
+          ? 'Crie um token (32 a 255 caracteres), salve no campo “Token do webhook” e cadastre o webhook no Asaas com a URL abaixo.'
+          : 'Cadastre o webhook no Mercado Pago (Suas integrações › Webhooks, evento Pagamentos) com a URL abaixo e salve a assinatura secreta.',
+    },
+    {
+      done: d.enabled && d.ready,
+      title: 'No checkout',
+      ok: `Clientes veem “PIX — ${name}”`,
+      todo: d.enabled
+        ? d.problem || 'Indisponível até os passos acima ficarem prontos.'
+        : 'Desativado. Ative quando os passos acima estiverem prontos.',
+    },
+  ];
+}
+
+function pixCardHtml(slug, d) {
+  const label = slug === 'asaas' ? 'Asaas' : 'Mercado Pago';
+  let state = ['Carregando', ''];
+  if (d) {
+    if (!d.enabled) state = ['Desativado', ''];
+    else if (d.ready)
+      state = [
+        d.effectiveEnvironment === 'production' ? 'Ativo · cobranças reais' : 'Ativo · teste',
+        'ok',
+      ];
+    else state = ['Precisa de configuração', 'warn'];
+  }
+  const done = d ? pixSteps(d).filter((x) => x.done).length : 0;
+  return `<button type="button" class="pix-card" role="tab" data-pix-tab="${slug}" aria-selected="${slug === pixTab}">
+    <span class="pix-card__name">PIX — ${label}</span>
+    <span class="badge ${state[1]}">${esc(state[0])}</span>
+    <span class="pix-card__meta">${d ? `${done} de 4 passos prontos` : ''}</span>
+  </button>`;
 }
 
 function drawMercadoPago(root, d, alive, lastTest) {
@@ -4047,7 +4383,6 @@ function drawMercadoPago(root, d, alive, lastTest) {
   const base = `/api/v1/admin/settings/${d.provider}`;
   const name = d.providerName;
   const fields = d.provider === 'asaas' ? ASAAS_FIELDS : MP_FIELDS;
-  const [srcLabel, srcTone] = MP_SOURCE[d.source] || [d.source, ''];
   const ready = d.encryptionReady;
   const hasPanel = p.accessToken.configured || p.publicKey.configured;
   const testTone = (r) =>
@@ -4060,37 +4395,35 @@ function drawMercadoPago(root, d, alive, lastTest) {
     )
     .join('');
 
+  const steps = pixSteps(d);
+  const next = steps.find((x) => !x.done);
   root.innerHTML = `
-    <div class="tabs" role="tablist" aria-label="Provedor de PIX">${[
-      ['mercadopago', 'Mercado Pago'],
-      ['asaas', 'Asaas'],
-    ]
-      .map(
-        ([k, l]) =>
-          `<button type="button" role="tab" data-pix-tab="${k}" aria-selected="${k === d.provider}">${l}</button>`,
-      )
+    <div class="pix-cards" role="tablist" aria-label="Provedor de PIX">${['mercadopago', 'asaas']
+      .map((k) => pixCardHtml(k, k === d.provider ? d : pixSummary[k]))
       .join('')}</div>
     ${lastTest ? `<div class="notice ${testTone(lastTest.result) === 'ok' ? 'info' : testTone(lastTest.result) === 'warn' ? 'warn' : 'danger'}" role="status">${icon(lastTest.result === 'OK' ? 'check' : 'alert')}<div><strong>${esc(lastTest.message)}</strong>${lastTest.source === 'panel' ? (lastTest.result === 'OK' ? 'As credenciais do painel passaram a valer para os pagamentos.' : 'Os pagamentos continuam usando a configuração anterior.') : 'Teste feito com as variáveis da hospedagem.'}</div></div>` : ''}
     ${d.panelUndecryptable ? `<div class="notice danger">${icon('alert')}<div><strong>Credenciais do painel ilegíveis</strong>A chave de criptografia do servidor está ausente ou foi trocada. Os pagamentos estão usando as variáveis da hospedagem. Restaure a chave ou salve e teste as credenciais de novo.</div></div>` : ''}
     ${ready ? '' : `<div class="notice warn">${icon('alert')}<div><strong>Criptografia não configurada</strong>Para salvar credenciais aqui, crie a variável MYLLER_SETTINGS_ENCRYPTION_KEY na hospedagem. Enquanto isso, a central é só leitura e os pagamentos usam as variáveis da hospedagem.</div></div>`}
     <section class="panel">
-      <div class="panel-head"><div><h2>Situação</h2><p>Nenhum valor secreto é exibido: só se está configurado.</p></div></div>
+      <div class="panel-head"><div><h2>PIX — ${esc(name)}</h2><p>${next ? `Próximo passo: ${esc(next.title.toLowerCase())}.` : 'Tudo pronto: as clientes já podem pagar por aqui.'} Ambiente escolhido: ${esc(PIX_ENV[d.environment] || d.environment)}${d.ready && d.effectiveEnvironment !== d.environment ? ` (em uso: ${esc(PIX_ENV[d.effectiveEnvironment])})` : ''}.</p></div></div>
       <div class="panel-body">
-        <dl class="dl">
-          <div><dt>No checkout</dt><dd><span class="badge ${d.enabled ? (d.ready ? 'ok' : 'warn') : ''}">${d.enabled ? (d.ready ? 'Ativo' : 'Ligado, mas indisponível') : 'Desativado'}</span>${d.problem ? ` <span class="muted small">${esc(d.problem)}</span>` : ''}</dd></div>
-          <div><dt>Em uso nos pagamentos</dt><dd><span class="badge ${srcTone}">${esc(srcLabel)}</span></dd></div>
-          <div><dt>Ambiente</dt><dd>${esc(d.effectiveEnvironment === 'production' ? 'Produção' : 'Sandbox (teste)')}</dd></div>
-          <div><dt>Último teste</dt><dd>${p.lastTestAt ? `<span class="badge ${testTone(p.lastTestResult)}">${esc(d.testResults[p.lastTestResult] || '—')}</span> ${esc(fmtDate(p.lastTestAt))}` : 'Nunca testado'}</dd></div>
-          <div><dt>Última alteração</dt><dd>${p.updatedAt && hasPanel ? `${esc(fmtDate(p.updatedAt))}${p.updatedBy ? ` por ${esc(p.updatedBy)}` : ''}` : '—'}</dd></div>
-          <div><dt>URL do webhook</dt><dd class="mono small">${esc(d.webhookUrl)}</dd></div>
-        </dl>
-        <div class="form-actions"><button class="btn btn-ghost" type="button" id="mp-test">${icon('refresh')}Testar conexão com ${esc(name)}</button>
+        <ol class="pix-steps">${steps
+          .map(
+            (x, i) =>
+              `<li class="${x.done ? 'is-done' : x === next ? 'is-next' : ''}"><span class="pix-steps__mark" aria-hidden="true">${x.done ? icon('check') : i + 1}</span><div><strong>${esc(x.title)}</strong><span class="sr-only">${x.done ? ' (pronto)' : ' (pendente)'}</span><p>${esc(x.done ? x.ok : x.todo)}</p></div></li>`,
+          )
+          .join('')}</ol>
+        <div class="pix-webhook">
+          <span class="muted small">URL do webhook</span>
+          <div class="pix-webhook__row"><code class="mono small" id="pix-hook-url">${esc(d.webhookUrl)}</code><button class="btn btn-ghost btn-sm" type="button" id="pix-copy-hook">Copiar</button></div>
+        </div>
+        <div class="form-actions"><button class="btn ${next && next.title === 'Conexão testada' ? 'btn-primary' : 'btn-ghost'}" type="button" id="mp-test">${icon('refresh')}Testar conexão com ${esc(name)}</button>
           <button class="btn ${d.enabled ? 'btn-ghost' : 'btn-primary'}" type="button" id="mp-toggle">${d.enabled ? 'Desativar no checkout' : 'Ativar no checkout'}</button></div>
-        <p class="hint muted small">O teste só consulta a conta no ${esc(name)}. Nenhum pagamento é criado. ${hasPanel ? 'Credenciais do painel só passam a valer depois de um teste com sucesso.' : 'Sem credenciais no painel, o teste usa as variáveis da hospedagem.'}</p>
+        <p class="hint muted small">Último teste: ${p.lastTestAt ? `${esc(d.testResults[p.lastTestResult] || '—')} em ${esc(fmtDate(p.lastTestAt))}` : 'nunca'}. ${p.updatedAt && hasPanel ? `Última alteração ${esc(fmtDate(p.updatedAt))}${p.updatedBy ? ` por ${esc(p.updatedBy)}` : ''}. ` : ''}Credenciais do painel só passam a valer depois de um teste com sucesso.</p>
       </div>
     </section>
     <section class="panel">
-      <div class="panel-head"><div><h2>Credenciais no painel</h2><p>Guardadas cifradas no servidor. Para trocar, cole o novo valor; campos vazios mantêm o que já está salvo.</p></div></div>
+      <div class="panel-head"><div><h2>Credenciais</h2><p>Guardadas cifradas no servidor; nenhum valor secreto é exibido. Para trocar, cole o novo valor; campos vazios mantêm o que já está salvo.</p></div></div>
       <form class="panel-body form-grid" id="mp-form" autocomplete="off">
         <label class="field span-2"><span>Ambiente</span><select class="select" id="mp-env" ${ready ? '' : 'disabled'}>
           <option value="sandbox" ${d.environment === 'sandbox' ? 'selected' : ''}>Sandbox (teste)</option>
@@ -4112,7 +4445,9 @@ function drawMercadoPago(root, d, alive, lastTest) {
         ${ready ? '<div class="form-actions span-2"><button class="btn btn-primary" type="submit" id="mp-save">Salvar credenciais</button></div>' : ''}
       </form>
     </section>
-    <div class="grid-2-even">
+    <details class="panel pix-tech">
+      <summary class="panel-head"><div><h2>Detalhes técnicos</h2><p>Variáveis da hospedagem e registro de alterações.</p></div></summary>
+      <div class="grid-2-even">
       <section class="panel">
         <div class="panel-head"><div><h2>Variáveis da hospedagem</h2><p>Valem enquanto o painel não tiver credenciais testadas.</p></div></div>
         <ul class="list">${envList}</ul>
@@ -4121,9 +4456,21 @@ function drawMercadoPago(root, d, alive, lastTest) {
         <div class="panel-head"><div><h2>Registro de alterações</h2><p>Sem valores de credenciais.</p></div></div>
         ${d.audit.length ? `<ul class="list">${d.audit.map((a) => `<li><div class="grow"><div class="title">${esc(a.detail)}</div><div class="cell-sub muted small">${esc(a.actorName || 'Sistema')} · ${esc(fmtDate(a.createdAt))}</div></div></li>`).join('')}</ul>` : stateBox('empty', 'Nenhuma alteração ainda')}
       </section>
-    </div>`;
+    </div>
+    </details>`;
 
-  const redraw = (data, test) => alive() && drawMercadoPago(root, data, alive, test);
+  const redraw = (data, test) => {
+    pixSummary[data.provider] = data;
+    if (alive()) drawMercadoPago(root, data, alive, test);
+  };
+  $('#pix-copy-hook').addEventListener('click', async () => {
+    try {
+      await globalThis.navigator.clipboard.writeText(d.webhookUrl);
+      toast('URL do webhook copiada.');
+    } catch {
+      toast('Não foi possível copiar. Selecione o endereço e copie.', 'err');
+    }
+  });
   $$('[data-pix-tab]', root).forEach((b) =>
     b.addEventListener('click', () => {
       pixTab = b.dataset.pixTab;

@@ -13,6 +13,7 @@ from django.db import IntegrityError
 from apps.orders.events import STATUS_LABELS, timeline as order_timeline, progress as order_progress
 from apps.shipping.deliveries import delivery_payload
 from .models import Customer, Address, CustomerCredential, Favorite
+from apps.accounts.unified_login import admin_from_request, can_open_panel, set_admin_cookie, start_store_session
 from .auth import (
     hash_customer_password,
     verify_customer_password,
@@ -41,7 +42,15 @@ def _customer_payload(customer: Customer):
         "email": customer.email,
         "phone": customer.phone,
         "role": "CLIENTE",
+        "createdAt": customer.created_at.isoformat() if customer.created_at else None,
     }
+
+
+def _admin_with_password(email, password):
+    from apps.accounts.models import AdminUser
+    from apps.accounts.security import verify_password
+    admin = AdminUser.objects.filter(email=email, is_active=True).first() if email and password else None
+    return admin if admin and verify_password(password, admin.password_hash or "") else None
 
 
 def _set_customer_cookie(response, token):
@@ -192,6 +201,18 @@ def login(request):
     now = timezone.now()
     generic_error = Response({"success": False, "error": {"code": "UNAUTHORIZED", "message": "E-mail ou senha inválidos."}}, status=401)
 
+    # Login único: se o e-mail e a senha são de uma conta do painel, entra nos dois lugares.
+    admin = _admin_with_password(email, password)
+    if admin:
+        reset_rate_limit("customer_login", request, email=email)
+        resp = Response()
+        linked = start_store_session(resp, admin, request)
+        if linked is None:
+            return generic_error
+        set_admin_cookie(resp, admin)
+        resp.data = {"success": True, "data": {"customer": {**_customer_payload(linked), "canAccessAdminPanel": can_open_panel(admin)}}}
+        return resp
+
     if not customer or not credential or not credential.is_active:
         return generic_error
 
@@ -217,7 +238,10 @@ def login(request):
     )
     session, token = create_customer_session(customer, request=request)
     reset_rate_limit("customer_login", request, email=email)
-    resp = Response({"success": True, "data": {"customer": _customer_payload(customer)}})
+    resp = Response({"success": True, "data": {"customer": {**_customer_payload(customer), "canAccessAdminPanel": False}}})
+    # Outra pessoa entrou neste navegador: a sessão do painel que havia aqui é encerrada.
+    if request.COOKIES.get(settings.ADMIN_SESSION_COOKIE):
+        resp.delete_cookie(settings.ADMIN_SESSION_COOKIE, path="/")
     return _set_customer_cookie(resp, token)
 
 
@@ -228,7 +252,11 @@ def me(request):
     customer, _session = _get_auth_customer(request)
     if not customer:
         return _auth_required()
-    return Response({"success": True, "data": {"customer": _customer_payload(customer)}})
+    admin = admin_from_request(request)
+    payload = _customer_payload(customer)
+    # O botão do painel só aparece para a conta do painel com o mesmo e-mail.
+    payload["canAccessAdminPanel"] = bool(admin and admin.email == customer.email and can_open_panel(admin))
+    return Response({"success": True, "data": {"customer": payload}})
 
 
 @api_view(["POST"])
@@ -241,6 +269,8 @@ def logout(request):
     if session:
         revoke_customer_session(session.id)
     resp = Response({"success": True, "data": {"ok": True}})
+    # Sair da loja também sai do painel neste navegador.
+    resp.delete_cookie(settings.ADMIN_SESSION_COOKIE, path="/")
     return _clear_customer_cookie(resp)
 
 
@@ -384,10 +414,22 @@ def my_orders(request):
     customer, _session = _get_auth_customer(request)
     if not customer:
         return _auth_required()
-    from apps.orders.models import Order
-    qs = Order.objects.filter(customer_id=customer.id).order_by("-created_at")[:50]
+    from django.db.models import Prefetch
+
+    from apps.catalog.models import ProductImage
+    from apps.orders.models import Order, OrderItem
+    images = Prefetch("product__images", queryset=ProductImage.objects.order_by("-is_primary", "position", "created_at"))
+    item_rows = Prefetch("items", queryset=OrderItem.objects.select_related("product").prefetch_related(images).order_by("created_at"))
+    qs = Order.objects.filter(customer_id=customer.id).order_by("-created_at").prefetch_related(item_rows)[:50]
     items = []
     for o in qs:
+        rows = list(o.items.all())
+        preview = []
+        for it in rows[:3]:
+            product = it.product
+            first = next(iter(product.images.all()), None) if product else None
+            preview.append({"name": it.product_name_snapshot or (product.name if product else "Produto"),
+                            "imageUrl": first.url if first else None})
         items.append({
             "id": str(o.id),
             "code": o.code,
@@ -398,6 +440,8 @@ def my_orders(request):
             "shippingCents": o.shipping_cents,
             "trackingCode": o.tracking_code,
             "createdAt": o.created_at,
+            "itemsCount": sum(it.quantity or 0 for it in rows),
+            "preview": preview,
         })
     return Response({"success": True, "data": {"items": items}})
 

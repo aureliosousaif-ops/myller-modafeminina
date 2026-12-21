@@ -88,6 +88,16 @@ class OrderHistoryTests(CouponCheckoutBase):
         self.assertEqual(len(admin_view['events']), 5)
         self.assertEqual(admin_view['trackingCode'], 'QB123456789BR')
 
+    def test_order_list_has_thumbnails_and_profile_has_join_date(self):
+        self.assertEqual(self._order().status_code, 201)
+        with self.assertNumQueries(5):  # sessão (2) + pedidos + itens + imagens, sem consulta por pedido
+            items = self.client.get('/api/v1/store/me/orders').json()['data']['items']
+        order = Order.objects.get()
+        self.assertEqual(items[0]['itemsCount'], sum(order.items.values_list('quantity', flat=True)))
+        self.assertTrue(items[0]['preview'][0]['name'])
+        self.assertTrue(items[0]['preview'][0]['imageUrl'])
+        self.assertTrue(self.client.get('/api/v1/store/auth/me').json()['data']['customer']['createdAt'])
+
     def test_invalid_tracking_code(self):
         self._order()
         order = Order.objects.get()

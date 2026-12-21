@@ -5,73 +5,121 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Minha conta | MYLLER</title>
   <link rel="icon" href="/assets/brand/myller-favicon-32.png" sizes="32x32" type="image/png" />
-    <link rel="icon" href="/assets/brand/myller-favicon-192.png" sizes="192x192" type="image/png" />
+  <link rel="icon" href="/assets/brand/myller-favicon-192.png" sizes="192x192" type="image/png" />
   <link rel="stylesheet" href="/css/fonts.css" />
   <link rel="stylesheet" href="/css/main.css" />
   <link rel="stylesheet" href="/css/checkout.css" />
   <link rel="stylesheet" href="/css/account.css" />
   <style>
     body{background:#0B1017;color:#DCE8EF;margin:0;font-family:var(--font-body,system-ui,sans-serif)}
-    .acc-header{display:flex;justify-content:space-between;align-items:center;padding:18px 24px;border-bottom:1px solid rgba(168,213,234,.12);background:#0B1017;position:sticky;top:0}
+    .acc-header{display:flex;justify-content:space-between;align-items:center;padding:18px 24px;border-bottom:1px solid rgba(168,213,234,.12);background:#0B1017;position:sticky;top:0;z-index:5}
     .acc-brand{display:block;width:96px;height:32px;color:#DCE8EF;background-color:currentColor;-webkit-mask:url('/assets/brand/myller-wordmark-white.png') center/contain no-repeat;mask:url('/assets/brand/myller-wordmark-white.png') center/contain no-repeat}
     .acc-nav a{color:#A8D5EA;text-decoration:none;margin-left:14px;font-size:.95rem}
-    .acc-main{max-width:980px;margin:28px auto;padding:0 16px}
-    .account-card{background:#111821;border:1px solid rgba(168,213,234,.12);border-radius:16px;padding:20px;margin-bottom:16px}
-    .acc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
     .acc-field{display:flex;flex-direction:column;gap:6px;margin-bottom:12px}
-    .acc-field input{background:#0B1017;border:1px solid rgba(168,213,234,.18);color:#DCE8EF;border-radius:10px;padding:12px 14px}
+    .acc-field input{background:#0B1017;border:1px solid rgba(168,213,234,.18);color:#DCE8EF;border-radius:10px;padding:12px 14px;font:inherit}
     .acc-field label{font-size:.92rem;color:#A8D5EA}
     .acc-row{display:flex;gap:8px;align-items:center}
-    .acc-row input{flex:1}
-    .btn-myller{background:#285C80;color:#fff;border:0;border-radius:10px;padding:12px 16px;cursor:pointer;font-weight:600}
+    .acc-row input{flex:1;min-width:0}
+    .btn-myller{background:#285C80;color:#fff;border:0;border-radius:10px;padding:12px 16px;cursor:pointer;font-weight:600;font:inherit;font-weight:600}
     .btn-myller:hover{filter:brightness(1.08)}
-    .btn-ghost{background:transparent;color:#A8D5EA;border:1px solid rgba(168,213,234,.2);border-radius:10px;padding:10px 14px;cursor:pointer}
+    .btn-ghost{background:transparent;color:#A8D5EA;border:1px solid rgba(168,213,234,.2);border-radius:10px;padding:10px 14px;cursor:pointer;font:inherit}
     .muted{color:#9fb3bf}
-    h1,h2{color:#DCE8EF}
   </style>
 </head>
 <body>
   <header class="acc-header">
     <a class="acc-brand" href="/" aria-label="MYLLER, voltar para a loja"></a>
-    <nav class="acc-nav"><a href="/">Loja</a><a href="/conta/">Minha conta</a><a href="/admin/" data-admin-link hidden>Painel administrativo</a></nav>
+    <nav class="acc-nav"><a href="/">Loja</a><a href="/conta/" aria-current="page">Minha conta</a><a href="/admin/" data-admin-link hidden>Painel administrativo</a></nav>
   </header>
-  <main class="acc-main">
-    
-    <div id="profileWrap">
-      <p class="muted" style="letter-spacing:.12em">MINHA CONTA</p>
-      <h1>Olá, <span id="helloName">Cliente</span></h1>
-      <div class="acc-grid">
-        <section class="account-card">
-          <h2>Meus dados</h2>
-          <div id="msg"></div>
-          <form id="profileForm">
-            <div class="acc-field"><label for="fullName">Nome</label><input id="fullName" required /></div>
-            <div class="acc-field"><label for="email">E-mail</label><input id="email" type="email" required /></div>
-            <div class="acc-field"><label for="phone">Telefone</label><input id="phone" /></div>
-            <button class="btn-myller" type="submit">Salvar dados</button>
-          </form>
-        </section>
-        <section class="account-card">
-          <h2>Alterar senha</h2>
-          <div id="msgPass"></div>
-          <form id="passwordForm">
-            <div class="acc-field"><label for="currentPassword">Senha atual</label><div class="acc-row"><input id="currentPassword" type="password" required /><button type="button" class="btn-ghost" id="toggleCur">Mostrar</button></div></div>
-            <div class="acc-field"><label for="newPassword">Nova senha</label><div class="acc-row"><input id="newPassword" type="password" required minlength="8" /><button type="button" class="btn-ghost" id="toggleNew">Mostrar</button></div></div>
-            <div class="acc-field"><label for="confirmNewPassword">Confirmar nova senha</label><div class="acc-row"><input id="confirmNewPassword" type="password" required minlength="8" /><button type="button" class="btn-ghost" id="toggleNew2">Mostrar</button></div></div>
-            <button class="btn-myller" type="submit">Alterar senha</button>
-          </form>
-        </section>
+  <main class="profile" id="profileWrap" aria-busy="true">
+    <section class="profile-hero" aria-labelledby="helloName">
+      <div class="profile-avatar" id="avatar" aria-hidden="true">M</div>
+      <div class="profile-hero__text">
+        <p class="profile-kicker">Minha conta</p>
+        <h1 id="helloName">Olá!</h1>
+        <p class="profile-meta"><span id="heroEmail"></span><span id="heroSince"></span></p>
       </div>
-      <div class="account-card">
-        <div style="display:flex;gap:12px;flex-wrap:wrap">
-          <a class="btn-ghost" href="/conta/pedidos/" style="text-decoration:none">Meus pedidos</a>
-          <a class="btn-ghost" href="/conta/favoritos/" style="text-decoration:none">Meus favoritos</a>
-          <a class="btn-ghost" href="/conta/enderecos/" style="text-decoration:none">Meus endereços</a>
-          <button class="btn-ghost" id="logoutBtn" type="button">Sair</button>
-        </div>
+      <div class="profile-hero__actions">
+        <a class="profile-admin" href="/admin/" data-admin-link hidden>Painel administrativo <span aria-hidden="true">›</span></a>
+        <a class="profile-edit" href="#dados">Editar perfil</a>
       </div>
-    </div>
+    </section>
 
+    <section class="profile-card" aria-labelledby="ordersTitle">
+      <div class="profile-card__head">
+        <h2 id="ordersTitle">Meus pedidos</h2>
+        <a class="profile-more" href="/conta/pedidos/">Ver todos <span aria-hidden="true">›</span></a>
+      </div>
+      <nav class="order-shortcuts" aria-label="Pedidos por situação">
+        <a href="/conta/pedidos/?filtro=pagar" data-count="pagar">
+          <span class="order-shortcuts__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h4"/></svg><b class="order-shortcuts__badge" hidden></b></span>
+          A pagar
+        </a>
+        <a href="/conta/pedidos/?filtro=preparo" data-count="preparo">
+          <span class="order-shortcuts__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/></svg><b class="order-shortcuts__badge" hidden></b></span>
+          Em preparação
+        </a>
+        <a href="/conta/pedidos/?filtro=enviado" data-count="enviado">
+          <span class="order-shortcuts__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7h11v9H2zM13 10h4l4 3v3h-8"/><circle cx="6" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/></svg><b class="order-shortcuts__badge" hidden></b></span>
+          A caminho
+        </a>
+        <a href="/conta/pedidos/?filtro=entregue" data-count="entregue">
+          <span class="order-shortcuts__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.6 2.6L16 9.6"/></svg><b class="order-shortcuts__badge" hidden></b></span>
+          Entregues
+        </a>
+      </nav>
+      <div id="lastOrder" class="last-order" hidden></div>
+    </section>
+
+    <nav class="profile-grid" aria-label="Atalhos da conta">
+      <a class="profile-tile" href="/conta/favoritos/">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>
+        <span><strong>Favoritos</strong><small id="favCount">Peças que você salvou</small></span>
+      </a>
+      <a class="profile-tile" href="/conta/enderecos/">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6-5.6-6-11a6 6 0 0 1 12 0c0 5.4-6 11-6 11z"/><circle cx="12" cy="10" r="2.2"/></svg>
+        <span><strong>Endereços</strong><small id="addrCount">Onde você recebe</small></span>
+      </a>
+      <a class="profile-tile" href="#dados">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>
+        <span><strong>Dados pessoais</strong><small>Nome, e-mail e telefone</small></span>
+      </a>
+      <a class="profile-tile" href="#seguranca">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+        <span><strong>Segurança</strong><small>Trocar a senha</small></span>
+      </a>
+      <a class="profile-tile" id="helpLink" href="/#contato">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18.5V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H8z"/><path d="M8 9h8M8 12.5h5"/></svg>
+        <span><strong>Atendimento</strong><small>Fale com a MYLLER</small></span>
+      </a>
+      <button class="profile-tile" id="logoutBtn" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 16l-4-4 4-4M6 12h10"/></svg>
+        <span><strong>Sair</strong><small>Encerrar a sessão</small></span>
+      </button>
+    </nav>
+
+    <div class="profile-forms">
+      <section class="profile-card" id="dados" aria-labelledby="dadosTitle" tabindex="-1">
+        <h2 id="dadosTitle">Dados pessoais</h2>
+        <div id="msg" role="status"></div>
+        <form id="profileForm">
+          <div class="acc-field"><label for="fullName">Nome</label><input id="fullName" autocomplete="name" required /></div>
+          <div class="acc-field"><label for="email">E-mail</label><input id="email" type="email" autocomplete="email" required /></div>
+          <div class="acc-field"><label for="phone">Telefone / WhatsApp</label><input id="phone" type="tel" autocomplete="tel" /></div>
+          <button class="btn-myller" type="submit">Salvar dados</button>
+        </form>
+      </section>
+      <section class="profile-card" id="seguranca" aria-labelledby="segTitle" tabindex="-1">
+        <h2 id="segTitle">Segurança</h2>
+        <div id="msgPass" role="status"></div>
+        <form id="passwordForm">
+          <div class="acc-field"><label for="currentPassword">Senha atual</label><div class="acc-row"><input id="currentPassword" type="password" autocomplete="current-password" required /><button type="button" class="btn-ghost" id="toggleCur">Mostrar</button></div></div>
+          <div class="acc-field"><label for="newPassword">Nova senha</label><div class="acc-row"><input id="newPassword" type="password" autocomplete="new-password" required minlength="8" /><button type="button" class="btn-ghost" id="toggleNew">Mostrar</button></div></div>
+          <div class="acc-field"><label for="confirmNewPassword">Confirmar nova senha</label><div class="acc-row"><input id="confirmNewPassword" type="password" autocomplete="new-password" required minlength="8" /><button type="button" class="btn-ghost" id="toggleNew2">Mostrar</button></div></div>
+          <button class="btn-myller" type="submit">Alterar senha</button>
+        </form>
+      </section>
+    </div>
   </main>
   <script src="/js/pages/account.js"></script>
   <script src="/js/admin-link.js" defer></script>

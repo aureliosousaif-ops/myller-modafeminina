@@ -108,6 +108,11 @@ def login(request):
 
     resp = Response({"success": True, "data": {"admin": _admin_payload(admin)}})
     _set_session_cookie(resp, token)
+    # Login único: quem entra no painel já fica logado na loja também.
+    # Uma sessão da loja já aberta neste navegador é mantida como está.
+    from .unified_login import has_store_session, start_store_session
+    if not has_store_session(request):
+        start_store_session(resp, admin, request)
     return resp
 
 
@@ -119,6 +124,8 @@ def logout(request):
         return Response({"success": False, "error": {"code": "FORBIDDEN", "message": "Invalid request origin."}}, status=403)
     resp = Response({"success": True, "data": {"loggedOut": True}})
     _clear_session_cookie(resp)
+    from .unified_login import end_store_session
+    end_store_session(resp, request)
     return resp
 
 

@@ -590,3 +590,136 @@ def admin_sizes(request):
     if not label: return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"label é obrigatório."}}, status=400)
     now=timezone.now(); s,_=Size.objects.get_or_create(label=label, defaults={'sort_order':int(data.get('sortOrder') or 0),'created_at':now,'updated_at':now})
     return Response({"success":True,"data":{"id":str(s.id),"label":s.label,"sortOrder":s.sort_order}}, status=201)
+
+
+# ---------------------------------------------------------------- importação de várias peças
+from django.http import HttpResponse
+from rest_framework.decorators import parser_classes
+from rest_framework.parsers import JSONParser, MultiPartParser
+from . import bulk_import
+
+
+def _import_context(create_categories):
+    categories = {bulk_import._plain(c.name): c.name for c in Category.objects.all()}
+    existing = {(bulk_import._plain(n), bulk_import._plain(c)) for n, c in Product.objects.values_list('name', 'category__name')}
+    return dict(categories=categories, existing=existing, create_categories=create_categories)
+
+
+def _import_summary(rows, images=None):
+    ok = sum(1 for r in rows if not r['errors'])
+    out = {"rows": rows, "total": len(rows), "valid": ok, "invalid": len(rows) - ok,
+           "photos": sum(len(r.get('images') or []) for r in rows)}
+    if images is not None:
+        # Miniaturas para a prévia: a foto vai inteira (já é o arquivo do PDF), até um teto total.
+        import base64
+        budget = 12 * 1024 * 1024
+        for r in rows:
+            thumbs = []
+            for ref in r.get('images') or []:
+                img = images.get(ref)
+                if not img:
+                    continue
+                src = None
+                if len(img['data']) <= 600 * 1024 and budget > 0:
+                    budget -= len(img['data'])
+                    src = f"data:{img['contentType']};base64," + base64.b64encode(img['data']).decode()
+                thumbs.append({"ref": ref, "src": src, "width": img['width'], "height": img['height']})
+            r['photos'] = thumbs
+    return out
+
+
+def _read_upload(request):
+    upload = request.FILES.get('file')
+    if not upload:
+        return None, None, _invalid("Escolha um arquivo .csv, .xlsx ou .pdf.")
+    if upload.size > bulk_import.MAX_PDF_BYTES:
+        return None, None, _invalid("O arquivo passa de 25 MB.", "FILE_TOO_LARGE")
+    try:
+        rows, images = bulk_import.read_file(upload.name, upload.read())
+    except bulk_import.ImportFileError as exc:
+        return None, None, _invalid(str(exc), "UNREADABLE_FILE")
+    return rows, images, None
+
+
+def _default_category(rows, value):
+    value = str(value or '').strip()[:100]
+    if value:
+        for r in rows:
+            if not str(r.get('category') or '').strip():
+                r['category'] = value
+    return rows
+
+
+def _truthy(v):
+    return v is True or str(v or '').lower() in ('1', 'true', 'on')
+
+
+@api_view(["POST"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+@parser_classes([MultiPartParser])
+def admin_products_import_preview(request):
+    """Lê o arquivo e devolve a prévia (com as fotos do PDF). Não grava nada."""
+    denied = _deny(request)
+    if denied: return denied
+    if not _perm(request, 'products:create'): return _forbidden('products:create')
+    raw, images, err = _read_upload(request)
+    if err: return err
+    _default_category(raw, request.data.get('defaultCategory'))
+    rows = bulk_import.check_rows(raw, **_import_context(_truthy(request.data.get('createCategories'))))
+    return Response({"success": True, "data": _import_summary(rows, images)})
+
+
+@api_view(["POST"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+@parser_classes([JSONParser, MultiPartParser])
+def admin_products_import(request):
+    """Grava as linhas confirmadas na prévia, validando tudo de novo no servidor.
+
+    JSON: {rows, createCategories, dryRun}. Com fotos do PDF: multipart com o mesmo PDF em
+    ``file`` e esse JSON em ``payload``; as fotos são lidas de novo do arquivo pelo servidor.
+    """
+    denied = _deny(request)
+    if denied: return denied
+    if not _perm(request, 'products:create'): return _forbidden('products:create')
+    images = {}
+    if request.content_type and request.content_type.startswith('multipart/'):
+        import json as _json
+        try:
+            data = _json.loads(request.data.get('payload') or '{}')
+        except ValueError:
+            return _invalid("Dados da importação inválidos.")
+        if request.FILES.get('file'):
+            _raw, images, err = _read_upload(request)
+            if err: return err
+    else:
+        data = request.data
+    data = data if isinstance(data, dict) else {}
+    items = data.get('rows')
+    if not isinstance(items, list) or not items:
+        return _invalid("Nenhuma peça para importar.")
+    if len(items) > bulk_import.MAX_ROWS:
+        return _invalid(f"No máximo {bulk_import.MAX_ROWS} peças por vez.")
+    rows = bulk_import.check_rows(bulk_import.rows_from_preview(items), **_import_context(bool(data.get('createCategories'))))
+    if data.get('dryRun') is True:
+        return Response({"success": True, "data": _import_summary(rows)})
+    if not any(not r['errors'] for r in rows):
+        return Response({"success": False, "error": {"code": "NOTHING_VALID", "message": "Nenhuma peça está pronta para importar."}, "data": _import_summary(rows)}, status=400)
+    now = timezone.now()
+    with transaction.atomic():
+        created = bulk_import.import_rows(rows, admin_user_id=getattr(request.user, 'id', None), now=now)
+    # Fotos depois de gravar as peças: um envio que falhe não desfaz o cadastro.
+    saved, failed = bulk_import.save_images(created, images, now=now) if images else (0, [])
+    skipped = [{"line": r['line'], "name": r['name'], "errors": r['errors']} for r in rows if r['errors']]
+    return Response({"success": True, "data": {"created": created, "skipped": skipped, "photosSaved": saved, "photosFailed": failed}}, status=201)
+
+
+@api_view(["GET"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_products_import_template(request):
+    if not _perm(request, 'products:create'): return _forbidden('products:create')
+    resp = HttpResponse("\ufeff" + bulk_import.TEMPLATE_CSV, content_type="text/csv; charset=utf-8")
+    resp["Content-Disposition"] = 'attachment; filename="modelo-importacao-pecas.csv"'
+    return resp

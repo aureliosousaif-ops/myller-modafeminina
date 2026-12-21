@@ -142,7 +142,16 @@ async function initProfile() {
   document.getElementById('fullName').value = customer.fullName || '';
   document.getElementById('email').value = customer.email || '';
   document.getElementById('phone').value = customer.phone || '';
-  document.getElementById('helloName').textContent = customer.fullName || 'Cliente';
+  const first = String(customer.fullName || '').trim().split(/\s+/)[0] || 'Cliente';
+  document.getElementById('helloName').textContent = `Olá, ${first}`;
+  document.getElementById('avatar').textContent = initials(customer.fullName || customer.email);
+  document.getElementById('heroEmail').textContent = customer.email || '';
+  const since = customer.createdAt ? new Date(customer.createdAt) : null;
+  if (since && !Number.isNaN(since.getTime())) {
+    document.getElementById('heroSince').textContent = `Cliente desde ${since.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })}`;
+  }
+  wrap.setAttribute('aria-busy', 'false');
+  loadProfileSummary();
   togglePass('toggleCur', 'currentPassword');
   togglePass('toggleNew', 'newPassword');
   togglePass('toggleNew2', 'confirmNewPassword');
@@ -168,6 +177,78 @@ async function initProfile() {
     await api('/api/v1/store/auth/logout', { method: 'POST', body: '{}' });
     location.replace('/');
   });
+}
+
+function initials(name) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return 'M';
+  const a = parts[0][0] || '';
+  const b = parts.length > 1 ? parts[parts.length - 1][0] : '';
+  return (a + b).toUpperCase();
+}
+
+// Situação do pedido para a cliente: igual aos atalhos das grandes lojas.
+const ORDER_GROUPS = {
+  pagar: { label: 'A pagar', status: ['AWAITING_SHIPPING', 'PENDING', 'DRAFT', 'PAYMENT_REVIEW'] },
+  preparo: { label: 'Em preparação', status: ['PAID', 'CONFIRMED', 'PICKING'] },
+  enviado: { label: 'A caminho', status: ['SHIPPED'] },
+  entregue: { label: 'Entregues', status: ['DELIVERED'] },
+  cancelado: { label: 'Cancelados', status: ['CANCELED'] },
+};
+
+function orderGroup(order) {
+  return Object.keys(ORDER_GROUPS).find((k) => ORDER_GROUPS[k].status.includes(order.status)) || '';
+}
+
+function thumbsHtml(preview) {
+  return (preview || []).slice(0, 3).map((it) => (it.imageUrl
+    ? `<img src="${esc(it.imageUrl)}" alt="" loading="lazy" />`
+    : '<span aria-hidden="true"></span>')).join('');
+}
+
+async function loadProfileSummary() {
+  const [orders, favs, addrs] = await Promise.all([
+    api('/api/v1/store/me/orders'),
+    api('/api/v1/store/me/favorites'),
+    api('/api/v1/store/me/addresses'),
+  ]);
+  const list = orders.res.ok && orders.data?.success ? orders.data.data.items || [] : [];
+  const counts = {};
+  list.forEach((o) => { const g = orderGroup(o); counts[g] = (counts[g] || 0) + 1; });
+  document.querySelectorAll('[data-count]').forEach((a) => {
+    const n = counts[a.dataset.count] || 0;
+    const badge = a.querySelector('.order-shortcuts__badge');
+    badge.hidden = !n;
+    badge.textContent = n > 99 ? '99+' : String(n);
+    a.setAttribute('aria-label', `${ORDER_GROUPS[a.dataset.count].label}: ${n} ${n === 1 ? 'pedido' : 'pedidos'}`);
+  });
+  const last = list[0];
+  const box = document.getElementById('lastOrder');
+  if (last) {
+    const total = last.totalCents == null ? 'Aguardando frete' : fmtMoney(last.totalCents);
+    const qty = Number(last.itemsCount) || 0;
+    box.innerHTML = `<div class="last-order__thumbs">${thumbsHtml(last.preview)}</div>`
+      + `<div class="last-order__body"><small class="last-order__label">Último pedido</small><strong>${esc(last.code || '')}</strong>`
+      + `<span>${esc(new Date(last.createdAt).toLocaleDateString('pt-BR'))} · ${qty} ${qty === 1 ? 'peça' : 'peças'} · ${esc(total)}</span>`
+      + `<span class="last-order__status">${esc(last.statusLabel || last.status)}</span></div>`
+      + '<a class="profile-more" href="/conta/pedidos/">Acompanhar <span aria-hidden="true">›</span></a>';
+    box.hidden = false;
+  } else {
+    box.innerHTML = '<div class="last-order__body"><span>Você ainda não fez pedidos.</span></div><a class="profile-more" href="/">Ver a loja <span aria-hidden="true">›</span></a>';
+    box.hidden = false;
+  }
+  const favN = favs.res.ok && favs.data?.success ? (favs.data.data.keys || []).length : null;
+  if (favN !== null) document.getElementById('favCount').textContent = favN ? `${favN} ${favN === 1 ? 'peça salva' : 'peças salvas'}` : 'Nenhuma peça salva ainda';
+  const addrN = addrs.res.ok && addrs.data?.success ? (addrs.data.data.items || []).length : null;
+  if (addrN !== null) document.getElementById('addrCount').textContent = addrN ? `${addrN} ${addrN === 1 ? 'endereço' : 'endereços'}` : 'Nenhum endereço salvo';
+}
+
+function orderFiltersHtml(items, active) {
+  const tabs = [['', 'Todos', items.length], ...Object.entries(ORDER_GROUPS).map(([k, g]) => [k, g.label, items.filter((o) => orderGroup(o) === k).length])];
+  return `<nav class="order-filters" aria-label="Filtrar pedidos">${tabs
+    .filter(([k, , n]) => !k || n || k === active)
+    .map(([k, label, n]) => `<a href="/conta/pedidos/${k ? `?filtro=${k}` : ''}"${k === active ? ' aria-current="true"' : ''}>${esc(label)} (${n})</a>`)
+    .join('')}</nav>`;
 }
 
 const PAY_LABELS = { PENDING: 'Aguardando pagamento', PAID: 'Pago', FAILED: 'Pagamento não aprovado', EXPIRED: 'PIX expirado', REFUNDED: 'Estornado', CANCELED: 'Pagamento cancelado' };
@@ -234,12 +315,16 @@ async function initOrders() {
   if (!customer) return;
   const { res, data } = await api('/api/v1/store/me/orders');
   if (!res.ok || !data?.success) { list.innerHTML = '<p class="checkout-muted">Não foi possível carregar seus pedidos.</p>'; return; }
-  const items = data.data.items || [];
-  if (!items.length) { list.innerHTML = '<p class="acc-empty">Você ainda não tem pedidos. <a href="/" style="color:#A8D5EA">Ver a loja</a></p>'; return; }
-  list.innerHTML = items.map((o) => {
+  const all = data.data.items || [];
+  if (!all.length) { list.innerHTML = '<p class="acc-empty">Você ainda não tem pedidos. <a href="/" style="color:#A8D5EA">Ver a loja</a></p>'; return; }
+  const wanted = new globalThis.URLSearchParams(globalThis.location.search).get('filtro') || '';
+  const active = ORDER_GROUPS[wanted] ? wanted : '';
+  const items = active ? all.filter((o) => orderGroup(o) === active) : all;
+  const empty = items.length ? '' : `<p class="acc-empty">Nenhum pedido em “${esc(ORDER_GROUPS[active].label)}”.</p>`;
+  list.innerHTML = orderFiltersHtml(all, active) + empty + items.map((o) => {
     const total = o.totalCents === null || o.totalCents === undefined ? 'Aguardando frete' : fmtMoney(o.totalCents);
     const pay = o.status === 'CANCELED' ? '' : ` · ${esc(PAY_LABELS[o.paymentStatus] || o.paymentStatus || '')}`;
-    return `<article class="account-card"><div class="order-head"><div><strong>Pedido ${esc(o.code || String(o.id).slice(0, 8))}</strong><div class="checkout-muted">${esc(fmtDate(o.createdAt))}</div></div><div style="text-align:right"><strong>${esc(total)}</strong><div><span class="order-status">${esc(o.statusLabel || o.status)}</span><span class="checkout-muted">${pay}</span></div></div></div><details style="margin-top:10px"><summary style="cursor:pointer;color:#A8D5EA">Acompanhar pedido</summary><div data-order-detail="${esc(o.id)}" style="margin-top:10px">Carregando…</div></details></article>`;
+    return `<article class="account-card"><div class="order-head"><div class="last-order__thumbs">${thumbsHtml(o.preview)}</div><div style="flex:1;min-width:170px"><strong>Pedido ${esc(o.code || String(o.id).slice(0, 8))}</strong><div class="checkout-muted">${esc(fmtDate(o.createdAt))}</div></div><div style="text-align:right"><strong>${esc(total)}</strong><div><span class="order-status">${esc(o.statusLabel || o.status)}</span><span class="checkout-muted">${pay}</span></div></div></div><details style="margin-top:10px"><summary style="cursor:pointer;color:#A8D5EA">Acompanhar pedido</summary><div data-order-detail="${esc(o.id)}" style="margin-top:10px">Carregando…</div></details></article>`;
   }).join('');
   list.querySelectorAll('details').forEach((d) => {
     d.addEventListener('toggle', async () => {
