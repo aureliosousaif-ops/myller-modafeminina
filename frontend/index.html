@@ -420,7 +420,15 @@
             </label>
           </form>
           <p class="results-info" id="resultsInfo" aria-live="polite"></p>
-          <div class="grid" id="productGrid"></div>
+          <div class="carousel" id="productCarousel">
+            <button type="button" class="carousel__arrow carousel__arrow--prev" id="carouselPrev" aria-label="Peças anteriores" aria-controls="productGrid" disabled>
+              <svg class="ico" aria-hidden="true"><use href="#i-left" /></svg>
+            </button>
+            <div class="grid" id="productGrid" tabindex="-1"></div>
+            <button type="button" class="carousel__arrow carousel__arrow--next" id="carouselNext" aria-label="Próximas peças" aria-controls="productGrid">
+              <svg class="ico" aria-hidden="true"><use href="#i-right" /></svg>
+            </button>
+          </div>
           <div class="catalog-more" id="catalogMore" hidden>
             <button type="button" class="btn btn--ghost" id="catalogMoreBtn">Ver mais peças</button>
           </div>
@@ -433,6 +441,7 @@
           <div class="about__grid">
             <div class="about__art reveal" aria-hidden="true">
               <div class="about__frame">
+                <img class="about__photo" data-cms-img="sobre.photo" alt="" hidden decoding="async" loading="lazy" />
                 <span class="about__mark">M</span>
                 <svg class="ico"><use href="#i-hanger" /></svg>
                 <span class="about__cap" data-cms="sobre.caption">Moda feminina</span>

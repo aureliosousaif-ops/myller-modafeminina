@@ -2273,3 +2273,44 @@ dialog::backdrop {
     grid-column: 1 / -1;
   }
 }
+
+/* Foto da seção Sobre (Textos do site) */
+.cms-photo-thumb {
+  width: 56px;
+  height: 70px;
+  object-fit: cover;
+  border-radius: 28px 28px 8px 8px;
+  margin-top: 4px;
+}
+.cms-photo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 10px;
+}
+.cms-photo-opt {
+  display: grid;
+  gap: 4px;
+  padding: 4px;
+  border: 2px solid transparent;
+  border-radius: 12px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 0.72rem;
+  text-align: left;
+  cursor: pointer;
+}
+.cms-photo-opt img {
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  object-fit: cover;
+  border-radius: 999px 999px 10px 10px;
+}
+.cms-photo-opt span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.cms-photo-opt[aria-pressed='true'] {
+  border-color: var(--gold, #d4b45a);
+}

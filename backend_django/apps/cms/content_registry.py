@@ -19,6 +19,8 @@ class ContentField:
     default: str
     max_length: int = 120
     multiline: bool = False
+    # "image": o valor é o endereço de uma foto já cadastrada nas peças ("" = sem foto).
+    kind: str = "text"
 
 
 HOME = "Página inicial"
@@ -47,6 +49,7 @@ FIELDS: tuple[ContentField, ...] = (
     ContentField("categorias.title", HOME, "Categorias", "Título", "TODAS AS PEÇAS", 60),
     ContentField("categorias.subtitle", HOME, "Categorias", "Descrição", "Escolha uma categoria e encontre a peça perfeita.", 160),
     # Sobre
+    ContentField("sobre.photo", ABOUT, "História", "Foto da seção", "", 1000, kind="image"),
     ContentField("sobre.caption", ABOUT, "História", "Legenda da foto", "Moda feminina", 40),
     ContentField("sobre.eyebrow", ABOUT, "História", "Linha acima do título", "Nossa história", 40),
     ContentField("sobre.title", ABOUT, "História", "Título", "Sobre a MYLLER", 60),

@@ -310,10 +310,47 @@ import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favor
     if (!changed) return;
     refreshGrid({ animate: true });
   }
+  /** Setas do carrossel de peças: andam uma "tela" de peças e somem nas pontas. */
+  function initProductCarousel() {
+    const box = $('#productCarousel');
+    const grid = $('#productGrid');
+    const prev = $('#carouselPrev');
+    const next = $('#carouselNext');
+    if (!box || !grid || !prev || !next) return;
+    const more = () => !$('#catalogMore').hidden;
+    const update = () => {
+      const max = grid.scrollWidth - grid.clientWidth;
+      const atEnd = grid.scrollLeft >= max - 4;
+      box.classList.toggle('is-static', max <= 4 && !more());
+      prev.disabled = grid.scrollLeft <= 4;
+      next.disabled = atEnd && !more();
+    };
+    const step = (dir) => {
+      const max = grid.scrollWidth - grid.clientWidth;
+      if (dir > 0 && grid.scrollLeft >= max - 4 && more()) {
+        $('#catalogMoreBtn').click(); // fim da faixa: traz mais peças
+        return;
+      }
+      grid.scrollBy({ left: dir * grid.clientWidth * 0.9, behavior: isReduced() ? 'auto' : 'smooth' });
+    };
+    prev.addEventListener('click', () => step(-1));
+    next.addEventListener('click', () => step(1));
+    grid.addEventListener('scroll', update, { passive: true });
+    grid.addEventListener('keydown', (e) => {
+      if (e.target !== grid) return;
+      if (e.key === 'ArrowRight') step(1);
+      else if (e.key === 'ArrowLeft') step(-1);
+    });
+    globalThis.addEventListener('resize', update, { passive: true });
+    new globalThis.MutationObserver(update).observe(grid, { childList: true });
+    new globalThis.MutationObserver(update).observe($('#catalogMore'), { attributes: true });
+    update();
+  }
   /** Redesenha a grade voltando à primeira página de resultados. */
   function refreshGrid({ animate = false } = {}) {
     shownCount = PAGE_SIZE;
     const grid = $('#productGrid');
+    grid.scrollTo({ left: 0 });
     clearTimeout(swapTimer);
     if (!animate || isReduced()) {
       grid.classList.remove('is-swapping');
@@ -361,9 +398,12 @@ import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favor
     const before = shownCount;
     shownCount += PAGE_SIZE;
     renderGrid();
-    // Leva o foco para a primeira peça nova (teclado e leitor de tela).
-    $$('#productGrid .card')[before]?.querySelector('a, button')?.focus({ preventScroll: true });
+    // Leva o foco (e a faixa) para a primeira peça nova (teclado e leitor de tela).
+    const first = $$('#productGrid .card')[before];
+    first?.querySelector('a, button')?.focus({ preventScroll: true });
+    first?.scrollIntoView({ behavior: isReduced() ? 'auto' : 'smooth', block: 'nearest', inline: 'start' });
   });
+  initProductCarousel();
   $('#productGrid').addEventListener('click', (e) => {
     if (!e.target.closest('[data-catalog-clear]')) return;
     catalog.clearRefinements();

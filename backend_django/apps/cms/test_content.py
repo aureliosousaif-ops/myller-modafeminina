@@ -183,8 +183,38 @@ class StorefrontMarkupTests(TestCase):
     def test_registry_matches_html(self):
         src = self._html()
         for field in FIELDS:
+            if field.kind == "image":
+                self.assertEqual(len(re.findall(rf'<img[^>]*\sdata-cms-img="{re.escape(field.key)}"', src)), 1, field.key)
+                continue
             matches = re.findall(rf'<(\w+)[^>]*\sdata-cms="{re.escape(field.key)}"[^>]*>(.*?)</\1>', src, flags=re.S)
             self.assertEqual(len(matches), 1, field.key)
             text = html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", matches[0][1]))).strip()
             self.assertEqual(text, field.default, field.key)
             self.assertLessEqual(len(field.default), field.max_length, field.key)
+
+
+
+class AboutPhotoTests(ContentApiTests):
+    """Foto da seção Sobre: só fotos que já estão nas peças."""
+
+    def test_only_existing_product_photo_is_accepted(self):
+        import uuid
+        from apps.catalog.models import Category, Product, ProductImage
+
+        now = timezone.now()
+        cat = Category.objects.create(id=uuid.uuid4(), name="Vestidos", slug="vestidos", created_at=now, updated_at=now)
+        prod = Product.objects.create(
+            id=uuid.uuid4(), name="Vestido", slug="vestido", category=cat, price_pix_cents=1000, section="COLECAO",
+            is_active=True, created_at=now, updated_at=now,
+        )
+        ProductImage.objects.create(product=prod, url="/uploads/product-images/a.jpg", is_primary=True, created_at=now, updated_at=now)
+        self.login(self.admin)
+        self.assertEqual(self.draft("sobre.photo", "javascript:alert(1)").status_code, 400)
+        self.assertEqual(self.draft("sobre.photo", "https://evil.example/x.jpg").status_code, 400)
+        self.assertEqual(self.draft("sobre.photo", "/uploads/product-images/a.jpg").status_code, 200)
+        self.assertEqual(self.publish("sobre.photo").status_code, 200)
+        texts = self.client.get(PUBLIC).json()["data"]["texts"]
+        self.assertEqual(texts["sobre.photo"], "/uploads/product-images/a.jpg")
+        self.assertEqual(self.draft("sobre.photo", "").status_code, 200)
+        self.assertEqual(self.publish("sobre.photo").status_code, 200)
+        self.assertNotIn("sobre.photo", self.client.get(PUBLIC).json()["data"]["texts"])

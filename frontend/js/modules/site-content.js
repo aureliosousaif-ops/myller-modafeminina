@@ -19,6 +19,15 @@ export function applyTexts(texts, root = globalThis.document) {
       applied += 1;
     }
   });
+  root.querySelectorAll('img[data-cms-img]').forEach((img) => {
+    const value = texts[img.dataset.cmsImg];
+    // Só endereços do próprio site ou https (fotos das peças); nada de javascript: ou data:.
+    if (typeof value !== 'string' || !/^(\/(?!\/)|https:\/\/)/.test(value.trim())) return;
+    img.src = value.trim();
+    img.hidden = false;
+    img.parentElement?.classList.add('has-photo');
+    applied += 1;
+  });
   return applied;
 }
 

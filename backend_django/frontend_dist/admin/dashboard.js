@@ -3867,7 +3867,7 @@ async function renderTexts(root, alive) {
                 : i.publishedAt
                   ? `Publicado ${i.publishedBy ? `por ${i.publishedBy} ` : ''}${relTime(i.publishedAt)}`
                   : 'Texto original do site';
-              return `<li><div class="grow"><div class="title">${esc(i.label)}</div><div class="cell-sub">${esc(i.hasDraft ? i.draftText : i.publishedText)}</div><div class="cell-sub muted small">${esc(meta)}</div></div><span class="badge ${stTone}">${esc(stLabel)}</span><button class="btn btn-ghost btn-sm" type="button" data-text-edit="${esc(i.key)}">${canWrite ? 'Editar' : 'Ver'}</button></li>`;
+              return `<li><div class="grow"><div class="title">${esc(i.label)}</div>${i.kind === 'image' ? photoCell(i.hasDraft ? i.draftText : i.publishedText) : `<div class="cell-sub">${esc(i.hasDraft ? i.draftText : i.publishedText)}</div>`}<div class="cell-sub muted small">${esc(meta)}</div></div><span class="badge ${stTone}">${esc(stLabel)}</span><button class="btn btn-ghost btn-sm" type="button" data-text-edit="${esc(i.key)}">${canWrite ? 'Editar' : 'Ver'}</button></li>`;
             })
             .join('')}</ul>
         </section>`,
@@ -3898,8 +3898,122 @@ async function renderTexts(root, alive) {
   });
 }
 
+function photoCell(url) {
+  return url
+    ? `<img class="cms-photo-thumb" src="${esc(url)}" alt="" loading="lazy" />`
+    : '<div class="cell-sub">Sem foto (mostra o desenho da MYLLER)</div>';
+}
+
+async function loadProductPhotos() {
+  const photos = [];
+  for (let page = 1; page <= 6; page += 1) {
+    const res = await api(`/api/v1/admin/products?page=${page}&pageSize=50`);
+    if (!res.ok) break;
+    (res.data.items || []).forEach((p) => {
+      if (p.primaryImageUrl) photos.push({ url: p.primaryImageUrl, name: p.name });
+    });
+    if (page >= (res.data.pagination?.totalPages || 1)) break;
+  }
+  return photos;
+}
+
+async function openPhotoEditor(item, { canWrite, canPublish }, onChanged) {
+  const path = `/api/v1/admin/cms/content/${encodeURIComponent(item.key)}`;
+  let chosen = item.hasDraft ? item.draftText : item.publishedText;
+  const body = drawer.open({
+    title: item.label,
+    subtitle: `${item.page} › ${item.section}`,
+    body: `
+      <section><h3 class="section-title">No site agora</h3>${photoCell(item.publishedText)}</section>
+      <section><h3 class="section-title">${canWrite ? 'Escolha uma foto das peças' : 'Rascunho'}</h3>
+        <p class="hint muted small">A foto aparece no quadro em arco da seção Sobre. Fotos em pé combinam melhor.</p>
+        <div class="cms-photo-grid" id="ph-grid">${skeleton(2)}</div>
+      </section>`,
+    foot: canWrite
+      ? `${item.hasDraft ? '<button class="btn btn-ghost" type="button" id="tx-discard">Descartar rascunho</button>' : ''}
+         <button class="btn btn-ghost" type="button" id="ph-none">Sem foto</button>
+         <button class="btn btn-ghost" type="button" id="tx-draft">Salvar rascunho</button>
+         ${canPublish ? '<button class="btn btn-primary" type="button" id="tx-publish">Publicar</button>' : ''}`
+      : '',
+  });
+  const grid = $('#ph-grid', body);
+  const photos = await loadProductPhotos();
+  const mark = () =>
+    $$('[data-photo]', grid).forEach((b) =>
+      b.setAttribute('aria-pressed', String(b.dataset.photo === chosen)),
+    );
+  grid.innerHTML = photos.length
+    ? photos
+        .map(
+          (ph) =>
+            `<button type="button" class="cms-photo-opt" data-photo="${esc(ph.url)}" aria-pressed="false" ${canWrite ? '' : 'disabled'}><img src="${esc(ph.url)}" alt="" loading="lazy" /><span>${esc(ph.name)}</span></button>`,
+        )
+        .join('')
+    : stateBox('empty', 'Nenhuma foto', 'Cadastre fotos nas peças primeiro.');
+  $$('[data-photo]', grid).forEach((b) =>
+    b.addEventListener('click', () => {
+      chosen = b.dataset.photo;
+      mark();
+    }),
+  );
+  mark();
+  const save = async () => {
+    const res = await api(`${path}/draft`, { method: 'PUT', body: { text: chosen } });
+    if (!res.ok) {
+      toast(res.error, 'err');
+      return null;
+    }
+    return res.data;
+  };
+  $('#ph-none')?.addEventListener('click', () => {
+    chosen = '';
+    mark();
+    toast('Sem foto: salve ou publique para confirmar.');
+  });
+  $('#tx-draft')?.addEventListener('click', async (e) => {
+    setBusy(e.currentTarget, true);
+    const saved = await save();
+    setBusy(e.currentTarget, false);
+    if (!saved) return;
+    toast('Rascunho salvo. Confira na prévia antes de publicar.');
+    drawer.close();
+    onChanged();
+  });
+  $('#tx-publish')?.addEventListener('click', async (e) => {
+    const ok = await confirmDialog({
+      title: 'Publicar foto?',
+      text: chosen
+        ? 'A foto escolhida vai aparecer na seção Sobre da loja.'
+        : 'A seção Sobre volta a mostrar o desenho da MYLLER.',
+      okLabel: 'Publicar',
+    });
+    if (!ok) return;
+    const btn = e.currentTarget;
+    setBusy(btn, true);
+    const saved = await save();
+    if (!saved) return setBusy(btn, false);
+    const res = await api(`${path}/publish`, {
+      method: 'POST',
+      body: { expectedText: saved.draftText },
+    });
+    setBusy(btn, false);
+    if (!res.ok) return toast(res.error, 'err');
+    toast('Foto publicada na loja.');
+    drawer.close();
+    onChanged();
+  });
+  $('#tx-discard')?.addEventListener('click', async () => {
+    const res = await api(`${path}/discard`, { method: 'POST' });
+    if (!res.ok) return toast(res.error, 'err');
+    toast('Rascunho descartado.');
+    drawer.close();
+    onChanged();
+  });
+}
+
 async function openTextEditor(item, { canWrite, canPublish }, onChanged) {
   if (!item) return;
+  if (item.kind === 'image') return openPhotoEditor(item, { canWrite, canPublish }, onChanged);
   const path = `/api/v1/admin/cms/content/${encodeURIComponent(item.key)}`;
   const initial = item.hasDraft ? item.draftText : item.publishedText;
   const field = item.multiline

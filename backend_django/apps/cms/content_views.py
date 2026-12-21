@@ -38,8 +38,24 @@ def _guard(request, perm):
     return None
 
 
+def clean_image(value):
+    """Foto: só o endereço de uma foto que já está nas peças da loja ("" tira a foto)."""
+    from apps.catalog.models import ProductImage
+
+    if not isinstance(value, str):
+        raise ValueError("Escolha uma foto.")
+    url = value.strip()
+    if not url:
+        return ""
+    if not ProductImage.objects.filter(url=url).exists():
+        raise ValueError("Escolha uma das fotos das peças da loja.")
+    return url
+
+
 def clean_text(field, value):
     """Texto puro: sem HTML, sem caracteres de controle, espaços normalizados."""
+    if field.kind == "image":
+        return clean_image(value)
     if not isinstance(value, str):
         raise ValueError("Informe o texto.")
     text = _CONTROL.sub("", value)
@@ -76,6 +92,7 @@ def _item(field, block):
         "label": field.label,
         "maxLength": field.max_length,
         "multiline": field.multiline,
+        "kind": field.kind,
         "defaultText": field.default,
         "publishedText": published if published is not None else field.default,
         "isCustomized": published is not None and published != field.default,
