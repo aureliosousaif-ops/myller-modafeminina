@@ -220,8 +220,10 @@ def _read_pdf(data: bytes):
         return rows, images
 
     rows = []
+    clean = pdf_catalog.drop_repeated_lines([p["lines"] for p in pages])
     for page_no, p in enumerate(pages, 1):
-        item = pdf_catalog.catalog_row(p["lines"])
+        lines = clean[page_no - 1]
+        item = pdf_catalog.labeled_row(lines) or pdf_catalog.catalog_row(lines)
         if not item:
             continue
         # A foto maior primeiro: costuma ser a principal.
@@ -367,11 +369,13 @@ def check_rows(rows, *, categories, existing, create_categories=False):
                 errors.append("Medida ou peso inválido.")
         code = re.sub(r"[^A-Za-z0-9_.-]+", "-", str(raw.get("code") or "")).strip("-")[:80]
         key = (_plain(name), _plain(category or category_raw))
-        if name and key in seen:
+        # Mesmo nome com códigos diferentes são peças diferentes (ex.: duas calças jeans).
+        seen_key = key + (code.lower(),)
+        if name and seen_key in seen:
             errors.append("Peça repetida no arquivo.")
-        elif name and key in existing:
+        elif name and (key + (code.lower(),) in existing or (not code and key in existing)):
             errors.append("Já existe uma peça com esse nome nessa categoria.")
-        seen.add(key)
+        seen.add(seen_key)
         checked.append({
             "line": raw.get("line"),
             "name": name,

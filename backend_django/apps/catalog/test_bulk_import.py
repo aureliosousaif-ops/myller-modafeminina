@@ -318,3 +318,32 @@ class PdfPhotoImportApiTests(TestCase):
         self.assertEqual(sorted(res.json()['data']['photosFailed']), ['Blusa Alca Fina', 'Vestido Midi Canelado'])
         self.assertEqual(Product.objects.count(), 2)
         self.assertFalse(ProductImage.objects.exists())
+
+
+class LabeledCatalogTests(TestCase):
+    """Catálogo com rótulos (CATEGORIA:, PREÇO DE VENDA:...) e fotos em ASCII85."""
+
+    def test_labeled_pages(self):
+        import base64
+        from apps.catalog import pdf_catalog
+        lines = [
+            "MYLLER - CATÁLOGO PARA CADASTRO", "Produto 17 de 24 - Registro individual",
+            "17. Vestido Mily rosa floral", "CATEGORIA: Vestidos", "PREÇO DE VENDA: R$ 99,90",
+            "CARACTERÍSTICAS: Estampa floral rosa. Preço anterior: R$ 120,00; preço promocional",
+            "informado: R$ 99,90.", "TAMANHO: Não informado na conversa",
+            "ESTOQUE/QUANTIDADE: Não informado na conversa.", "IDENTIFICADOR: MYLLER-017 - IMAGEM: x.jpg",
+        ]
+        item = pdf_catalog.labeled_row(lines)
+        self.assertEqual(item["name"], "Vestido Mily rosa floral")
+        self.assertEqual((item["pricePix"], item["priceNormal"]), ("99,90", "120,00"))
+        self.assertEqual(item["category"], "Vestidos")
+        self.assertEqual(item["code"], "MYLLER-017")
+        self.assertNotIn("sizes", item)
+        self.assertEqual(item["description"], "Estampa floral rosa. Preço anterior: R$ 120,00; preço promocional informado: R$ 99,90.")
+        self.assertEqual(pdf_catalog._a85(base64.a85encode(b"abc") + b"~>"), b"abc")
+
+    def test_repeated_header_dropped_but_labels_kept(self):
+        from apps.catalog import pdf_catalog
+        pages = [["Cabeçalho da loja", f"Produto {i} de 4", f"{i}. Vestido {i}", "CATEGORIA: Vestidos", "PREÇO: R$ 10,00"] for i in range(4)]
+        out = pdf_catalog.drop_repeated_lines(pages)
+        self.assertEqual(out[0], ["0. Vestido 0", "CATEGORIA: Vestidos", "PREÇO: R$ 10,00"])

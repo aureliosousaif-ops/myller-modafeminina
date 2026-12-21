@@ -39,6 +39,15 @@ def _png(width, height, channels, pixels):
             + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
 
 
+def _a85(data):
+    import base64
+    data = re.sub(rb"\s+", b"", data)
+    if data.startswith(b"<~"):
+        data = data[2:]
+    end = data.find(b"~>")
+    return base64.a85decode(data[:end] if end >= 0 else data)
+
+
 def _channels(obj):
     cs = obj.get("/ColorSpace")
     cs = cs.get_object() if hasattr(cs, "get_object") else cs
@@ -63,9 +72,14 @@ def _decode_image(obj):
     if filters and filters[-1] == "/DCTDecode":
         data = raw
         for f in filters[:-1]:
-            if f != "/FlateDecode":
+            if f == "/FlateDecode":
+                data = zlib.decompress(data)
+            elif f in ("/ASCII85Decode", "/A85"):
+                data = _a85(data)
+            elif f in ("/ASCIIHexDecode", "/AHx"):
+                data = bytes.fromhex(re.sub(rb"[^0-9A-Fa-f]", b"", data.split(b">")[0]).decode())
+            else:
                 return None
-            data = zlib.decompress(data)
         return (data, "image/jpeg") if data[:2] == b"\xff\xd8" else None
     if not all(f == "/FlateDecode" for f in filters) or int(obj.get("/BitsPerComponent", 8)) != 8:
         return None
@@ -261,3 +275,93 @@ def catalog_row(lines):
     item.update({"name": text_lines[0], "pricePix": pix, "priceNormal": normal or "",
                  "description": "\n".join(text_lines[1:])})
     return item
+
+
+# ------------------------------------------------- catálogo com rótulos ("CATEGORIA: ...")
+_LABELS = {
+    "categoria": "category",
+    "preco de venda": "pricePix", "preco": "pricePix", "preco pix": "pricePix", "valor": "pricePix",
+    "preco promocional": "pricePix", "por": "pricePix",
+    "preco normal": "priceNormal", "preco anterior": "priceNormal", "preco cheio": "priceNormal", "de": "priceNormal",
+    "caracteristicas": "description", "descricao": "description", "detalhes": "description",
+    "tamanho": "sizes", "tamanhos": "sizes", "grade": "sizes",
+    "estoque": "stock", "quantidade": "stock", "estoque quantidade": "stock", "qtd": "stock",
+    "identificador": "code", "codigo": "code", "referencia": "code", "ref": "code", "sku": "code",
+    "secao": "section", "peso": "weight",
+}
+_LABEL_LINE = re.compile(r"^\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ /]{0,40}?)\s*:\s*(.*)$")
+_UNKNOWN = re.compile(r"^\s*n[aã]o\s+(informad|especificad|definid)", re.I)
+
+
+def _plain_label(text):
+    import unicodedata
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z]+", " ", text).strip()
+
+
+def labeled_row(lines):
+    """Página com rótulos (CATEGORIA:, PREÇO DE VENDA:, CARACTERÍSTICAS:...) → campos, ou None.
+
+    O nome é a primeira linha antes dos rótulos (sem o número "01."); o texto de cada rótulo
+    continua nas linhas seguintes até o próximo rótulo, como está no PDF.
+    """
+    fields, order, current, head = {}, [], None, []
+    for raw in lines:
+        line = raw.strip()
+        if not line:
+            continue
+        m = _LABEL_LINE.match(line)
+        key = _LABELS.get(_plain_label(m.group(1))) if m else None
+        if key:
+            current = key
+            if key not in fields:
+                fields[key] = [m.group(2).strip()]
+                order.append(key)
+            else:
+                current = None  # rótulo repetido: ignora
+            continue
+        if current:
+            fields[current].append(line)
+        else:
+            head.append(line)
+    if "pricePix" not in fields or not head:
+        return None
+    # O PDF quebra a linha no meio da frase: dentro de um campo, as linhas viram uma só.
+    joined = {k: re.sub(r"\s+", " ", " ".join(v)).strip() for k, v in fields.items()}
+    for k in ("sizes", "stock", "category", "code", "section", "weight", "priceNormal"):
+        if _UNKNOWN.match(joined.get(k, "")):
+            joined[k] = ""
+    name = re.sub(r"^\s*\d{1,4}\s*[.)\-–]\s*", "", head[-1]).strip()
+    price = _PRICE.search(joined["pricePix"]) or re.search(r"(\d+(?:[.,]\d{2}))", joined["pricePix"])
+    if not price or not name:
+        return None
+    item = {"name": name, "pricePix": price.group(1), "description": joined.get("description", "")}
+    normal = _PRICE.search(joined.get("priceNormal", ""))
+    if not normal:
+        normal = re.search(r"pre[cç]o\s+(?:anterior|normal|cheio)\s*:?\s*R\$\s*([\d.]+,\d{2}|\d+(?:[.,]\d{2})?)", item["description"], re.I)
+    item["priceNormal"] = normal.group(1) if normal else ""
+    if joined.get("code"):
+        code = re.match(r"[A-Za-z0-9][A-Za-z0-9_.\-]*", joined["code"])
+        item["code"] = code.group(0) if code else ""
+    for k in ("category", "sizes", "stock", "section", "weight"):
+        if joined.get(k):
+            item[k] = joined[k]
+    return item
+
+
+def drop_repeated_lines(pages_lines):
+    """Cabeçalhos e rodapés que se repetem em quase todas as páginas não são da peça.
+
+    Compara sem os números ("Página 3", "Produto 03 de 24" contam como a mesma linha)."""
+    if len(pages_lines) < 3:
+        return pages_lines
+    counter = re.compile(r"\b(p[aá]gina|produto)\s+\d+(\s+de\s+\d+)?", re.I)
+    norm = lambda l: counter.sub("#", re.sub(r"p[aá]gina\s+\d+", "#", l.strip().lower()))
+    count = {}
+    for lines in pages_lines:
+        for n in {norm(l) for l in lines}:
+            count[n] = count.get(n, 0) + 1
+    limit = max(3, int(len(pages_lines) * 0.6))
+    # Linha com rótulo ("CAMPO: ...") ou preço é dado da peça, mesmo que se repita.
+    keep = lambda l: ":" in l or "R$" in l or count[norm(l)] < limit
+    return [[l for l in lines if keep(l)] for lines in pages_lines]

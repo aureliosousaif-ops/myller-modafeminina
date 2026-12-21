@@ -601,7 +601,11 @@ from . import bulk_import
 
 def _import_context(create_categories):
     categories = {bulk_import._plain(c.name): c.name for c in Category.objects.all()}
-    existing = {(bulk_import._plain(n), bulk_import._plain(c)) for n, c in Product.objects.values_list('name', 'category__name')}
+    existing = set()
+    for n, c, k in Product.objects.values_list('name', 'category__name', 'external_key'):
+        base = (bulk_import._plain(n), bulk_import._plain(c))
+        existing.add(base)
+        existing.add(base + ((k or '').lower(),))
     return dict(categories=categories, existing=existing, create_categories=create_categories)
 
 
