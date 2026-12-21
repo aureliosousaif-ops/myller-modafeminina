@@ -1,22 +1,18 @@
 import hashlib
 import hmac
 import os
-from dataclasses import dataclass
+
+from .errors import ProviderApiError, ProviderConfigError, is_definitive
 
 
-class MercadoPagoConfigError(RuntimeError):
+class MercadoPagoConfigError(ProviderConfigError):
     pass
 
 
-class MercadoPagoApiError(RuntimeError):
+class MercadoPagoApiError(ProviderApiError):
     """Resposta HTTP de erro do Mercado Pago (o SDK 2.x não lança exceção sozinho)."""
 
-    def __init__(self, http_status, message: str = "", *, definitive: bool = False):
-        self.http_status = http_status
-        # definitive=True: o provedor recusou a requisição (4xx exceto 408/409/429);
-        # o pagamento com certeza NÃO foi criado.
-        self.definitive = definitive
-        super().__init__(f"Mercado Pago HTTP {http_status}: {message}".strip())
+    label = "Mercado Pago"
 
 
 def _timeout_seconds() -> float:
@@ -36,8 +32,7 @@ def _unwrap(result, *, require_id: bool) -> dict:
         message = ""
         if isinstance(body, dict):
             message = str(body.get("message") or body.get("error") or "")[:200]
-        definitive = 400 <= http_status < 500 and http_status not in (408, 409, 429)
-        raise MercadoPagoApiError(http_status, message, definitive=definitive)
+        raise MercadoPagoApiError(http_status, message, definitive=is_definitive(http_status))
     if not isinstance(body, dict):
         raise MercadoPagoApiError(http_status, "corpo vazio ou inválido")
     if require_id and not body.get("id"):
@@ -58,11 +53,14 @@ def get_mp_config():
     env = eff.environment if eff.environment in ("sandbox", "production") else "sandbox"
     access_token = eff.access_token
     public_key = eff.public_key
-    if env == "production":
-        # Safety: this project stage must use sandbox only.
-        raise MercadoPagoConfigError("MP_ENVIRONMENT=production is not allowed in this project stage.")
     if not access_token or not public_key:
-        raise MercadoPagoConfigError("Mercado Pago sandbox credentials are not configured.")
+        raise MercadoPagoConfigError("O Mercado Pago ainda não está configurado.")
+    if env == "production":
+        # Credencial de teste em Produção geraria PIX que ninguém consegue pagar de verdade.
+        if access_token.startswith("TEST-") or public_key.startswith("TEST-"):
+            raise MercadoPagoConfigError("As credenciais do Mercado Pago são de teste, mas o ambiente é Produção.")
+        if not eff.webhook_secret:
+            raise MercadoPagoConfigError("O Mercado Pago em Produção exige a assinatura secreta do webhook.")
     return {"environment": env, "access_token": access_token, "public_key": public_key}
 
 
@@ -102,6 +100,27 @@ def get_payment(external_id: str) -> dict:
     return _unwrap(result, require_id=True)
 
 
+def cancel_payment(external_id: str) -> dict:
+    """Só é aceito para pending, in_process e authorized (senão o Mercado Pago devolve erro 2018)."""
+    sdk, _cfg = get_mp_client()
+    result = sdk.payment().update(external_id, {"status": "cancelled"}, _request_options(f"cancel-{external_id}"))
+    return _unwrap(result, require_id=True)
+
+
+def is_test_account() -> bool:
+    """A credencial em uso é de um usuário de teste? Na dúvida, False."""
+    sdk, _cfg = get_mp_client()
+    body = _unwrap(sdk.user().get(_request_options()), require_id=True)
+    return looks_like_test_user(body)
+
+
+def looks_like_test_user(account) -> bool:
+    if not isinstance(account, dict):
+        return False
+    tags = account.get("tags")
+    return bool((isinstance(tags, list) and "test_user" in tags) or str(account.get("email") or "").endswith("@testuser.com"))
+
+
 def map_mp_status(status: str) -> dict:
     s = (status or "").lower()
     if s == "approved":
@@ -134,7 +153,8 @@ def verify_webhook_signature(*, x_signature: str | None, x_request_id: str | Non
     v1 = parts.get("v1")
     if not ts or not v1 or not ts.isdigit() or not all(c in "0123456789abcdefABCDEF" for c in v1):
         return False
-    ts_ms = int(ts) * 1000
+    # O validador oficial documenta ts em milissegundos e o calcula em segundos: aceita os dois.
+    ts_ms = int(ts) if len(ts) >= 13 else int(ts) * 1000
     import time as _time
     now = now_ms if now_ms is not None else int(_time.time() * 1000)
     if abs(now - ts_ms) > tolerance_seconds * 1000:

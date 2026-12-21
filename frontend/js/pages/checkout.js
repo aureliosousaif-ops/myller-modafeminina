@@ -404,7 +404,6 @@ let currentOrder = null;
 let currentPayment = null;
 let pollTimer = null;
 let orderPollTimer = null;
-let brickRendered = false;
 
 function makeIdempotencyKey(prefix) {
   const c = globalThis.crypto;
@@ -412,20 +411,33 @@ function makeIdempotencyKey(prefix) {
   return `${prefix}-${rand}`;
 }
 
+const ORDER_STATUS_TEXT = {
+  AWAITING_SHIPPING: 'Aguardando frete',
+  PENDING: 'Aguardando pagamento',
+  PAID: 'Pago',
+  PAYMENT_REVIEW: 'Pagamento em conferência pela loja',
+  CANCELED: 'Cancelado',
+};
+
+function orderStatusLine(order) {
+  if (order.canPay && order.status === 'PENDING') return '<span style="color:#1f5f37;font-weight:600;">Frete definido. Pagamento liberado.</span>';
+  if (order.shippingCents != null) return '';
+  return '<span style="color:#7a5b00;font-weight:600;">Aguardando cotação de frete pelo administrador. O pagamento ficará disponível depois disso.</span>';
+}
+
 function showOrderStatus(order) {
   const panel = $('order-status-panel');
   const content = $('order-status-content');
   panel.style.display = 'block';
-  const canPay = !!order.canPay;
   content.innerHTML = `
     <p><strong>Código:</strong> ${esc(order.code || order.id)}</p>
-    <p><strong>Status do pedido:</strong> ${esc(order.status || '-')}</p>
-    <p><strong>Status do pagamento:</strong> ${esc(order.paymentStatus || '-')}</p>
+    <p><strong>Status do pedido:</strong> ${esc(ORDER_STATUS_TEXT[order.status] || order.status || '-')}</p>
+    <p><strong>Status do pagamento:</strong> ${esc(PAY_STATUS_TEXT[order.paymentStatus] || order.paymentStatus || '-')}</p>
     <p><strong>Subtotal:</strong> ${order.subtotalCents != null ? esc(money(order.subtotalCents)) : '-'}</p>
     ${order.discountCents ? `<p><strong>Desconto do cupom:</strong> −${esc(money(order.discountCents))}</p>` : ''}
     <p><strong>Frete:</strong> ${order.shippingCents != null ? esc(money(order.shippingCents)) : 'Aguardando cotação'}</p>
     <p><strong>Total:</strong> ${order.totalCents != null ? esc(money(order.totalCents)) : 'Aguardando cálculo'}</p>
-    <p>${canPay ? '<span style="color:#1f5f37;font-weight:600;">Frete definido. Pagamento liberado.</span>' : '<span style="color:#7a5b00;font-weight:600;">Aguardando cotação de frete pelo administrador. O pagamento ficará disponível depois disso.</span>'}</p>
+    <p>${orderStatusLine(order)}</p>
   `;
 }
 
@@ -443,7 +455,7 @@ async function pollOrderUntilPayable(orderId) {
     }
   };
   await tick();
-  orderPollTimer = setInterval(tick, 5000);
+  if (!currentOrder?.canPay) orderPollTimer = setInterval(tick, 5000);
 }
 
 async function createOrder() {
@@ -495,174 +507,203 @@ async function createOrder() {
 async function preparePayment() {
   if (!currentOrder) return;
   const { res, data } = await api(`/api/v1/checkout/orders/${encodeURIComponent(currentOrder.id)}/payment-options`);
-  if (!res.ok || !data?.success) {
-    // likely awaiting shipping
+  if (!res.ok || !data?.success) return; // provavelmente ainda sem frete definido
+  const pix = data.data.options.pix;
+  if (!pix?.available) {
+    showNotice(`Pagamento indisponível no momento. ${pix?.reason || ''}`, 'error');
     return;
   }
-  const options = data.data.options;
-  const pref = getFormData().paymentMethodPreference;
-  const chosen = pref === 'CARD' ? options.card : options.pix;
-  if (!chosen || !chosen.available) {
-    const other = null;
-    if (other && other.available) {
-      showNotice(`Método selecionado indisponível. Motivo: ${chosen?.reason || 'indisponível'}. Você pode criar um novo pedido com outro método.`, 'error');
-    } else {
-      showNotice(`Nenhum método disponível no momento. ${chosen?.reason || ''}`, 'error');
-    }
-    return;
-  }
-
   $('payment-panel').style.display = 'block';
-  const cardReason = '';
-  const note = '';
   const discountTxt = data.data.discountCents ? ` − cupom ${money(data.data.discountCents)}` : '';
-  $('payment-amount-label').textContent = `Total a pagar (${pref}): ${money(chosen.totalCents)} (subtotal ${money(chosen.subtotalCents)}${discountTxt} + frete ${money(data.data.shippingCents)}).${note}`;
-  await renderBrick(chosen.totalCents, { pix: !!options.pix?.available, card: false });
+  $('payment-amount-label').textContent = `Total a pagar: ${money(pix.totalCents)} (peças ${money(pix.subtotalCents)}${discountTxt} + frete ${money(data.data.shippingCents)}).`;
+  payProviders = data.data.providers || [];
+  renderProviders();
+  $('payment-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-async function renderBrick(amountCents, optionsAvailable) {
-  if (brickRendered) return;
-  const cfgRes = await api('/api/v1/checkout/config');
-  const cfg = cfgRes.data?.data;
-  if (!cfgRes.res.ok || !cfg?.publicKey || !cfg?.enabled) {
-    showNotice('Pagamento indisponível: configure as credenciais de Sandbox do Mercado Pago (MP_PUBLIC_KEY/MP_ACCESS_TOKEN/MP_ENVIRONMENT).', 'error');
+/* ---------- PIX: Mercado Pago ou Asaas ---------- */
+let payProviders = [];
+const payKeys = {}; // uma chave por tentativa; repetir o clique reaproveita a mesma
+
+const PAY_STATUS_TEXT = {
+  PENDING: 'Aguardando pagamento',
+  PAID: 'Pagamento confirmado',
+  FAILED: 'Pagamento recusado',
+  CANCELED: 'Cobrança cancelada',
+  EXPIRED: 'PIX expirado',
+  REFUNDED: 'Pagamento devolvido',
+};
+
+function selectedProvider() {
+  const id = document.querySelector('input[name="payProvider"]:checked')?.value;
+  return payProviders.find((p) => p.id === id) || null;
+}
+
+function renderProviders() {
+  const list = $('pay-providers');
+  const usable = payProviders.filter((p) => p.available);
+  if (!usable.length) {
+    list.innerHTML = '<p class="checkout-muted">O pagamento por PIX está indisponível no momento. Seu pedido foi salvo: fale com a loja para concluir.</p>';
+    $('pay-form').hidden = true;
     return;
   }
-  if (typeof window.MercadoPago === 'undefined') {
-    showNotice('SDK do Mercado Pago não carregou. Verifique sua conexão.', 'error');
+  const previous = selectedProvider()?.id || (usable.length === 1 ? usable[0].id : '');
+  list.innerHTML = payProviders.map((p) => `
+    <label class="pay-provider${p.available ? '' : ' is-off'}">
+      <input type="radio" name="payProvider" value="${esc(p.id)}" ${p.available ? '' : 'disabled'} ${p.id === previous ? 'checked' : ''} />
+      <span class="pay-provider__text">
+        <strong>PIX — ${esc(p.name)}</strong>
+        <span>${p.available ? `Cobrança processada pelo ${esc(p.name)}` : 'Indisponível no momento'}</span>
+        ${p.environment === 'sandbox' ? '<span class="pay-provider__test">Ambiente de teste: não pague de verdade</span>' : ''}
+      </span>
+    </label>`).join('');
+  $('pay-form').hidden = false;
+  updatePayButton();
+}
+
+function updatePayButton() {
+  const p = selectedProvider();
+  const btn = $('pay-btn');
+  const open = currentPayment?.status === 'PENDING';
+  const same = open && currentPayment.provider === p?.id;
+  btn.disabled = !p || same;
+  if (!p) btn.textContent = 'Escolha uma opção de PIX';
+  else if (same) btn.textContent = `PIX gerado pelo ${p.name}`;
+  else btn.textContent = open ? `Trocar para ${p.name}` : `Gerar PIX pelo ${p.name}`;
+}
+
+async function generatePix() {
+  const provider = selectedProvider();
+  if (!provider || !currentOrder) return;
+  const documentInput = $('pay-document');
+  const doc = documentInput.value.trim();
+  if (doc.replace(/[^0-9A-Za-z]/g, '').length < 11) {
+    showPayError('Informe o CPF ou CNPJ de quem vai pagar.');
+    documentInput.focus();
     return;
   }
-
-  const mp = new window.MercadoPago(cfg.publicKey, { locale: 'pt-BR' });
-  const bricksBuilder = mp.bricks();
-  const amount = Number((amountCents / 100).toFixed(2));
-
-  const paymentMethods = { maxInstallments: 12 };
-  if (optionsAvailable?.pix) paymentMethods.bankTransfer = 'all';
-  // Cartão desabilitado para novas compras (histórico preservado)
-  if (!optionsAvailable?.pix) { paymentMethods.bankTransfer = 'all'; }
-  const settings = {
-    initialization: {
-      amount,
-      payer: { email: getFormData().customer.email },
-    },
-    customization: {
-      visual: { style: { theme: 'default' } },
-      paymentMethods,
-    },
-    callbacks: {
-      onReady: () => {},
-      onSubmit: async ({ selectedPaymentMethod, formData }) => {
-        try {
-          const method = 'PIX';
-          // Enforce method matches order pricing method
-          if (currentOrder && currentOrder.paymentMethod && method !== currentOrder.paymentMethod) {
-            showNotice(`Este pedido foi criado para ${currentOrder.paymentMethod}. Gere um novo pedido para pagar com ${method}.`, 'error');
-            return;
-          }
-          const idempotencyKey = makeIdempotencyKey('pay');
-          // idempotency key kept per attempt; retries should reuse the same key.
-          const body = {
-            method,
-            idempotencyKey,
-            payerEmail: formData?.payer?.email || getFormData().customer.email,
-            token: formData?.token,
-            paymentMethodId: formData?.payment_method_id,
-            installments: formData?.installments,
-            issuerId: formData?.issuer_id,
-            payerIdentification: formData?.payer?.identification,
-          };
-          const { res, data } = await api(`/api/v1/checkout/orders/${encodeURIComponent(currentOrder.id)}/payments`, {
-            method: 'POST',
-            body: JSON.stringify(body),
-          });
-          if (!res.ok || !data?.success) {
-            showNotice((data && data.error && data.error.message) || 'Não foi possível criar o pagamento.', 'error');
-            return;
-          }
-          currentPayment = data.data.payment;
-          handlePaymentCreated(currentPayment, method);
-        } catch {
-          showNotice('Erro ao processar pagamento. Verifique o status antes de tentar novamente.', 'error');
-        }
-      },
-      onError: () => {
-        showNotice('Erro no componente de pagamento. Tente novamente.', 'error');
-      },
-    },
-  };
-
-  await bricksBuilder.create('payment', 'paymentBrick_container', settings);
-  brickRendered = true;
-}
-
-function handlePaymentCreated(payment, method) {
-  if (method === 'PIX') {
-    showPixResult(payment);
-  } else {
-    $('pix-result').style.display = 'none';
-    showNotice(`Pagamento enviado. Status atual: ${payment.status}. A confirmação final será atualizada pelo servidor.`, payment.status === 'PAID' ? 'success' : '');
+  const switching = currentPayment?.status === 'PENDING' && currentPayment.provider !== provider.id;
+  if (switching && !globalThis.confirm(`O PIX do ${currentPayment.providerName} será cancelado e um novo será gerado pelo ${provider.name}. Se você já pagou o PIX anterior, não troque. Continuar?`)) return;
+  showPayError('');
+  const btn = $('pay-btn');
+  btn.disabled = true;
+  btn.textContent = 'Gerando PIX…';
+  payKeys[provider.id] ||= makeIdempotencyKey('pay');
+  let result;
+  try {
+    result = await api(`/api/v1/checkout/orders/${encodeURIComponent(currentOrder.id)}/payments`, {
+      method: 'POST',
+      body: JSON.stringify({ method: 'PIX', provider: provider.id, idempotencyKey: payKeys[provider.id], payerDocument: doc, switchProvider: switching }),
+    });
+  } catch {
+    updatePayButton();
+    showPayError('Sem conexão com a loja. Tente de novo: nenhuma cobrança será repetida.');
+    return;
   }
-  startPaymentPolling(payment.id);
-}
-
-function showPixResult(payment) {
-  const wrap = $('pix-result');
-  wrap.style.display = 'block';
-  const qrWrap = $('pix-qr-wrap');
-  qrWrap.innerHTML = '';
-  if (payment.qrCodeBase64) {
-    const img = document.createElement('img');
-    img.alt = 'QR Code Pix';
-    img.src = `data:image/png;base64,${payment.qrCodeBase64}`;
-    qrWrap.appendChild(img);
-  } else {
-    qrWrap.innerHTML = '<p class="checkout-muted">QR Code não disponível. Use o copia e cola.</p>';
+  const { res, data } = result;
+  if (res.status === 401) { goToLogin(); return; }
+  if (!res.ok || !data?.success) {
+    const code = data?.error?.code;
+    if (['PAYMENT_PROVIDER_REJECTED', 'PAYMENT_CLOSED', 'PAYMENT_PROVIDER_UNAVAILABLE'].includes(code)) delete payKeys[provider.id];
+    if (code === 'ALREADY_PAID') { delete payKeys[provider.id]; await pollOrderUntilPaid(data?.data?.paymentId); return; }
+    if (code === 'ACTIVE_PAYMENT') currentPayment = { status: 'PENDING', provider: data.data.activeProvider, providerName: payProviders.find((p) => p.id === data.data.activeProvider)?.name || '' };
+    updatePayButton();
+    showPayError(data?.error?.message || 'Não foi possível gerar o PIX.');
+    return;
   }
-  $('pix-copy').value = payment.qrCode || '';
-  updatePixTimer(payment.expiresAt);
-  $('pix-status').textContent = `Status: ${payment.status}`;
+  showPayment(data.data.payment);
+  $('pix-result').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  startPaymentPolling(data.data.payment.id);
 }
 
+async function pollOrderUntilPaid(paymentId) {
+  if (paymentId || currentPayment?.id) { await startPaymentPolling(paymentId || currentPayment.id); return; }
+  showNotice('Este pedido já foi pago. Acompanhe em Minha conta › Pedidos.', 'success');
+}
+
+function showPayError(message) {
+  $('pay-error').textContent = message;
+}
+
+function showPayment(payment) {
+  const before = currentPayment?.status;
+  currentPayment = payment;
+  const open = payment.status === 'PENDING';
+  $('pix-result').style.display = 'block';
+  $('pix-provider').textContent = `Processado por ${payment.providerName}${payment.environment === 'sandbox' ? ' (ambiente de teste)' : ''}`;
+  $('pix-code').hidden = !open;
+  $('pix-status').textContent = PAY_STATUS_TEXT[payment.status] || payment.status;
+  $('pix-status').dataset.status = payment.status;
+  if (open) {
+    const wrap = $('pix-qr-wrap');
+    if (payment.qrCodeBase64) {
+      const img = document.createElement('img');
+      img.alt = `QR Code do PIX, ${payment.providerName}`;
+      img.src = `data:image/png;base64,${payment.qrCodeBase64}`;
+      wrap.replaceChildren(img);
+    } else {
+      wrap.innerHTML = '<p class="checkout-muted">QR Code indisponível. Use o copia e cola.</p>';
+    }
+    $('pix-copy').value = payment.qrCode || '';
+  }
+  updatePixTimer(open ? payment.expiresAt : null);
+  $('pay-form').hidden = payment.status === 'PAID';
+  document.querySelector('.pay-choice').hidden = payment.status === 'PAID';
+  if (!open) delete payKeys[payment.provider];
+  updatePayButton();
+  if (before === payment.status) return;
+  if (!open) refreshOrder();
+  if (payment.status === 'PAID') {
+    showNotice('Pagamento confirmado. Seu pedido foi aprovado.', 'success');
+    // O carrinho só é limpo depois da confirmação do servidor.
+    clearCart();
+    globalThis.sessionStorage.removeItem('myller_checkout_order_idem');
+  } else if (!open) {
+    showNotice(`${PAY_STATUS_TEXT[payment.status] || 'Pagamento não concluído'}. Você pode gerar um novo PIX.`, 'error');
+  }
+}
+
+async function refreshOrder() {
+  const { res, data } = await api(`/api/v1/checkout/orders/${encodeURIComponent(currentOrder.id)}`);
+  if (!res.ok || !data?.success) return;
+  currentOrder = data.data.order;
+  showOrderStatus(currentOrder);
+}
+
+let pixTimer = null;
 function updatePixTimer(expiresAt) {
+  clearInterval(pixTimer);
   const el = $('pix-timer');
-  if (!expiresAt) { el.textContent = ''; return; }
+  el.textContent = '';
+  if (!expiresAt) return;
   const end = new Date(expiresAt).getTime();
   const tick = () => {
-    const ms = end - Date.now();
-    if (ms <= 0) { el.textContent = 'Reserva interna expirada (10 minutos). Se o Pix ainda for pago, o pedido poderá ir para revisão.'; return; }
-    const s = Math.floor(ms / 1000);
-    const mm = String(Math.floor(s / 60)).padStart(2,'0');
-    const ss = String(s % 60).padStart(2,'0');
-    el.textContent = `Reserva interna expira em ${mm}:${ss}`;
+    const s = Math.floor((end - Date.now()) / 1000);
+    if (s <= 0) {
+      clearInterval(pixTimer);
+      el.textContent = 'O prazo deste PIX acabou. Não pague este código: gere um novo.';
+      return;
+    }
+    el.textContent = `Pague em até ${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
   };
   tick();
-  setInterval(tick, 1000);
+  pixTimer = setInterval(tick, 1000);
 }
 
 async function startPaymentPolling(paymentId) {
-  if (pollTimer) clearInterval(pollTimer);
+  clearInterval(pollTimer);
   const tick = async () => {
-    const { res, data } = await api(`/api/v1/checkout/payments/${encodeURIComponent(paymentId)}/status`);
-    if (!res.ok || !data?.success) return;
-    const p = data.data.payment;
-    currentPayment = p;
-    const statusEl = $('pix-status');
-    if (statusEl) statusEl.textContent = `Status: ${p.status}`;
-    if (p.status === 'PAID') {
-      clearInterval(pollTimer); pollTimer = null;
-      showNotice('Pagamento confirmado pelo servidor. Pedido aprovado.', 'success');
-      // Clear cart only after backend-confirmed paid status.
-      clearCart();
-      globalThis.sessionStorage.removeItem('myller_checkout_order_idem');
-    }
-    if (['FAILED','CANCELED','EXPIRED','REFUNDED'].includes(p.status)) {
-      clearInterval(pollTimer); pollTimer = null;
-      showNotice(`Pagamento não concluído (${p.status}). Seu carrinho foi mantido.`, 'error');
-    }
+    let result;
+    try {
+      result = await api(`/api/v1/checkout/payments/${encodeURIComponent(paymentId)}/status`);
+    } catch { return; } // sem conexão: tenta de novo no próximo ciclo
+    const p = result.data?.data?.payment;
+    if (!result.res.ok || !p || (currentPayment?.id && currentPayment.id !== paymentId)) return;
+    if (p.status !== 'PENDING') clearInterval(pollTimer);
+    if (currentPayment?.id !== p.id || currentPayment.status !== p.status) showPayment(p);
   };
-  await tick();
   pollTimer = setInterval(tick, 5000);
+  await tick();
 }
 
 function setupCopy() {
@@ -693,10 +734,14 @@ async function init() {
     .then(({ products }) => { catalogById = new Map(products.map((p) => [p.id, p])); renderCart(); })
     .catch(() => { /* sem catálogo: mantém o código do produto; o servidor valida o pedido */ });
   setupCopy();
+  $('pay-providers').addEventListener('change', () => { showPayError(''); updatePayButton(); });
+  $('pay-form').addEventListener('submit', (e) => { e.preventDefault(); generatePix(); });
   $('checkout-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     await createOrder();
   });
+  // Só libera o envio com o script pronto: sem ele, o formulário nativo poria os dados na URL.
+  $('create-order-btn').disabled = false;
 }
 
 init();

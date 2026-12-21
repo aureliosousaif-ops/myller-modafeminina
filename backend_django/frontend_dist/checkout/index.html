@@ -9,13 +9,12 @@
     <link rel="icon" href="/assets/brand/myller-favicon-192.png" sizes="192x192" type="image/png" />
     <link rel="stylesheet" href="/css/fonts.css?v=2751d41a7e" />
     <link rel="stylesheet" href="/css/main.css?v=aab4ee8dd7" />
-    <link rel="stylesheet" href="/css/checkout.css?v=520ca0c9c6" />
-    <script src="https://sdk.mercadopago.com/js/v2"></script>
+    <link rel="stylesheet" href="/css/checkout.css?v=9419ec296b" />
   </head>
   <body class="checkout-page">
     <header class="checkout-header">
       <a class="checkout-brand" href="/" aria-label="MYLLER, voltar para a loja"></a>
-      <p class="checkout-badge">Checkout seguro • Sandbox</p>
+      <p class="checkout-badge">Checkout seguro</p>
     </header>
 
     <main class="checkout-main">
@@ -111,7 +110,7 @@
             </div>
             <p class="checkout-coupon__status" id="coupon-status" role="status" aria-live="polite"></p>
 
-            <button type="submit" class="btn btn--primary checkout-submit" id="create-order-btn">Continuar para pagamento</button>
+            <button type="submit" class="btn btn--primary checkout-submit" id="create-order-btn" disabled>Continuar para pagamento</button>
           </form>
 
           <div id="order-status-panel" class="order-status-panel" style="display:none;">
@@ -122,17 +121,29 @@
           <div id="payment-panel" class="payment-panel" style="display:none;">
             <h2 class="checkout-section-title">8. Pagamento</h2>
             <p class="checkout-muted" id="payment-amount-label"></p>
-            <div id="paymentBrick_container"></div>
+            <fieldset class="pay-choice">
+              <legend>Como você quer pagar?</legend>
+              <div id="pay-providers" class="pay-providers"></div>
+            </fieldset>
+            <form id="pay-form" class="pay-form" hidden>
+              <label for="pay-document">CPF ou CNPJ de quem vai pagar</label>
+              <input id="pay-document" autocomplete="off" maxlength="18" placeholder="000.000.000-00" aria-describedby="pay-document-help" required />
+              <p class="checkout-muted" id="pay-document-help">Exigido para gerar o PIX. Vai direto para a instituição escolhida; a MYLLER não guarda.</p>
+              <button type="submit" class="btn btn--primary" id="pay-btn" disabled>Escolha uma opção de PIX</button>
+              <p class="pay-error" id="pay-error" role="alert"></p>
+            </form>
             <div id="pix-result" style="display:none;" class="pix-result">
-              <h3>Pix gerado</h3>
-              <p class="checkout-muted">A reserva interna de disponibilidade dura <strong>10 minutos</strong>. Se o Pix for pago após esse prazo, o pedido poderá ir para revisão manual.</p>
-              <div id="pix-qr-wrap" class="pix-qr-wrap"></div>
-              <label>Copia e cola
-                <textarea id="pix-copy" readonly rows="4"></textarea>
-              </label>
-              <button type="button" class="btn btn--ghost" id="copy-pix-btn">Copiar código Pix</button>
+              <p class="pix-provider" id="pix-provider"></p>
+              <p id="pix-status" class="checkout-status" role="status" aria-live="polite"></p>
+              <div id="pix-code">
+                <div id="pix-qr-wrap" class="pix-qr-wrap"></div>
+                <label>Copia e cola
+                  <textarea id="pix-copy" readonly rows="4"></textarea>
+                </label>
+                <button type="button" class="btn btn--ghost" id="copy-pix-btn">Copiar código PIX</button>
+                <p class="checkout-muted">A confirmação é automática: esta página atualiza sozinha depois do pagamento.</p>
+              </div>
               <p id="pix-timer" class="checkout-timer"></p>
-              <p id="pix-status" class="checkout-status"></p>
             </div>
           </div>
         </section>
@@ -144,7 +155,7 @@
             <p><strong>Importante</strong></p>
             <ul>
               <li>O carrinho não reserva estoque.</li>
-              <li>A reserva começa quando o pagamento é gerado (10 minutos).</li>
+              <li>A reserva das peças começa quando o PIX é gerado e vale 30 minutos, o mesmo prazo do PIX.</li>
               <li>O frete é calculado pelo CEP com as transportadoras disponíveis para o seu endereço. Se não houver cotação automática, a loja informa o valor antes do pagamento.</li>
               <li>Não feche esta página após gerar o Pix; você pode acompanhar o status aqui.</li>
             </ul>
@@ -154,6 +165,6 @@
       </div>
     </main>
 
-    <script type="module" src="/js/pages/checkout.js?v=0ace12bd22"></script>
+    <script type="module" src="/js/pages/checkout.js?v=73119db860"></script>
   </body>
 </html>

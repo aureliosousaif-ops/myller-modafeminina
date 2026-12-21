@@ -81,7 +81,7 @@ class ProviderRejectionViewTests(PaymentsBase):
         )
 
     def test_definitive_rejection_fails_payment_and_releases_stock(self):
-        with patch("apps.payments.views.mp_create_payment", side_effect=MercadoPagoApiError(400, "bad", definitive=True)):
+        with patch("apps.payments.gateways.mp_create_payment", side_effect=MercadoPagoApiError(400, "bad", definitive=True)):
             res = self._pay("idem-rejeitado-1")
         self.assertEqual(res.status_code, 502)
         self.assertEqual(res.json()["error"]["code"], "PAYMENT_PROVIDER_REJECTED")
@@ -95,12 +95,12 @@ class ProviderRejectionViewTests(PaymentsBase):
 
         # Uma nova tentativa (nova chave) consegue gerar o PIX.
         ok = {"id": 999, "status": "pending", "point_of_interaction": {"transaction_data": {"qr_code": "000201"}}}
-        with patch("apps.payments.views.mp_create_payment", return_value=ok):
+        with patch("apps.payments.gateways.mp_create_payment", return_value=ok):
             res2 = self._pay("idem-rejeitado-2")
         self.assertEqual(res2.status_code, 201)
 
     def test_uncertain_failure_keeps_reservation_for_same_key_retry(self):
-        with patch("apps.payments.views.mp_create_payment", side_effect=MercadoPagoApiError(503, "down")):
+        with patch("apps.payments.gateways.mp_create_payment", side_effect=MercadoPagoApiError(503, "down")):
             res = self._pay("idem-incerto-1")
         self.assertEqual(res.status_code, 502)
         self.assertEqual(res.json()["error"]["code"], "PAYMENT_PROVIDER_ERROR")
@@ -110,7 +110,7 @@ class ProviderRejectionViewTests(PaymentsBase):
         self.assertEqual(self.inv.quantity_reserved, 1)
 
         ok = {"id": 1001, "status": "pending", "point_of_interaction": {"transaction_data": {"qr_code": "000201"}}}
-        with patch("apps.payments.views.mp_create_payment", return_value=ok):
+        with patch("apps.payments.gateways.mp_create_payment", return_value=ok):
             res2 = self._pay("idem-incerto-1")
         self.assertEqual(res2.status_code, 201)
         self.inv.refresh_from_db()

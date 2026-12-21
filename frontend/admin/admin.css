@@ -1461,7 +1461,7 @@ dialog::backdrop {
   gap: 4px;
   border-bottom: 1px solid var(--line);
   padding: 0 20px;
-  overflow-x: auto;
+  overflow: auto hidden;
 }
 .tabs button {
   border: 0;

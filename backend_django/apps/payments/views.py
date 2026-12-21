@@ -1,33 +1,49 @@
-import json
-import os
 import hmac
-from apps.core.pagination import parse_page
+import os
+import uuid
 from datetime import timedelta
 
-from django.utils import timezone
 from django.db import IntegrityError, transaction
-from django.db.models import Q, F
+from django.db.models import F, Q
+from django.utils import timezone
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from apps.accounts.authentication import AdminSessionAuthentication
 from apps.accounts.permissions import IsAdminAuthenticated
+from apps.core.pagination import parse_page
 from apps.core.security import is_trusted_origin
-from apps.orders.models import Order
+from apps.customers.auth import CustomerSessionAuthentication
 from apps.inventory.models import Inventory, InventoryMovement
+from apps.orders.models import Order
+
+from . import flow
+from . import provider_settings as ps
+from .documents import document_type
+from .errors import ProviderApiError, ProviderConfigError
+from .flow import expire_payment_by_id
+from .gateways import DEFAULT as DEFAULT_PROVIDER
+from .gateways import GATEWAYS, Payer, get_gateway
+from .mercadopago import verify_webhook_signature
 from .models import Payment
-from .mercadopago import (
-    create_payment as mp_create_payment,
-    get_payment as mp_get_payment,
-    map_mp_status,
-    is_final_failure,
-    verify_webhook_signature,
-    MercadoPagoConfigError,
-    MercadoPagoApiError,
+from .stock import (  # noqa: F401 (reexportados: outros módulos importam daqui)
+    StockConsumptionError,
+    consume_reservation,
+    release_reservation,
 )
 
-RESERVATION_MINUTES = 10
+# Mesmo prazo para a reserva do estoque e para o PIX (mínimo aceito pelo Mercado Pago).
+RESERVATION_MINUTES = 30
+MAX_PAYMENTS_PER_ORDER = 10
+PAYABLE_ORDER_STATUS = ("PENDING", "CONFIRMED")
+
+
+def _error(code, message, status, **data):
+    body = {"success": False, "error": {"code": code, "message": message}}
+    if data:
+        body["data"] = data
+    return Response(body, status=status)
 
 
 def _deny(request):
@@ -53,21 +69,48 @@ def _mask_external(v):
     return f"{s[:4]}...{s[-4:]}" if len(s) > 8 else "****"
 
 
+def order_for_customer(request, order_id, *related):
+    """Pedido da cliente logada. Pedido de outra conta responde como inexistente.
+
+    Pedidos sem conta (antigos) seguem acessíveis só por quem tem o id (UUID).
+    """
+    try:
+        uuid.UUID(str(order_id))
+    except ValueError:
+        return None
+    order = Order.objects.prefetch_related(*related).filter(id=order_id).first()
+    if order and order.customer_id:
+        customer = getattr(getattr(request, "user", None), "customer", None)
+        if not customer or customer.id != order.customer_id:
+            return None
+    return order
+
+
+def _provider_info(p):
+    gw = get_gateway(p.provider)
+    md = p.metadata if isinstance(p.metadata, dict) else {}
+    return gw, md, (md.get(gw.meta_key) if gw else None) or {}
+
+
 def _public_payment(p):
-    md = p.metadata or {}
-    mp = md.get('mp') if isinstance(md, dict) else {}
+    gw, md, info = _provider_info(p)
+    open_ = p.status == "PENDING"
     return {
         "id": str(p.id),
         "orderId": str(p.order_id),
-        "orderCode": getattr(getattr(p, 'order', None), 'code', None),
+        "orderCode": p.order.code,
+        "provider": p.provider,
+        "providerName": gw.name if gw else p.provider,
+        "environment": md.get("environment"),
         "status": p.status,
         "amountCents": p.amount_cents,
         "expiresAt": p.expires_at.isoformat() if p.expires_at else None,
         "paidAt": p.paid_at.isoformat() if p.paid_at else None,
-        "qrCode": (mp or {}).get('qrCode'),
-        "qrCodeBase64": (mp or {}).get('qrCodeBase64'),
-        "ticketUrl": (mp or {}).get('ticketUrl'),
-        "reservationMinutes": (md.get('reservationMinutes') if isinstance(md, dict) else None) or RESERVATION_MINUTES,
+        # Encerrada a cobrança, o código some da tela para ninguém pagar um PIX vencido.
+        "qrCode": info.get("qrCode") if open_ else None,
+        "qrCodeBase64": info.get("qrCodeBase64") if open_ else None,
+        "ticketUrl": info.get("ticketUrl") if open_ else None,
+        "reservationMinutes": md.get("reservationMinutes") or RESERVATION_MINUTES,
     }
 
 
@@ -84,131 +127,6 @@ def _recalculate_amount(order, method):
     return subtotal - int(order.discount_cents or 0) + int(order.shipping_cents or 0), None
 
 
-def release_reservation(order_id, payment_id, movement_key_prefix):
-    """Idempotent reservation release. Mirrors Express intent (simplified but safe)."""
-    items = list(Order.objects.get(id=order_id).items.all().values('variant_id', 'quantity'))
-    normalized = sorted([
-        {"variant_id": str(i['variant_id']), "quantity": int(i['quantity'])}
-        for i in items if i.get('variant_id')
-    ], key=lambda x: x['variant_id'])
-
-    with transaction.atomic():
-        Payment.objects.select_for_update().filter(id=payment_id).first()
-        for item in normalized:
-            Inventory.objects.select_for_update().filter(variant_id=item['variant_id']).first()
-
-        already = 0
-        for item in normalized:
-            idem_key = f"{movement_key_prefix}:{item['variant_id']}"
-            existing = InventoryMovement.objects.filter(payment_id=payment_id, variant_id=item['variant_id'], type='RELEASE').first()
-            if existing:
-                same = (
-                    existing.idempotency_key == idem_key and
-                    int(existing.quantity) == item['quantity'] and
-                    str(existing.order_id) == str(order_id)
-                )
-                if not same:
-                    raise RuntimeError('RELEASE_ALREADY_EXISTS')
-                already += 1
-                continue
-            inv = Inventory.objects.select_for_update().filter(variant_id=item['variant_id']).first()
-            if not inv or inv.quantity_reserved < item['quantity']:
-                raise RuntimeError('RESERVATION_RELEASE_INCONSISTENCY')
-            InventoryMovement.objects.create(
-                variant_id=item['variant_id'], order_id=order_id, payment_id=payment_id,
-                type='RELEASE', quantity=item['quantity'], reason='Reservation released',
-                created_by_admin_user=None, idempotency_key=idem_key, created_at=timezone.now(),
-            )
-            inv.quantity_reserved = inv.quantity_reserved - item['quantity']
-            inv.updated_at = timezone.now()
-            inv.save(update_fields=['quantity_reserved', 'updated_at'])
-        return {"released": not (len(normalized) > 0 and already == len(normalized)), "alreadyReleased": (len(normalized) > 0 and already == len(normalized))}
-
-
-class StockConsumptionError(RuntimeError):
-    pass
-
-
-def _order_quantities_by_variant(order_id):
-    totals = {}
-    for item in Order.objects.get(id=order_id).items.all().values('variant_id', 'quantity'):
-        if item.get('variant_id'):
-            key = str(item['variant_id'])
-            totals[key] = totals.get(key, 0) + int(item['quantity'])
-    return dict(sorted(totals.items()))
-
-
-def consume_reservation(order_id, payment_id, reason='Venda confirmada: PIX aprovado'):
-    """Baixa definitiva do estoque de um pagamento aprovado (idempotente).
-
-    A reserva feita na criação do PIX vira saída: quantity_on_hand e quantity_reserved
-    diminuem juntos e fica registrada uma movimentação OUT por tamanho, com chave
-    "sale:<pagamento>:<variação>". Chamar de novo para o mesmo pagamento não baixa duas
-    vezes. Se a reserva já tinha sido liberada (ex.: PIX expirado), nada é baixado:
-    o pedido vai para revisão manual por outro caminho.
-    """
-    quantities = _order_quantities_by_variant(order_id)
-    consumed, skipped = 0, 0
-    with transaction.atomic():
-        Payment.objects.select_for_update().filter(id=payment_id).first()
-        for variant_id, qty in quantities.items():
-            key = f"sale:{payment_id}:{variant_id}"
-            if InventoryMovement.objects.filter(idempotency_key=key).exists():
-                skipped += 1
-                continue
-            if InventoryMovement.objects.filter(payment_id=payment_id, variant_id=variant_id, type='RELEASE').exists():
-                raise StockConsumptionError('RESERVATION_ALREADY_RELEASED')
-            inv = Inventory.objects.select_for_update().filter(variant_id=variant_id).first()
-            if not inv or inv.quantity_reserved < qty or inv.quantity_on_hand < qty:
-                raise StockConsumptionError('RESERVATION_CONSUME_INCONSISTENCY')
-            now = timezone.now()
-            InventoryMovement.objects.create(
-                variant_id=variant_id, order_id=order_id, payment_id=payment_id, type='OUT', quantity=qty,
-                reason=reason, created_by_admin_user=None, idempotency_key=key, created_at=now,
-            )
-            inv.quantity_on_hand -= qty
-            inv.quantity_reserved -= qty
-            inv.updated_at = now
-            inv.save(update_fields=['quantity_on_hand', 'quantity_reserved', 'updated_at'])
-            consumed += 1
-    return {"consumed": consumed, "alreadyConsumed": skipped}
-
-
-def stock_was_consumed(payment_id):
-    return InventoryMovement.objects.filter(payment_id=payment_id, type='OUT', idempotency_key__startswith=f"sale:{payment_id}:").exists()
-
-
-def _consume_or_flag(order_id, payment_id):
-    """Baixa o estoque; se não for possível, marca o pedido para revisão sem perder o pagamento."""
-    try:
-        consume_reservation(order_id, payment_id)
-        return True
-    except StockConsumptionError as exc:
-        Order.objects.filter(id=order_id).update(
-            status='PAYMENT_REVIEW',
-            admin_note=f'Pagamento aprovado, mas a baixa automática do estoque falhou ({exc}). Conferir o estoque.',
-            updated_at=timezone.now(),
-        )
-        return False
-
-
-def expire_payment_by_id(payment_id):
-    now = timezone.now()
-    with transaction.atomic():
-        p = Payment.objects.select_for_update().filter(id=payment_id).first()
-        if not p or p.status != 'PENDING':
-            return False
-        if p.expires_at >= now:
-            return False
-        p.status = 'EXPIRED'
-        p.updated_at = now
-        p.save(update_fields=['status', 'updated_at'])
-    # release outside nested atomic confusion? keep simple: release then update order
-    release_reservation(p.order_id, p.id, f"release:{p.id}:expired")
-    Order.objects.filter(id=p.order_id).exclude(payment_status='PAID').update(payment_status='EXPIRED', updated_at=timezone.now())
-    return True
-
-
 @api_view(["GET"])
 @authentication_classes([AdminSessionAuthentication])
 @permission_classes([IsAdminAuthenticated])
@@ -218,11 +136,17 @@ def admin_payments(request):
     qs = Payment.objects.select_related('order__customer').all().order_by('-created_at')
     status = request.query_params.get('status')
     method = request.query_params.get('method')
+    provider = request.query_params.get('provider')
     q = (request.query_params.get('q') or '').strip()
     if status:
         qs = qs.filter(status=status)
     if method:
         qs = qs.filter(method=method)
+    if provider:
+        qs = qs.filter(provider=provider)
+    if request.query_params.get('attention') == '1':
+        qs = qs.filter(Q(metadata__providerCreateState__in=['uncertain', 'rejected']) | Q(metadata__closeState='uncertain')
+                       | Q(metadata__review__isnull=False) | Q(metadata__lateApproval=True) | Q(metadata__hold=True))
     if q:
         qs = qs.filter(Q(external_id__icontains=q) | Q(order__code__icontains=q))
     page, page_size = parse_page(request, default_size=20, max_size=100)
@@ -252,9 +176,15 @@ def admin_payment_detail(request, payment_id):
     p = Payment.objects.select_related('order__customer').filter(id=payment_id).first()
     if not p:
         return Response({"success": False, "error": {"code": "NOT_FOUND", "message": "Payment not found."}}, status=404)
-    md = p.metadata or {}
-    mp = md.get('mp') if isinstance(md, dict) else {}
-    safe = {"mpStatus": (mp or {}).get('status') or md.get('mpStatus'), "mpStatusDetail": (mp or {}).get('statusDetail'), "providerCreateState": md.get('providerCreateState'), "review": md.get('review'), "lateApproval": md.get('lateApproval'), "reservationMinutes": md.get('reservationMinutes')}
+    gw, md, info = _provider_info(p)
+    safe = {
+        "providerStatus": info.get('status') or md.get('providerStatus') or md.get('mpStatus'), "providerStatusDetail": info.get('statusDetail'),
+        "environment": md.get('environment'), "providerCreateState": md.get('providerCreateState'), "providerCreateError": md.get('providerCreateError'),
+        "closeState": md.get('closeState'), "hold": bool(md.get('hold')), "review": md.get('review'), "lateApproval": md.get('lateApproval'),
+        "reservationMinutes": md.get('reservationMinutes'),
+    }
+    events = [{"type": e.event_type, "source": e.source, "result": e.result, "detail": e.detail, "attempts": e.attempts, "createdAt": e.created_at.isoformat()}
+              for e in p.events.order_by('-created_at')[:30]]
     return Response({"success": True, "data": {"payment": {
         "id": str(p.id), "orderId": str(p.order_id), "provider": p.provider, "method": p.method, "status": p.status,
         "amountCents": p.amount_cents, "externalIdMasked": _mask_external(p.external_id),
@@ -265,336 +195,375 @@ def admin_payment_detail(request, payment_id):
         "updatedAt": p.updated_at.isoformat() if p.updated_at else None,
         "order": {"id": str(p.order.id), "code": p.order.code, "status": p.order.status, "paymentStatus": p.order.payment_status, "totalCents": p.order.total_cents,
                   "customer": {"fullName": p.order.customer.full_name, "email": p.order.customer.email, "phone": p.order.customer.phone} if p.order.customer_id else None},
-        "metadata": safe,
+        "providerName": gw.name if gw else p.provider, "externalId": p.external_id, "events": events, "metadata": safe,
     }}})
 
 
 @api_view(["POST"])
-@authentication_classes([])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_payment_sync(request, payment_id):
+    """Consulta o provedor agora e aplica o que ele responder. Não existe confirmação manual."""
+    denied = _deny(request)
+    if denied:
+        return denied
+    if not _perm(request, "orders:update"):
+        return _forbidden("orders:update")
+    p = Payment.objects.filter(id=payment_id).first()
+    if not p:
+        return _error("NOT_FOUND", "Pagamento não encontrado.", 404)
+    try:
+        outcome = flow.sync_payment(p, force=True)
+    except (ProviderApiError, ProviderConfigError) as exc:
+        flow.log_event(p, "consulta", "falha", flow.error_text(exc), source="consulta")
+        return _error("PAYMENT_PROVIDER_ERROR", f"Não foi possível consultar o provedor: {flow.error_text(exc)}.", 502)
+    if outcome is None:
+        return _error("SYNC_UNAVAILABLE", "Esta cobrança não pode ser consultada: não tem ID no provedor ou é de outro ambiente.", 409)
+    p.refresh_from_db()
+    return Response({"success": True, "data": {"status": p.status, "result": flow.describe(outcome)}})
+
+
+# ------------------------------------------------------------------ checkout
+
+def _payer(order, data):
+    customer = order.customer
+    name = ((customer.full_name if customer else "") or order.shipping_recipient_name or "").strip()
+    email = ((customer.email if customer else "") or str(data.get("payerEmail") or "")).strip()
+    return Payer(name=name, email=email, document=str(data.get("payerDocument") or ""))
+
+
+def _reserve(order, provider, idempotency_key, amount_cents, environment):
+    """Reserva o estoque e grava a tentativa. Chamar dentro de uma transação, com o pedido bloqueado."""
+    now = timezone.now()
+    for it in order.items.all():
+        if not it.variant_id:
+            return None, _error("INVALID_VARIANT", "Missing variant.", 400)
+        updated = Inventory.objects.filter(
+            variant_id=it.variant_id, quantity_on_hand__gte=F("quantity_reserved") + it.quantity,
+        ).update(quantity_reserved=F("quantity_reserved") + it.quantity, updated_at=now)
+        if updated != 1:
+            return None, _error("OUT_OF_STOCK", "Uma das peças acabou de esgotar.", 409)
+        InventoryMovement.objects.create(
+            variant_id=it.variant_id, order=order, payment=None, type="RESERVE", quantity=it.quantity,
+            reason="Payment attempt reservation", created_by_admin_user=None,
+            idempotency_key=f"reserve:{order.id}:{idempotency_key}:{it.variant_id}", created_at=now,
+        )
+    payment = Payment.objects.create(
+        order=order, provider=provider, method="PIX", status="PENDING", amount_cents=amount_cents,
+        external_id=None, idempotency_key=idempotency_key, generated_at=now,
+        expires_at=now + timedelta(minutes=RESERVATION_MINUTES), paid_at=None,
+        metadata={"reservationMinutes": RESERVATION_MINUTES, "environment": environment,
+                  "providerCreateState": "creating", "creatingAt": now.timestamp(), "createAttempts": 1},
+        created_at=now, updated_at=now,
+    )
+    Order.objects.filter(id=order.id).update(payment_method="PIX", payment_status="PENDING", updated_at=now)
+    return payment, None
+
+
+def _claim_retry(payment_id):
+    """Só uma requisição por vez fala com o provedor para a mesma tentativa."""
+    with transaction.atomic():
+        p = Payment.objects.select_for_update().filter(id=payment_id).first()
+        md = dict(p.metadata or {})
+        if p.status != "PENDING" or (md.get("providerCreateState") == "creating" and not flow.claim_expired(md)):
+            return None
+        md.update({"providerCreateState": "creating", "creatingAt": timezone.now().timestamp(),
+                   "createAttempts": int(md.get("createAttempts") or 1) + 1})
+        p.metadata = md
+        p.updated_at = timezone.now()
+        p.save(update_fields=["metadata", "updated_at"])
+        return p
+
+
+def _set_metadata(payment_id, **changes):
+    with transaction.atomic():
+        p = Payment.objects.select_for_update().filter(id=payment_id).first()
+        p.metadata = {**(p.metadata or {}), **changes}
+        p.updated_at = timezone.now()
+        p.save(update_fields=["metadata", "updated_at"])
+
+
+def _has_qr(p):
+    return bool(p.external_id and _provider_info(p)[2].get("qrCode"))
+
+
+@api_view(["POST"])
+@authentication_classes([CustomerSessionAuthentication])
 @permission_classes([AllowAny])
 def create_payment(request, order_id):
     denied = _deny(request)
     if denied:
         return denied
     data = request.data if isinstance(request.data, dict) else {}
-    method = data.get('method')
-    idempotency_key = (data.get('idempotencyKey') or '').strip()
-    payer_email = (data.get('payerEmail') or '').strip() or 'comprador@example.com'
-    if method == 'CARD':
+    method = data.get("method")
+    idempotency_key = str(data.get("idempotencyKey") or "").strip()
+    if method == "CARD":
         # Cartão desabilitado para novas compras; histórico CARD é preservado no banco.
-        return Response({"success": False, "error": {"code": "PAYMENT_METHOD_NOT_ALLOWED", "message": "Novas compras aceitam somente PIX."}}, status=400)
-    if method != 'PIX' or len(idempotency_key) < 8:
-        return Response({"success": False, "error": {"code": "INVALID_INPUT", "message": "Invalid payment data."}}, status=400)
+        return _error("PAYMENT_METHOD_NOT_ALLOWED", "Novas compras aceitam somente PIX.", 400)
+    if method != "PIX" or not 8 <= len(idempotency_key) <= 100:
+        return _error("INVALID_INPUT", "Dados de pagamento inválidos.", 400)
+    gw = get_gateway(data.get("provider") or DEFAULT_PROVIDER)
+    if gw is None:
+        return _error("INVALID_PROVIDER", "Opção de pagamento inválida.", 400)
 
-    existing = Payment.objects.select_related('order').filter(idempotency_key=idempotency_key).first()
-    if existing:
-        can_retry = (
-            existing.status == 'PENDING' and not existing.external_id and str(existing.order_id) == str(order_id)
-            and existing.method == method and existing.expires_at > timezone.now()
-        )
-        if not can_retry:
-            return Response({"success": True, "data": {"payment": _public_payment(existing), "idempotent": True}}, status=200)
-        payment = existing
-    else:
-        payment = None
-
-    order = Order.objects.prefetch_related('items__product', 'items__variant').filter(id=order_id).first()
+    order = order_for_customer(request, order_id, "items__product", "items__variant")
     if not order:
-        return Response({"success": False, "error": {"code": "NOT_FOUND", "message": "Order not found."}}, status=404)
-    if order.status == 'AWAITING_SHIPPING' or order.total_cents is None or order.shipping_cents is None:
-        return Response({"success": False, "error": {"code": "SHIPPING_REQUIRED", "message": "Shipping quote required before payment."}}, status=409)
-    if order.payment_status == 'PAID':
-        return Response({"success": False, "error": {"code": "ALREADY_PAID", "message": "Order already paid."}}, status=409)
+        return _error("NOT_FOUND", "Pedido não encontrado.", 404)
+    payment = Payment.objects.select_related("order").filter(idempotency_key=idempotency_key).first()
+    if payment and (payment.order_id != order.id or payment.method != method or payment.provider != gw.code):
+        return _error("IDEMPOTENCY_CONFLICT", "Esta tentativa já foi usada em outro pagamento.", 409)
+    if payment and (payment.status != "PENDING" or _has_qr(payment)):
+        return Response({"success": True, "data": {"payment": _public_payment(payment), "idempotent": True}}, status=200)
+
+    if order.status == "AWAITING_SHIPPING" or order.total_cents is None or order.shipping_cents is None:
+        return _error("SHIPPING_REQUIRED", "O frete precisa ser definido antes do pagamento.", 409)
+    if order.payment_status == "PAID":
+        return _error("ALREADY_PAID", "Este pedido já foi pago.", 409)
+    if order.status not in PAYABLE_ORDER_STATUS:
+        return _error("ORDER_NOT_PAYABLE", "Este pedido não aceita mais pagamento.", 409)
     if order.payment_method and order.payment_method != method:
-        return Response({"success": False, "error": {"code": "PAYMENT_METHOD_MISMATCH", "message": "Selected payment method differs from the order pricing method. Create a new checkout for the desired method."}}, status=409)
+        return _error("PAYMENT_METHOD_MISMATCH", "Este pedido foi criado para outra forma de pagamento. Refaça o pedido.", 409)
+    if not ps.is_enabled(gw.slug):
+        return _error("PAYMENT_PROVIDER_DISABLED", f"O PIX pelo {gw.name} não está disponível agora. Escolha outra opção.", 409)
+
+    payer = _payer(order, data)
+    if payer.document and not document_type(payer.document):
+        return _error("INVALID_DOCUMENT", "CPF ou CNPJ inválido. Confira os números.", 400)
+    if gw.requires_document and not payer.document:
+        return _error("DOCUMENT_REQUIRED", f"O {gw.name} exige o CPF ou CNPJ de quem vai pagar.", 400)
+    if not payer.email:
+        return _error("EMAIL_REQUIRED", "Informe um e-mail para gerar o PIX.", 400)
 
     amount_cents, amount_err = _recalculate_amount(order, method)
     if amount_err:
-        return Response({"success": False, "error": {"code": amount_err[0], "message": amount_err[1]}}, status=400 if amount_err[0] != 'INVALID_PRODUCT' else 400)
+        return _error(amount_err[0], amount_err[1], 400)
     if amount_cents != order.total_cents:
-        return Response({"success": False, "error": {"code": "TOTAL_MISMATCH", "message": "Order total must be recalculated. Please refresh checkout."}}, status=409)
+        return _error("TOTAL_MISMATCH", "O total do pedido mudou. Atualize a página e refaça o pedido.", 409)
 
-    now = timezone.now()
-    expires_at = now + timedelta(minutes=RESERVATION_MINUTES)
+    # Só uma cobrança ativa por pedido.
+    active = order.payments.select_related("order").filter(status="PENDING").order_by("-created_at").first()
+    if active and active.expires_at <= timezone.now():
+        expire_payment_by_id(active.id)
+        order.refresh_from_db()
+        if order.payment_status == "PAID":
+            return _error("ALREADY_PAID", "Este pedido já foi pago.", 409)
+        if payment and payment.id == active.id:
+            payment.refresh_from_db()
+            return Response({"success": True, "data": {"payment": _public_payment(payment), "idempotent": True}}, status=200)
+        active = None
+    if active and active.provider == gw.code:
+        if _has_qr(active):
+            return Response({"success": True, "data": {"payment": _public_payment(active), "reused": True}}, status=200)
+        payment = active  # tentativa interrompida: retoma a mesma cobrança
+    elif active:
+        other = get_gateway(active.provider)
+        if data.get("switchProvider") is not True:
+            return _error("ACTIVE_PAYMENT", f"Já existe um PIX em aberto pelo {other.name if other else active.provider}. Confirme a troca para cancelá-lo.",
+                          409, activeProvider=active.provider)
+        state = flow.shut_at_provider(active)
+        if state == "paid":
+            return _error("ALREADY_PAID", "O PIX anterior já foi pago. Não é preciso pagar de novo.", 409, paymentId=str(active.id))
+        if state != "closed":
+            return _error("SWITCH_UNAVAILABLE", "Não foi possível cancelar o PIX anterior agora. Para evitar pagamento em dobro, "
+                                                "use o código já gerado ou tente a troca em instantes.", 409)
+        flow.close_locally(active.id, "CANCELED", "provider_switch", canceledBy="provider_switch")
+        flow.log_event(active, "troca de provedor", "cancelado", f"Cliente escolheu {gw.name}")
 
     if payment is None:
         try:
+            environment = gw.check_config()
+        except ProviderConfigError:
+            return _error("PAYMENT_PROVIDER_UNAVAILABLE", f"O PIX pelo {gw.name} está indisponível no momento.", 503)
+        if order.payments.count() >= MAX_PAYMENTS_PER_ORDER:
+            return _error("TOO_MANY_ATTEMPTS", "Muitas tentativas de pagamento neste pedido. Fale com a loja.", 429)
+        in_progress = _error("PAYMENT_IN_PROGRESS", "Já existe um pagamento em andamento para este pedido. Aguarde alguns segundos.", 409)
+        try:
             with transaction.atomic():
-                for it in order.items.all():
-                    if not it.variant_id:
-                        transaction.set_rollback(True)
-                        return Response({"success": False, "error": {"code": "INVALID_VARIANT", "message": "Missing variant."}}, status=400)
-                    updated_rows = Inventory.objects.filter(
-                        variant_id=it.variant_id,
-                        quantity_on_hand__gte=F('quantity_reserved') + it.quantity,
-                    ).update(quantity_reserved=F('quantity_reserved') + it.quantity, updated_at=now)
-                    if updated_rows != 1:
-                        transaction.set_rollback(True)
-                        return Response({"success": False, "error": {"code": "OUT_OF_STOCK", "message": "Insufficient stock for reservation."}}, status=409)
-                    InventoryMovement.objects.create(
-                        variant_id=it.variant_id, order=order, payment=None, type='RESERVE', quantity=it.quantity,
-                        reason='Payment attempt reservation', created_by_admin_user=None,
-                        idempotency_key=f"reserve:{order.id}:{idempotency_key}:{it.variant_id}", created_at=now,
-                    )
-                payment = Payment.objects.create(
-                    order=order, provider='MERCADOPAGO', method=method, status='PENDING', amount_cents=amount_cents,
-                    external_id=None, idempotency_key=idempotency_key, generated_at=now, expires_at=expires_at,
-                    paid_at=None, metadata={"reservationMinutes": RESERVATION_MINUTES, "environment": _effective_environment()},
-                    created_at=now, updated_at=now,
-                )
-                Order.objects.filter(id=order.id).update(payment_method=method, payment_status='PENDING', updated_at=now)
+                locked = Order.objects.select_for_update().get(id=order.id)
+                if (locked.payment_status == "PAID" or locked.status not in PAYABLE_ORDER_STATUS
+                        or Payment.objects.filter(order_id=order.id, status__in=["PENDING", "PAID"]).exists()):
+                    return in_progress
+                payment, failure = _reserve(order, gw.code, idempotency_key, amount_cents, environment)
+                if failure:
+                    transaction.set_rollback(True)
+                    return failure
         except IntegrityError:
             # Corrida na mesma idempotencyKey (MySQL: "Duplicate entry"; SQLite: "UNIQUE constraint").
-            conflicted = Payment.objects.filter(idempotency_key=idempotency_key).first()
-            if conflicted:
-                if str(conflicted.order_id) != str(order_id) or conflicted.method != method:
-                    return Response({"success": False, "error": {"code": "IDEMPOTENCY_CONFLICT", "message": "Idempotency key already used for a different payment attempt."}}, status=409)
-                return Response({"success": True, "data": {"payment": _public_payment(conflicted), "idempotent": True}}, status=200)
-            raise
+            return in_progress
+    else:
+        payment = _claim_retry(payment.id)
+        if payment is None:
+            return _error("PAYMENT_IN_PROGRESS", "O PIX ainda está sendo gerado. Aguarde alguns segundos.", 409)
 
-    # External MP call after reservation.
+    return _charge_at_provider(gw, payment, order, payer)
+
+
+def _charge_at_provider(gw, payment, order, payer):
+    def on_created(external_id):
+        # Gravado assim que a cobrança existe: se algo falhar depois, o webhook ainda a encontra.
+        payment.external_id = external_id or None
+        Payment.objects.filter(id=payment.id).update(external_id=payment.external_id, updated_at=timezone.now())
+
     try:
-        mp_payload = {
-            "transaction_amount": float(f"{amount_cents / 100:.2f}"),
-            "description": f"Pedido MYLLER {order.code}",
-            "external_reference": str(order.id),
-            "payer": {"email": payer_email},
-        }
-        if method == 'PIX':
-            mp_payload["payment_method_id"] = "pix"
-        else:
-            if not data.get('token') or not data.get('paymentMethodId'):
-                # cannot create card payment without token; keep pending attempt for retry? no, fail clearly
-                return Response({"success": False, "error": {"code": "INVALID_INPUT", "message": "Card payment requires token and paymentMethodId."}}, status=400)
-            mp_payload["token"] = data.get('token')
-            mp_payload["installments"] = int(data.get('installments') or 1)
-            mp_payload["payment_method_id"] = data.get('paymentMethodId')
-            if data.get('issuerId') is not None:
-                mp_payload["issuer_id"] = data.get('issuerId')
-            if data.get('payerIdentification'):
-                mp_payload["payer"]["identification"] = data.get('payerIdentification')
+        if (payment.metadata or {}).get("environment") != gw.check_config():
+            raise ProviderConfigError("O ambiente mudou desde a criação desta cobrança.")
+        charge = gw.create(payment, order, payer, on_created)
+    except ProviderConfigError as exc:
+        flow.close_locally(payment.id, "FAILED", "provider_config", providerCreateState="rejected", providerCreateError="config")
+        flow.log_event(payment, "criação", "falha", flow.error_text(exc))
+        return _error("PAYMENT_PROVIDER_UNAVAILABLE", f"O PIX pelo {gw.name} está indisponível no momento.", 503)
+    except Exception as exc:
+        flow.log_event(payment, "criação", "falha", flow.error_text(exc))
+        refused = isinstance(exc, ProviderApiError) and exc.definitive
+        if refused and (exc.code == "environment_mismatch" or not payment.external_id):
+            # Recusa definitiva: não há cobrança a pagar no provedor. Devolve o estoque.
+            flow.close_locally(payment.id, "FAILED", "provider_rejected", providerCreateState="rejected",
+                               providerCreateError=exc.code or f"http_{exc.http_status}")
+            return _error("PAYMENT_PROVIDER_REJECTED", f"O {gw.name} recusou a criação do PIX. Confira seus dados ou escolha outra opção.", 502)
+        # Timeout/5xx/429: não dá para saber se a cobrança existe. Mantém a reserva para retomar a mesma.
+        _set_metadata(payment.id, providerCreateState="uncertain", providerCreateError=flow.error_text(exc))
+        return _error("PAYMENT_PROVIDER_ERROR", f"O {gw.name} não respondeu. Tente de novo: a mesma cobrança será retomada.", 502,
+                      paymentId=str(payment.id), idempotencyKey=payment.idempotency_key)
 
-        mp_result = mp_create_payment(mp_payload, idempotency_key)
-        mp_status = str(mp_result.get('status') or 'pending')
-        mapped = map_mp_status(mp_status)
-        poi = (mp_result.get('point_of_interaction') or {}).get('transaction_data') or {}
-        md = dict(payment.metadata or {})
-        md['mp'] = {
-            'status': mp_status,
-            'statusDetail': mp_result.get('status_detail'),
-            'qrCode': poi.get('qr_code'),
-            'qrCodeBase64': poi.get('qr_code_base64'),
-            'ticketUrl': poi.get('ticket_url'),
-        }
-        payment.external_id = str(mp_result.get('id') or '') or None
-        payment.status = mapped['payment_status']
-        payment.metadata = md
-        payment.paid_at = timezone.now() if mapped['payment_status'] == 'PAID' else None
-        payment.updated_at = timezone.now()
-        payment.save()
-
-        if mapped['payment_status'] == 'PAID':
-            Order.objects.filter(id=order.id).update(payment_status='PAID', status='PAID', updated_at=timezone.now())
-            _consume_or_flag(order.id, payment.id)
-        elif is_final_failure(mapped['payment_status']):
-            release_reservation(order.id, payment.id, f"release:{payment.id}:failed")
-            Order.objects.filter(id=order.id).update(payment_status=mapped['payment_status'], updated_at=timezone.now())
-
-        return Response({"success": True, "data": {"payment": {
-            "id": str(payment.id),
-            "status": payment.status,
-            "amountCents": payment.amount_cents,
-            "expiresAt": payment.expires_at.isoformat() if payment.expires_at else None,
-            "qrCode": poi.get('qr_code'),
-            "qrCodeBase64": poi.get('qr_code_base64'),
-            "ticketUrl": poi.get('ticket_url'),
-            "reservationMinutes": RESERVATION_MINUTES,
-        }}}, status=201)
-    except MercadoPagoConfigError as e:
-        # provider unavailable/config error; keep reservation/payment pending? safer to return 503
-        return Response({"success": False, "error": {"code": "PAYMENT_PROVIDER_UNAVAILABLE", "message": str(e)}}, status=503)
-    except MercadoPagoApiError as e:
-        if not e.definitive:
-            # Timeout/5xx/429: não dá para saber se o pagamento foi criado; mantém a reserva
-            # e a mesma idempotencyKey para nova tentativa (mesmo tratamento de falha de rede).
-            md = dict(payment.metadata or {})
-            md['providerCreateState'] = 'uncertain'
-            md['providerCreateError'] = f'http_{e.http_status}' if e.http_status else 'invalid_response'
-            Payment.objects.filter(id=payment.id).update(metadata=md, updated_at=timezone.now())
-            return Response({"success": False, "error": {"code": "PAYMENT_PROVIDER_ERROR", "message": "Payment provider request failed. Retry with the same idempotency key."}}, status=502)
-        # Recusa definitiva (4xx): o pagamento não existe no provedor. Libera o estoque reservado.
-        md = dict(payment.metadata or {})
-        md['providerCreateState'] = 'rejected'
-        md['providerCreateError'] = f'http_{e.http_status}'
-        now_fail = timezone.now()
-        Payment.objects.filter(id=payment.id).update(status='FAILED', metadata=md, updated_at=now_fail)
-        release_reservation(order.id, payment.id, f"release:{payment.id}:provider_rejected")
-        Order.objects.filter(id=order.id).update(payment_status='FAILED', updated_at=now_fail)
-        return Response({"success": False, "error": {"code": "PAYMENT_PROVIDER_REJECTED", "message": "O Mercado Pago recusou a criação do PIX. Tente novamente com uma nova tentativa de pagamento."}}, status=502)
-    except Exception:
-        md = dict(payment.metadata or {})
-        md['providerCreateState'] = 'uncertain'
-        md['providerCreateError'] = 'request_failed'
-        Payment.objects.filter(id=payment.id).update(metadata=md, updated_at=timezone.now())
-        return Response({"success": False, "error": {"code": "PAYMENT_PROVIDER_ERROR", "message": "Payment provider request failed. Do not retry with a different idempotency key; check payment status."}, "data": {"paymentId": str(payment.id), "idempotencyKey": idempotency_key}}, status=502)
+    with transaction.atomic():
+        p = Payment.objects.select_for_update().get(id=payment.id)
+        still_open = p.status == "PENDING"
+        md = dict(p.metadata or {})
+        md.update({"providerCreateState": "created", gw.meta_key: {
+            "status": charge.raw_status, "statusDetail": charge.detail or None, "qrCode": charge.qr_code,
+            "qrCodeBase64": charge.qr_code_base64, "ticketUrl": charge.ticket_url,
+        }})
+        md.pop("creatingAt", None)
+        md.pop("providerCreateError", None)
+        p.metadata = md
+        p.updated_at = timezone.now()
+        p.save(update_fields=["metadata", "updated_at"])
+    flow.log_event(p, "criação", "cobrança criada")
+    if not still_open and p.status != "PAID":
+        # Pedido cancelado ou prazo vencido enquanto o provedor respondia.
+        if flow.shut_at_provider(p) == "uncertain":
+            _set_metadata(p.id, closeState="uncertain")
+        return _error("PAYMENT_CLOSED", "Este pagamento foi encerrado. Gere um novo PIX.", 409)
+    if charge.status != "PENDING":
+        flow.apply_charge(p.id, charge, creating=True)
+    p = Payment.objects.select_related("order").get(id=p.id)
+    return Response({"success": True, "data": {"payment": _public_payment(p)}}, status=201)
 
 
 @api_view(["GET"])
-@authentication_classes([])
+@authentication_classes([CustomerSessionAuthentication])
 @permission_classes([AllowAny])
 def payment_status(request, payment_id):
-    p = Payment.objects.select_related('order').filter(id=payment_id).first()
-    if not p:
-        return Response({"success": False, "error": {"code": "NOT_FOUND", "message": "Payment not found."}}, status=404)
-    if p.status == 'PENDING' and p.expires_at and p.expires_at < timezone.now():
-        expire_payment_by_id(p.id)
-        p = Payment.objects.select_related('order').filter(id=payment_id).first()
+    try:
+        p = Payment.objects.select_related("order").filter(id=uuid.UUID(str(payment_id))).first()
+    except ValueError:
+        p = None
+    if not p or not order_for_customer(request, p.order_id):
+        return _error("NOT_FOUND", "Payment not found.", 404)
+    if p.status == "PENDING":
+        if p.expires_at and p.expires_at < timezone.now():
+            expire_payment_by_id(p.id)
+        else:
+            try:
+                flow.sync_payment(p)
+            except Exception as exc:
+                # A tela continua com o último estado conhecido; a próxima consulta tenta de novo.
+                flow.logger.warning("Consulta do pagamento %s falhou: %s", p.id, flow.error_text(exc))
+        p = Payment.objects.select_related("order").get(id=p.id)
     return Response({"success": True, "data": {"payment": _public_payment(p)}})
 
 
-def _effective_environment():
-    from .provider_settings import get_effective_config
-    return get_effective_config().environment
+# ------------------------------------------------------------------ webhooks
+
+def _find_local(gw, external_id, charge):
+    local = Payment.objects.filter(provider=gw.code, external_id=external_id).first()
+    if local or not charge.payment_ref:
+        return local
+    # A notificação pode chegar antes de o id do provedor ser gravado aqui.
+    try:
+        ref = uuid.UUID(charge.payment_ref)
+    except ValueError:
+        return None
+    if Payment.objects.filter(id=ref, provider=gw.code, external_id__isnull=True).update(external_id=external_id):
+        return Payment.objects.get(id=ref)
+    return None
+
+
+def _handle_webhook(gw, external_id, event):
+    """Comum aos dois provedores: a notificação só diz *o que* consultar; o estado vem da API."""
+    try:
+        charge = gw.get(external_id)
+        local = _find_local(gw, external_id, charge)
+        outcome = flow.apply_charge(local.id, charge) if local else {"ignored": True}
+    except Exception as exc:
+        type(event).objects.filter(id=event.id).update(result="falha", detail=flow.error_text(exc))
+        flow.logger.warning("Webhook %s não processado: %s", gw.name, flow.error_text(exc))
+        # 500: o provedor reenvia depois.
+        return _error("WEBHOOK_ERROR", "Webhook processing failed.", 500)
+    flow.close_webhook_event(event, local, outcome)
+    return Response({"success": True, "data": outcome}, status=200)
 
 
 @api_view(["POST"])
 @authentication_classes([])
 @permission_classes([AllowAny])
 def mercadopago_webhook(request):
-    x_signature = request.headers.get('x-signature')
-    x_request_id = request.headers.get('x-request-id')
-    data_id = str(request.query_params.get('data.id') or (request.data.get('data', {}) or {}).get('id') or '')
-    from .provider_settings import get_effective_config
-    secret = get_effective_config().webhook_secret
-    valid = verify_webhook_signature(x_signature=x_signature, x_request_id=x_request_id, data_id=data_id or None, secret=secret)
+    body = request.data if isinstance(request.data, dict) else {}
+    body_data = body.get("data") if isinstance(body.get("data"), dict) else {}
+    data_id = str(request.query_params.get("data.id") or body_data.get("id") or "")
+    request_id = request.headers.get("x-request-id")
+    valid = verify_webhook_signature(
+        x_signature=request.headers.get("x-signature"), x_request_id=request_id, data_id=data_id or None,
+        secret=ps.get_effective_config().webhook_secret,
+    )
     if not valid:
-        return Response({"success": False, "error": {"code": "INVALID_SIGNATURE", "message": "Invalid webhook signature."}}, status=401)
+        return _error("INVALID_SIGNATURE", "Invalid webhook signature.", 401)
 
     # Só notificações de pagamento interessam; outros tópicos (ex.: merchant_order) são
     # confirmados sem processamento para o Mercado Pago não reenviar indefinidamente.
-    body = request.data if isinstance(request.data, dict) else {}
-    topic = str(request.query_params.get('type') or request.query_params.get('topic') or body.get('type') or body.get('topic') or 'payment')
-    if topic != 'payment':
+    topic = str(request.query_params.get("type") or request.query_params.get("topic") or body.get("type") or body.get("topic") or "payment")
+    if topic != "payment":
         return Response({"success": True, "data": {"ignored": True, "topic": topic[:40]}}, status=200)
 
-    try:
-        mp_payment = mp_get_payment(data_id)
-    except Exception:
-        return Response({"success": False, "error": {"code": "WEBHOOK_ERROR", "message": "Webhook processing failed."}}, status=500)
+    gw = GATEWAYS["MERCADOPAGO"]
+    event, _done = flow.open_webhook_event(gw.code, f"{body.get('id') or request_id}:{data_id}", str(body.get("action") or topic), data_id)
+    # Mesmo repetida, a consulta é refeita: aplicar o mesmo estado duas vezes não tem efeito.
+    return _handle_webhook(gw, data_id, event)
 
-    external_id = str(mp_payment.get('id') or data_id)
-    external_ref = str(mp_payment.get('external_reference') or '')
-    status = str(mp_payment.get('status') or '')
-    mapped = map_mp_status(status)
 
-    local = Payment.objects.select_related('order').filter(external_id=external_id, provider='MERCADOPAGO').first()
-    if not local:
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def asaas_webhook(request):
+    secret = ps.get_effective_config(ps.ASAAS).webhook_secret
+    provided = request.headers.get("asaas-access-token") or ""
+    if not secret or not hmac.compare_digest(provided.encode(), secret.encode()):
+        return _error("INVALID_TOKEN", "Invalid webhook token.", 401)
+    body = request.data if isinstance(request.data, dict) else {}
+    event_type = str(body.get("event") or "")
+    data = body.get("payment") if isinstance(body.get("payment"), dict) else {}
+    external_id = str(data.get("id") or "")
+    if not event_type.startswith("PAYMENT_") or not external_id or not body.get("id"):
         return Response({"success": True, "data": {"ignored": True}}, status=200)
 
-    if external_ref and external_ref != str(local.order_id):
-        md = dict(local.metadata or {}); md.update({'review': 'external_reference_mismatch', 'mpStatus': status})
-        Payment.objects.filter(id=local.id).update(status='FAILED', metadata=md, updated_at=timezone.now())
-        try:
-            release_reservation(local.order_id, local.id, f"release:{local.id}:ref_mismatch")
-        except Exception:
-            pass
-        Order.objects.filter(id=local.order_id).update(payment_status='FAILED', status='PAYMENT_REVIEW', updated_at=timezone.now())
-        return Response({"success": True, "data": {"review": True}}, status=200)
-
-    mp_amount_cents = int(round(float(mp_payment.get('transaction_amount') or 0) * 100))
-    mp_currency = str(mp_payment.get('currency_id') or 'BRL')
-    if mp_amount_cents != local.amount_cents or mp_currency != 'BRL':
-        md = dict(local.metadata or {}); md.update({'review': 'amount_or_currency_mismatch', 'mpStatus': status, 'mpAmountCents': mp_amount_cents, 'mpCurrency': mp_currency})
-        if mapped['payment_status'] == 'PAID':
-            Payment.objects.filter(id=local.id).update(status='PAID', paid_at=local.paid_at or timezone.now(), metadata=md, updated_at=timezone.now())
-            Order.objects.filter(id=local.order_id).update(payment_status='PAID', status='PAYMENT_REVIEW', admin_note='Pagamento aprovado no provedor com divergência de valor/moeda; revisão manual necessária.', updated_at=timezone.now())
-        else:
-            Payment.objects.filter(id=local.id).update(metadata=md, updated_at=timezone.now())
-            Order.objects.filter(id=local.order_id).update(status='PAYMENT_REVIEW', updated_at=timezone.now())
-        return Response({"success": True, "data": {"review": True}}, status=200)
-
-    if local.status == mapped['payment_status']:
-        return Response({"success": True, "data": {"idempotent": True}}, status=200)
-
-    approved_at_raw = mp_payment.get('date_approved') or mp_payment.get('date_last_updated') or mp_payment.get('date_created')
-    try:
-        from django.utils.dateparse import parse_datetime
-        approved_at = parse_datetime(str(approved_at_raw)) if approved_at_raw else timezone.now()
-        if approved_at is None:
-            approved_at = timezone.now()
-    except Exception:
-        approved_at = timezone.now()
-
-    was_expired = local.status == 'EXPIRED' or (local.expires_at and local.expires_at < approved_at)
-    if mapped['payment_status'] == 'PAID' and was_expired and local.status != 'PAID':
-        md = dict(local.metadata or {}); md.update({'lateApproval': True, 'mpStatus': status, 'mpApprovedAt': approved_at.isoformat()})
-        Payment.objects.filter(id=local.id).update(status='PAID', paid_at=approved_at, metadata=md, updated_at=timezone.now())
-        Order.objects.filter(id=local.order_id).update(payment_status='PAID', status='PAYMENT_REVIEW', admin_note='Pagamento aprovado após expiração da reserva interna; revisão manual necessária.', updated_at=timezone.now())
-        return Response({"success": True, "data": {"review": True, "lateApproval": True}}, status=200)
-
-    if local.status == 'EXPIRED' and mapped['payment_status'] != 'PAID':
-        return Response({"success": True, "data": {"ignored": True, "expired": True}}, status=200)
-
-    if local.status == 'PAID' and mapped['payment_status'] == 'REFUNDED':
-        # Estorno/chargeback de um PIX já pago: registra no pagamento e manda o pedido para
-        # revisão. O estoque só volta automaticamente se o pedido ainda não foi enviado.
-        md = dict(local.metadata or {}); md.update({'mpStatus': status, 'refundedAt': timezone.now().isoformat()})
-        Payment.objects.filter(id=local.id, status='PAID').update(status='REFUNDED', metadata=md, updated_at=timezone.now())
-        order_status = Order.objects.filter(id=local.order_id).values_list('status', flat=True).first()
-        stock_note = 'estoque não alterado (pedido já enviado)'
-        if stock_was_consumed(local.id):
-            # A venda já deu baixa no estoque; devolver a peça depende de conferência física.
-            stock_note = 'estoque já baixado na venda; registrar entrada manual se a peça voltar'
-        elif order_status not in ('SHIPPED', 'DELIVERED'):
-            try:
-                release_reservation(local.order_id, local.id, f"release:{local.id}:refunded")
-                stock_note = 'reserva de estoque liberada'
-            except Exception:
-                stock_note = 'falha ao liberar a reserva; conferir estoque'
-        Order.objects.filter(id=local.order_id).update(
-            payment_status='REFUNDED', status='PAYMENT_REVIEW',
-            admin_note=f'Pagamento estornado no Mercado Pago ({status}); {stock_note}. Revisão manual necessária.',
-            updated_at=timezone.now(),
-        )
-        return Response({"success": True, "data": {"review": True, "refunded": True}}, status=200)
-
-    md = dict(local.metadata or {}); md.update({'mpStatus': status})
-    if local.status == 'PENDING':
-        # conditional transition
-        updated = Payment.objects.filter(id=local.id, status='PENDING').update(status=mapped['payment_status'], paid_at=approved_at if mapped['payment_status'] == 'PAID' else None, metadata=md, updated_at=timezone.now())
-        if updated == 0:
-            local.refresh_from_db()
-            if local.status == mapped['payment_status']:
-                return Response({"success": True, "data": {"idempotent": True}}, status=200)
-    else:
-        Payment.objects.filter(id=local.id).update(metadata=md, updated_at=timezone.now())
-
-    if mapped['payment_status'] == 'PAID':
-        Order.objects.filter(id=local.order_id).update(payment_status='PAID', status='PAID', updated_at=timezone.now())
-        _consume_or_flag(local.order_id, local.id)
-    elif is_final_failure(mapped['payment_status']) or mapped['payment_status'] == 'REFUNDED':
-        release_reservation(local.order_id, local.id, f"release:{local.id}:{mapped['payment_status'].lower()}")
-        Order.objects.filter(id=local.order_id).update(payment_status=mapped['payment_status'], updated_at=timezone.now())
-    else:
-        Order.objects.filter(id=local.order_id).update(payment_status=mapped['payment_status'], updated_at=timezone.now())
-
-    return Response({"success": True}, status=200)
+    gw = GATEWAYS["ASAAS"]
+    event, done = flow.open_webhook_event(gw.code, str(body["id"]), event_type, external_id)
+    if done:
+        return Response({"success": True, "data": {"duplicate": True}}, status=200)
+    return _handle_webhook(gw, external_id, event)
 
 
 @api_view(["POST"])
 @authentication_classes([])
 @permission_classes([AllowAny])
 def internal_expire(request):
-    cron_secret = os.environ.get('CRON_SECRET')
-    provided = request.headers.get('x-cron-secret')
+    """Rotina periódica: vence cobranças, confere no provedor e retoma cancelamentos pendentes."""
+    cron_secret = os.environ.get("CRON_SECRET")
+    provided = request.headers.get("x-cron-secret") or ""
     if not cron_secret:
-        return Response({"success": False, "error": {"code": "SERVICE_UNAVAILABLE", "message": "CRON_SECRET not configured."}}, status=503)
-    if not provided or not hmac.compare_digest(provided, cron_secret):
-        return Response({"success": False, "error": {"code": "UNAUTHORIZED", "message": "Unauthorized."}}, status=401)
-    now = timezone.now()
-    qs = Payment.objects.filter(status='PENDING', expires_at__lt=now)
-    processed = 0
-    for p in qs[:200]:
-        if expire_payment_by_id(p.id):
-            processed += 1
-    return Response({"success": True, "data": {"processed": processed}})
+        return _error("SERVICE_UNAVAILABLE", "CRON_SECRET not configured.", 503)
+    if not hmac.compare_digest(provided.encode(), cron_secret.encode()):
+        return _error("UNAUTHORIZED", "Unauthorized.", 401)
+    due = Payment.objects.filter(status="PENDING", expires_at__lt=timezone.now()).order_by("expires_at").values_list("id", flat=True)
+    processed = sum(1 for pid in list(due[:50]) if expire_payment_by_id(pid))
+    return Response({"success": True, "data": {"processed": processed, "closed": flow.retry_uncertain_closures()}})

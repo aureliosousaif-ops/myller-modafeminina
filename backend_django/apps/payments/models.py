@@ -47,6 +47,8 @@ class PaymentProviderSetting(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     provider = models.CharField(max_length=32, unique=True)
     environment = models.CharField(max_length=16, default="sandbox")
+    # Liga/desliga a opção no checkout. Desligar não afeta cobranças já criadas (webhook segue valendo).
+    enabled = models.BooleanField(default=True)
     access_token_enc = models.TextField(null=True, blank=True)
     access_token_hint = models.CharField(max_length=32, blank=True, default="")
     public_key_enc = models.TextField(null=True, blank=True)
@@ -86,3 +88,30 @@ class PaymentSettingAudit(models.Model):
         managed = True
         db_table = "payment_setting_audits"
         indexes = [models.Index(fields=["provider", "-created_at"], name="pay_set_audit_prov_idx")]
+
+
+class PaymentEvent(models.Model):
+    """Histórico do que aconteceu com os pagamentos (webhooks, consultas, falhas).
+
+    ``(provider, event_id)`` é único: a mesma notificação reenviada pelo provedor não gera
+    outra linha. Não guarda corpo de webhook, CPF nem credenciais.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    provider = models.CharField(max_length=32)
+    event_id = models.CharField(max_length=160)
+    event_type = models.CharField(max_length=64, blank=True, default="")
+    source = models.CharField(max_length=16, default="webhook")  # webhook | consulta | sistema
+    payment = models.ForeignKey(Payment, db_column="payment_id", null=True, blank=True, on_delete=models.CASCADE, related_name="events")
+    external_id = models.CharField(max_length=64, blank=True, default="")
+    result = models.CharField(max_length=40, blank=True, default="")
+    detail = models.CharField(max_length=200, blank=True, default="")
+    attempts = models.IntegerField(default=1)
+    created_at = models.DateTimeField()
+    processed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        managed = True
+        db_table = "payment_events"
+        constraints = [models.UniqueConstraint(fields=["provider", "event_id"], name="payment_events_provider_event_key")]
+        indexes = [models.Index(fields=["payment", "created_at"], name="payment_events_pay_idx")]

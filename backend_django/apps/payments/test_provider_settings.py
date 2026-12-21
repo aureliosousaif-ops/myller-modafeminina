@@ -101,10 +101,13 @@ class ProviderSettingsApiTests(TestCase):
         self.assertEqual(self.save(accessToken="abc").status_code, 400)
         self.assertEqual(self.save(accessToken="Bearer TEST-xxxxxxxxxxxx").status_code, 400)
         self.assertEqual(self.save(accessToken="PROD-xxxxxxxxxxxxxxxx").status_code, 400)
-        # Fase Sandbox: credenciais de produção (APP_USR-) são recusadas.
-        self.assertEqual(self.save(accessToken="APP_USR-1234567890123456-000000-abcdef").status_code, 400)
-        self.assertEqual(self.save(publicKey="APP_USR-00000000-0000-0000-0000-abcdef").status_code, 400)
-        self.assertEqual(self.save(environment="production").status_code, 400)
+        # As credenciais de teste atuais do Mercado Pago também começam com APP_USR-.
+        self.assertEqual(self.save(accessToken="APP_USR-1234567890123456-000000-abcdef").status_code, 200)
+        # Produção exige confirmação explícita e nunca aceita credencial TEST-.
+        r = self.save(environment="production")
+        self.assertEqual((r.status_code, r.json()["error"]["code"]), (409, "PRODUCTION_CONFIRMATION_REQUIRED"))
+        self.assertEqual(self.save(environment="production", confirmProduction=True, accessToken=FAKE_TOKEN).status_code, 400)
+        self.assertEqual(PaymentProviderSetting.objects.get().environment, "sandbox")
         self.assertEqual(self.save().status_code, 400)
 
     def test_without_encryption_key_is_read_only(self):
@@ -127,7 +130,7 @@ class ProviderSettingsApiTests(TestCase):
         self.assertEqual(ps.get_effective_config().source, "env")
 
         r, m = self.run_test("OK")
-        m.assert_called_once_with(FAKE_TOKEN, FAKE_PK)
+        m.assert_called_once_with(FAKE_TOKEN, FAKE_PK, "sandbox")
         self.assertEqual(r.json()["data"]["source"], "panel")
         eff = ps.get_effective_config()
         self.assertEqual((eff.access_token, eff.public_key, eff.webhook_secret), (FAKE_TOKEN, FAKE_PK, FAKE_SECRET))
@@ -163,7 +166,7 @@ class ProviderSettingsApiTests(TestCase):
         self.login(self.admin)
         self.save(accessToken=FAKE_TOKEN, publicKey=FAKE_PK)
 
-        def swap(token, pk):
+        def swap(token, pk, environment):
             row = PaymentProviderSetting.objects.get()
             row.access_token_enc = ps.encrypt("TEST-swapped-token-never-tested-000")
             row.save()
@@ -185,7 +188,7 @@ class ProviderSettingsApiTests(TestCase):
     def test_test_without_panel_uses_env(self):
         self.login(self.admin)
         r, m = self.run_test("OK")
-        m.assert_called_once_with(ENV_ONLY["MERCADO_PAGO_ACCESS_TOKEN"], ENV_ONLY["MERCADO_PAGO_PUBLIC_KEY"])
+        m.assert_called_once_with(ENV_ONLY["MERCADO_PAGO_ACCESS_TOKEN"], ENV_ONLY["MERCADO_PAGO_PUBLIC_KEY"], "sandbox")
         self.assertEqual(r.json()["data"]["test"]["source"], "env")
         self.assertFalse(PaymentProviderSetting.objects.exists())
 

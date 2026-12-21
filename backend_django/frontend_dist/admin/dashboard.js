@@ -567,11 +567,12 @@ const VIEWS = [
   },
   {
     id: 'mercadopago',
-    label: 'Mercado Pago',
+    label: 'Integrações PIX',
     icon: 'pix',
     perm: 'integrations:manage',
     group: 'Configurações',
-    subtitle: 'Integrações › credenciais do PIX, teste de conexão e registro de alterações.',
+    subtitle:
+      'Mercado Pago e Asaas: ativar, credenciais, teste de conexão e registro de alterações.',
     render: renderMercadoPago,
   },
   {
@@ -2101,7 +2102,7 @@ async function openOrder(id, onChange) {
             .join('')}</select></label>
           <label class="field span-2" id="os-tracking-field" hidden><span>Código de rastreio <span class="hint">(aparece para a cliente em Meus pedidos)</span></span><input class="input" id="os-tracking" maxlength="40" autocomplete="off" value="${esc(o.trackingCode || '')}" placeholder="Ex.: QB123456789BR"></label>
           <label class="field span-2"><span>Nota interna <span class="hint">(opcional, visível só no painel)</span></span><textarea class="textarea" id="os-note" rows="2" maxlength="1000">${esc(o.adminNote || '')}</textarea></label>
-          <p class="hint span-2 muted small">“Pago” só é aceito com pagamento confirmado pelo Mercado Pago. Pedidos pagos não podem ser cancelados por aqui.</p>
+          <p class="hint span-2 muted small">“Pago” só é aceito com pagamento confirmado pelo provedor do PIX. Pedidos pagos não podem ser cancelados por aqui.</p>
         </form></section>`
     : '';
 
@@ -2271,7 +2272,21 @@ async function renderShipping(root, alive) {
 // ---------------------------------------------------------------------------
 // Pagamentos
 // ---------------------------------------------------------------------------
-const payFilters = { q: '', status: '', method: '', page: 1 };
+const PAY_PROVIDER = { MERCADOPAGO: 'Mercado Pago', ASAAS: 'Asaas' };
+const PAY_REVIEW = {
+  duplicate_payment: 'Pedido pago duas vezes: devolver um dos PIX',
+  amount_or_currency_mismatch: 'Valor recebido diferente do cobrado',
+  external_reference_mismatch: 'A cobrança não corresponde a este pedido',
+  environment_mismatch: 'Pagamento de teste em ambiente de Produção',
+  stock_release_failed: 'Conferir a reserva de estoque',
+};
+const PAY_CREATE = {
+  creating: 'Em andamento',
+  created: 'Criada',
+  uncertain: 'Sem resposta do provedor',
+  rejected: 'Recusada pelo provedor',
+};
+const payFilters = { q: '', status: '', method: '', provider: '', attention: false, page: 1 };
 
 async function renderPayments(root, alive) {
   root.innerHTML = `<div id="pay-env"></div><section class="panel">
@@ -2293,6 +2308,15 @@ async function renderPayments(root, alive) {
             `<option value="${k}" ${payFilters.method === k ? 'selected' : ''}>${esc(l)}</option>`,
         )
         .join('')}</select>
+      <select class="select" id="p-provider" aria-label="Provedor"><option value="">Provedor: todos</option>${Object.entries(
+        PAY_PROVIDER,
+      )
+        .map(
+          ([k, l]) =>
+            `<option value="${k}" ${payFilters.provider === k ? 'selected' : ''}>${esc(l)}</option>`,
+        )
+        .join('')}</select>
+      <label class="check"><input type="checkbox" id="p-attention" ${payFilters.attention ? 'checked' : ''} /> Com falha ou em revisão</label>
       <span class="spacer"></span>
       <button class="btn btn-ghost" type="button" id="p-refresh">${icon('refresh')}Atualizar</button>
     </div>
@@ -2301,11 +2325,12 @@ async function renderPayments(root, alive) {
   </section>`;
   api('/api/v1/checkout/config').then((cfg) => {
     if (!alive() || !cfg.ok) return;
-    const prod = cfg.data.environment === 'production';
+    const list = cfg.data.providers || [];
+    const line = (x) =>
+      `${esc(x.name)}: ${x.available ? (x.environment === 'production' ? 'Produção, cobranças reais' : 'Sandbox, não movimenta dinheiro') : 'ligado, mas sem configuração completa'}`;
+    const ok = list.some((x) => x.available);
     $('#pay-env').innerHTML =
-      `<div class="notice ${prod ? 'info' : 'warn'}">${icon(prod ? 'check' : 'alert')}<div><strong>Mercado Pago: ambiente de ${prod ? 'produção' : 'testes (sandbox)'}</strong>${
-        prod ? 'Cobranças PIX reais.' : 'As cobranças PIX são de teste e não movimentam dinheiro.'
-      } ${cfg.data.enabled ? '' : 'A integração está sem chave pública configurada no servidor.'} Novas compras aceitam somente PIX; pagamentos por cartão aparecem apenas como histórico. As credenciais ficam no servidor e nunca são exibidas aqui.</div></div>`;
+      `<div class="notice ${ok ? 'info' : 'warn'}">${icon(ok ? 'check' : 'alert')}<div><strong>${ok ? 'PIX disponível no checkout' : 'Nenhum PIX disponível no checkout'}</strong>${list.length ? list.map(line).join(' · ') : 'Ative um provedor em Integrações PIX.'}</div></div>`;
   });
   const load = async () => {
     const list = $('#p-list');
@@ -2314,6 +2339,8 @@ async function renderPayments(root, alive) {
     if (payFilters.q) params.set('q', payFilters.q);
     if (payFilters.status) params.set('status', payFilters.status);
     if (payFilters.method) params.set('method', payFilters.method);
+    if (payFilters.provider) params.set('provider', payFilters.provider);
+    if (payFilters.attention) params.set('attention', '1');
     const r = await api(`/api/v1/admin/payments?${params}`);
     if (!alive()) return;
     const pager = $('#p-pager');
@@ -2338,6 +2365,11 @@ async function renderPayments(root, alive) {
         },
         { label: 'Cliente', render: (p) => esc(p.order?.customer?.fullName || '—') },
         { label: 'Método', render: (p) => esc(PAY_METHOD[p.method] || p.method) },
+        {
+          label: 'Provedor',
+          render: (p) =>
+            `${esc(PAY_PROVIDER[p.provider] || p.provider)}<div class="cell-sub mono">${esc(p.externalIdMasked || 'sem ID')}</div>`,
+        },
         { label: 'Status', render: (p) => badge(PAY_STATUS, p.status) },
         {
           label: 'Expira',
@@ -2376,6 +2408,14 @@ async function renderPayments(root, alive) {
     payFilters.method = e.target.value;
     refilter();
   });
+  $('#p-provider').addEventListener('change', (e) => {
+    payFilters.provider = e.target.value;
+    refilter();
+  });
+  $('#p-attention').addEventListener('change', (e) => {
+    payFilters.attention = e.target.checked;
+    refilter();
+  });
   $('#p-refresh').addEventListener('click', load);
   await load();
 }
@@ -2393,16 +2433,17 @@ async function openPayment(id) {
     title: `Pagamento ${PAY_METHOD[p.method] || p.method}`,
     subtitle: `Pedido ${p.order?.code || '—'}`,
     body: `
-      <div style="display:flex;gap:8px;flex-wrap:wrap">${badge(PAY_STATUS, p.status)}<span class="badge plain">${esc(p.provider || '—')}</span></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">${badge(PAY_STATUS, p.status)}<span class="badge plain">${esc(p.providerName || p.provider)}</span>${md.environment === 'sandbox' ? '<span class="badge warn">Teste</span>' : ''}</div>
+      ${md.review || md.hold || md.lateApproval ? `<div class="notice warn">${icon('alert')}<div><strong>Precisa de conferência</strong>${esc(PAY_REVIEW[md.review] || (md.hold ? 'O provedor confirmou o PIX, mas ainda não liberou o valor. Não envie o pedido.' : 'Pago depois do prazo: as peças podem ter voltado à venda.'))}</div></div>` : ''}
       <section><h3 class="section-title">Cobrança</h3><dl class="dl">
         <div><dt>Valor</dt><dd class="tnum">${esc(money(p.amountCents))}</dd></div>
-        <div><dt>ID no provedor</dt><dd class="mono">${esc(p.externalIdMasked || '—')}</dd></div>
+        <div><dt>ID no provedor</dt><dd class="mono">${esc(p.externalId || '—')}</dd></div>
         <div><dt>Gerado em</dt><dd>${esc(fmtDate(p.generatedAt || p.createdAt))}</dd></div>
         <div><dt>Expira em</dt><dd>${esc(fmtDate(p.expiresAt))}</dd></div>
         <div><dt>Pago em</dt><dd>${esc(fmtDate(p.paidAt))}</dd></div>
-        <div><dt>Status no Mercado Pago</dt><dd>${esc(md.mpStatus || '—')}${md.mpStatusDetail ? ` <span class="muted">(${esc(md.mpStatusDetail)})</span>` : ''}</dd></div>
-        ${md.providerCreateState ? `<div><dt>Criação no provedor</dt><dd>${esc(md.providerCreateState)}</dd></div>` : ''}
-        ${md.review ? `<div><dt>Revisão</dt><dd>${esc(md.review)}</dd></div>` : ''}
+        <div><dt>Status no provedor</dt><dd>${esc(md.providerStatus || '—')}${md.providerStatusDetail ? ` <span class="muted">(${esc(md.providerStatusDetail)})</span>` : ''}</dd></div>
+        ${md.providerCreateState ? `<div><dt>Criação no provedor</dt><dd>${esc(PAY_CREATE[md.providerCreateState] || md.providerCreateState)}${md.providerCreateError ? ` <span class="muted">(${esc(md.providerCreateError)})</span>` : ''}</dd></div>` : ''}
+        ${md.closeState === 'uncertain' ? '<div><dt>Cancelamento</dt><dd>Ainda não confirmado pelo provedor; será tentado de novo</dd></div>' : ''}
       </dl></section>
       <section><h3 class="section-title">Pedido</h3><dl class="dl">
         <div><dt>Código</dt><dd class="mono">${esc(p.order?.code || '—')}</dd></div>
@@ -2411,7 +2452,30 @@ async function openPayment(id) {
         <div><dt>Total do pedido</dt><dd class="tnum">${esc(money(p.order?.totalCents))}</dd></div>
       </dl>
       ${can('orders:read') && p.order?.id ? `<button class="btn btn-ghost btn-sm" type="button" id="pd-order" style="margin-top:12px">Abrir pedido</button>` : ''}</section>
-      <p class="muted small" style="margin:0">A confirmação do pagamento vem exclusivamente do webhook assinado do Mercado Pago; não há confirmação manual por este painel.</p>`,
+      <section><h3 class="section-title">Histórico</h3>${
+        (p.events || []).length
+          ? `<ul class="list">${p.events
+              .map(
+                (e) =>
+                  `<li><div class="grow"><div class="title">${esc(e.type)} · ${esc(e.result || 'recebido')}</div><div class="cell-sub">${esc(fmtDate(e.createdAt))}${e.attempts > 1 ? ` · recebido ${num(e.attempts)} vezes` : ''}${e.detail ? ` · ${esc(e.detail)}` : ''}</div></div></li>`,
+              )
+              .join('')}</ul>`
+          : '<p class="muted small">Sem eventos registrados (pagamentos antigos não têm histórico).</p>'
+      }</section>
+      ${can('orders:update') && p.externalId ? `<button class="btn btn-ghost btn-sm" type="button" id="pd-sync">${icon('refresh')}Consultar no provedor</button>` : ''}
+      <p class="muted small" style="margin:0">O pagamento só é confirmado por consulta autenticada ao provedor (webhook, tela da cliente ou este botão). Não há confirmação manual.</p>`,
+  });
+  $('#pd-sync')?.addEventListener('click', async (e) => {
+    setBusy(e.currentTarget, true);
+    const res = await api(`/api/v1/admin/payments/${encodeURIComponent(id)}/sync`, {
+      method: 'POST',
+    });
+    if (!res.ok) {
+      setBusy($('#pd-sync'), false);
+      return toast(res.error, 'err');
+    }
+    toast(`Consulta feita: ${res.data.result}.`);
+    openPayment(id);
   });
   $('#pd-order')?.addEventListener('click', () => openOrder(p.order.id));
 }
@@ -3734,15 +3798,15 @@ async function openTextEditor(item, { canWrite, canPublish }, onChanged) {
   );
 }
 
-/* ---------- Integrações › Mercado Pago ---------- */
+/* ---------- Integrações PIX: Mercado Pago e Asaas ---------- */
 const MP_FIELDS = [
-  ['accessToken', 'access-token', 'Access Token', 'Credencial secreta de teste. Começa com TEST-.'],
   [
-    'publicKey',
-    'public-key',
-    'Public Key',
-    'Chave pública de teste usada no checkout. Começa com TEST-.',
+    'accessToken',
+    'access-token',
+    'Access Token',
+    'Credencial secreta do ambiente escolhido (Suas integrações › Credenciais).',
   ],
+  ['publicKey', 'public-key', 'Public Key', 'Chave pública do mesmo ambiente do Access Token.'],
   [
     'webhookSecret',
     'webhook-secret',
@@ -3750,6 +3814,21 @@ const MP_FIELDS = [
     'Assinatura secreta das notificações (painel do Mercado Pago › Webhooks).',
   ],
 ];
+const ASAAS_FIELDS = [
+  [
+    'accessToken',
+    'access-token',
+    'API Key',
+    'Chave da API (Asaas › Integrações). Sandbox começa com $aact_hmlg_ e Produção com $aact_prod_.',
+  ],
+  [
+    'webhookSecret',
+    'webhook-secret',
+    'Token do webhook',
+    'De 32 a 255 caracteres, criado por você. O mesmo valor vai no cadastro do webhook no Asaas.',
+  ],
+];
+let pixTab = 'mercadopago';
 const MP_SOURCE = {
   panel: ['Credenciais do painel', 'ok'],
   env: ['Variáveis da hospedagem', 'info'],
@@ -3953,7 +4032,7 @@ function openCouponForm(coupon, onSaved) {
 }
 
 async function renderMercadoPago(root, alive) {
-  const res = await api('/api/v1/admin/settings/mercadopago');
+  const res = await api(`/api/v1/admin/settings/${pixTab}`);
   if (!alive()) return;
   if (!res.ok) {
     root.innerHTML = errorState(res.error, 'mp-retry');
@@ -3965,16 +4044,16 @@ async function renderMercadoPago(root, alive) {
 
 function drawMercadoPago(root, d, alive, lastTest) {
   const p = d.panel;
+  const base = `/api/v1/admin/settings/${d.provider}`;
+  const name = d.providerName;
+  const fields = d.provider === 'asaas' ? ASAAS_FIELDS : MP_FIELDS;
   const [srcLabel, srcTone] = MP_SOURCE[d.source] || [d.source, ''];
   const ready = d.encryptionReady;
   const hasPanel = p.accessToken.configured || p.publicKey.configured;
   const testTone = (r) =>
     r === 'OK' ? 'ok' : r === 'INCOMPLETE' || r === 'TEMPORARY_FAILURE' ? 'warn' : 'danger';
-  const envList = [
-    ['Access Token', d.env.accessToken],
-    ['Public Key', d.env.publicKey],
-    ['Webhook Secret', d.env.webhookSecret],
-  ]
+  const envList = fields
+    .map(([k, , label]) => [label, d.env[k]])
     .map(
       ([l, ok]) =>
         `<li><div class="grow"><div class="title">${esc(l)}</div></div><span class="badge ${ok ? 'ok' : ''}">${ok ? 'Configurada' : 'Não configurada'}</span></li>`,
@@ -3982,6 +4061,15 @@ function drawMercadoPago(root, d, alive, lastTest) {
     .join('');
 
   root.innerHTML = `
+    <div class="tabs" role="tablist" aria-label="Provedor de PIX">${[
+      ['mercadopago', 'Mercado Pago'],
+      ['asaas', 'Asaas'],
+    ]
+      .map(
+        ([k, l]) =>
+          `<button type="button" role="tab" data-pix-tab="${k}" aria-selected="${k === d.provider}">${l}</button>`,
+      )
+      .join('')}</div>
     ${lastTest ? `<div class="notice ${testTone(lastTest.result) === 'ok' ? 'info' : testTone(lastTest.result) === 'warn' ? 'warn' : 'danger'}" role="status">${icon(lastTest.result === 'OK' ? 'check' : 'alert')}<div><strong>${esc(lastTest.message)}</strong>${lastTest.source === 'panel' ? (lastTest.result === 'OK' ? 'As credenciais do painel passaram a valer para os pagamentos.' : 'Os pagamentos continuam usando a configuração anterior.') : 'Teste feito com as variáveis da hospedagem.'}</div></div>` : ''}
     ${d.panelUndecryptable ? `<div class="notice danger">${icon('alert')}<div><strong>Credenciais do painel ilegíveis</strong>A chave de criptografia do servidor está ausente ou foi trocada. Os pagamentos estão usando as variáveis da hospedagem. Restaure a chave ou salve e teste as credenciais de novo.</div></div>` : ''}
     ${ready ? '' : `<div class="notice warn">${icon('alert')}<div><strong>Criptografia não configurada</strong>Para salvar credenciais aqui, crie a variável MYLLER_SETTINGS_ENCRYPTION_KEY na hospedagem. Enquanto isso, a central é só leitura e os pagamentos usam as variáveis da hospedagem.</div></div>`}
@@ -3989,26 +4077,29 @@ function drawMercadoPago(root, d, alive, lastTest) {
       <div class="panel-head"><div><h2>Situação</h2><p>Nenhum valor secreto é exibido: só se está configurado.</p></div></div>
       <div class="panel-body">
         <dl class="dl">
+          <div><dt>No checkout</dt><dd><span class="badge ${d.enabled ? (d.ready ? 'ok' : 'warn') : ''}">${d.enabled ? (d.ready ? 'Ativo' : 'Ligado, mas indisponível') : 'Desativado'}</span>${d.problem ? ` <span class="muted small">${esc(d.problem)}</span>` : ''}</dd></div>
           <div><dt>Em uso nos pagamentos</dt><dd><span class="badge ${srcTone}">${esc(srcLabel)}</span></dd></div>
           <div><dt>Ambiente</dt><dd>${esc(d.effectiveEnvironment === 'production' ? 'Produção' : 'Sandbox (teste)')}</dd></div>
           <div><dt>Último teste</dt><dd>${p.lastTestAt ? `<span class="badge ${testTone(p.lastTestResult)}">${esc(d.testResults[p.lastTestResult] || '—')}</span> ${esc(fmtDate(p.lastTestAt))}` : 'Nunca testado'}</dd></div>
           <div><dt>Última alteração</dt><dd>${p.updatedAt && hasPanel ? `${esc(fmtDate(p.updatedAt))}${p.updatedBy ? ` por ${esc(p.updatedBy)}` : ''}` : '—'}</dd></div>
           <div><dt>URL do webhook</dt><dd class="mono small">${esc(d.webhookUrl)}</dd></div>
         </dl>
-        <div class="form-actions"><button class="btn btn-ghost" type="button" id="mp-test">${icon('refresh')}Testar conexão com Mercado Pago</button></div>
-        <p class="hint muted small">O teste só consulta a conta no Mercado Pago. Nenhum pagamento é criado. ${hasPanel ? 'Credenciais do painel só passam a valer depois de um teste com sucesso.' : 'Sem credenciais no painel, o teste usa as variáveis da hospedagem.'}</p>
+        <div class="form-actions"><button class="btn btn-ghost" type="button" id="mp-test">${icon('refresh')}Testar conexão com ${esc(name)}</button>
+          <button class="btn ${d.enabled ? 'btn-ghost' : 'btn-primary'}" type="button" id="mp-toggle">${d.enabled ? 'Desativar no checkout' : 'Ativar no checkout'}</button></div>
+        <p class="hint muted small">O teste só consulta a conta no ${esc(name)}. Nenhum pagamento é criado. ${hasPanel ? 'Credenciais do painel só passam a valer depois de um teste com sucesso.' : 'Sem credenciais no painel, o teste usa as variáveis da hospedagem.'}</p>
       </div>
     </section>
     <section class="panel">
       <div class="panel-head"><div><h2>Credenciais no painel</h2><p>Guardadas cifradas no servidor. Para trocar, cole o novo valor; campos vazios mantêm o que já está salvo.</p></div></div>
       <form class="panel-body form-grid" id="mp-form" autocomplete="off">
         <label class="field span-2"><span>Ambiente</span><select class="select" id="mp-env" ${ready ? '' : 'disabled'}>
-          <option value="sandbox" selected>Sandbox (teste)</option>
-          <option value="production" disabled>Produção (ainda não liberada)</option>
-        </select></label>
-        ${MP_FIELDS.map(([k, slug, label, help]) => {
-          const st = p[k];
-          return `<div class="field span-2">
+          <option value="sandbox" ${d.environment === 'sandbox' ? 'selected' : ''}>Sandbox (teste)</option>
+          <option value="production" ${d.environment === 'production' ? 'selected' : ''}>Produção (cobranças reais)</option>
+        </select><span class="hint muted small">Trocar de ambiente apaga as credenciais do ambiente anterior guardadas aqui.</span></label>
+        ${fields
+          .map(([k, slug, label, help]) => {
+            const st = p[k];
+            return `<div class="field span-2">
             <span>${esc(label)} ${st.configured ? `<span class="badge ok">Configurada</span> <span class="mono small">${esc(st.hint)}</span>` : '<span class="badge">Não configurada</span>'}</span>
             <div style="display:flex;gap:8px;align-items:center">
               <input class="input mono" id="mp-${slug}" type="password" autocomplete="new-password" spellcheck="false" placeholder="${st.configured ? 'Cole um novo valor para substituir' : 'Cole o valor'}" ${ready ? '' : 'disabled'} />
@@ -4016,7 +4107,8 @@ function drawMercadoPago(root, d, alive, lastTest) {
             </div>
             <span class="hint muted small">${esc(help)}</span>
           </div>`;
-        }).join('')}
+          })
+          .join('')}
         ${ready ? '<div class="form-actions span-2"><button class="btn btn-primary" type="submit" id="mp-save">Salvar credenciais</button></div>' : ''}
       </form>
     </section>
@@ -4032,9 +4124,33 @@ function drawMercadoPago(root, d, alive, lastTest) {
     </div>`;
 
   const redraw = (data, test) => alive() && drawMercadoPago(root, data, alive, test);
+  $$('[data-pix-tab]', root).forEach((b) =>
+    b.addEventListener('click', () => {
+      pixTab = b.dataset.pixTab;
+      renderMercadoPago(root, alive);
+    }),
+  );
+  $('#mp-toggle').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    if (d.enabled) {
+      const ok = await confirmDialog({
+        title: `Desativar o ${name} no checkout?`,
+        text: 'As clientes deixam de ver esta opção. Cobranças já geradas continuam valendo e sendo confirmadas.',
+        okLabel: 'Desativar',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    setBusy(btn, true);
+    const r = await api(base, { method: 'PUT', body: { enabled: !d.enabled } });
+    setBusy(btn, false);
+    if (!r.ok) return toast(r.error, 'err');
+    toast(r.data.enabled ? `${name} ativado no checkout.` : `${name} desativado no checkout.`);
+    redraw(r.data);
+  });
   $('#mp-test').addEventListener('click', async (e) => {
     setBusy(e.currentTarget, true);
-    const r = await api('/api/v1/admin/settings/mercadopago/test', { method: 'POST' });
+    const r = await api(`${base}/test`, { method: 'POST' });
     setBusy(e.currentTarget, false);
     if (!r.ok) return toast(r.error, 'err');
     redraw(r.data, r.data.test);
@@ -4042,15 +4158,25 @@ function drawMercadoPago(root, d, alive, lastTest) {
   $('#mp-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const body = { environment: $('#mp-env').value };
-    MP_FIELDS.forEach(([k, slug]) => {
+    fields.forEach(([k, slug]) => {
       const v = $(`#mp-${slug}`).value.trim();
       if (v) body[k] = v;
     });
+    if (body.environment === 'production') {
+      const ok = await confirmDialog({
+        title: `Usar o ${name} em Produção?`,
+        text: 'Depois do teste de conexão, os PIX gerados no checkout serão cobranças reais. Faça isso só com autorização do responsável pela conta financeira.',
+        okLabel: 'Usar em Produção',
+        danger: true,
+      });
+      if (!ok) return;
+      body.confirmProduction = true;
+    }
     const btn = $('#mp-save');
     setBusy(btn, true);
-    const r = await api('/api/v1/admin/settings/mercadopago', { method: 'PUT', body });
+    const r = await api(base, { method: 'PUT', body });
     setBusy(btn, false);
-    MP_FIELDS.forEach(([, slug]) => ($(`#mp-${slug}`).value = ''));
+    fields.forEach(([, slug]) => ($(`#mp-${slug}`).value = ''));
     if (!r.ok) return toast(r.error, 'err');
     toast('Credenciais salvas. Teste a conexão para elas passarem a valer.');
     redraw(r.data);
@@ -4067,7 +4193,7 @@ function drawMercadoPago(root, d, alive, lastTest) {
         danger: true,
       });
       if (!ok) return;
-      const r = await api(`/api/v1/admin/settings/mercadopago/credentials/${b.dataset.mpRemove}`, {
+      const r = await api(`${base}/credentials/${b.dataset.mpRemove}`, {
         method: 'DELETE',
       });
       if (!r.ok) return toast(r.error, 'err');

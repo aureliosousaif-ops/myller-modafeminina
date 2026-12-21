@@ -81,7 +81,7 @@ class PixOnlyCheckoutTests(TestCase):
 @override_settings(SECURE_SSL_REDIRECT=False)
 class PixOnlyPaymentTests(PaymentsBase):
     def test_card_payment_is_rejected_before_any_reservation(self):
-        with patch('apps.payments.views.mp_create_payment') as mp:
+        with patch('apps.payments.gateways.mp_create_payment') as mp:
             res = self.client.post(
                 f'/api/v1/checkout/orders/{self.order.id}/payments',
                 data=json.dumps({'method': 'CARD', 'idempotencyKey': 'idem-card-123456', 'token': 'tok', 'paymentMethodId': 'visa'}),

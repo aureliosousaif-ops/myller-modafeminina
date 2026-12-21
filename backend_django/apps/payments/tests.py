@@ -13,8 +13,14 @@ from apps.payments.models import Payment
 from apps.payments.mercadopago import verify_webhook_signature, map_mp_status
 
 
+MP_TEST_ENV = {'MERCADO_PAGO_ACCESS_TOKEN': 'TEST-token-de-teste', 'MERCADO_PAGO_PUBLIC_KEY': 'TEST-chave-de-teste', 'MP_ENVIRONMENT': 'sandbox'}
+
+
 class PaymentsBase(TestCase):
     def setUp(self):
+        env = patch.dict(os.environ, MP_TEST_ENV)
+        env.start()
+        self.addCleanup(env.stop)
         self.client = Client(HTTP_HOST='localhost')
         now = timezone.now()
         self.cat = Category.objects.create(name='Cat', slug='cat', sort_order=0, is_active=True, created_at=now, updated_at=now)
@@ -59,7 +65,7 @@ class MercadoPagoServiceTests(TestCase):
 @override_settings(SECURE_SSL_REDIRECT=False)
 class PaymentFlowTests(PaymentsBase):
     def test_create_payment_sandbox_success_pix(self):
-        with patch('apps.payments.views.mp_create_payment') as mp:
+        with patch('apps.payments.gateways.mp_create_payment') as mp:
             mp.return_value = {'id': '999', 'status': 'pending', 'status_detail': 'pending_waiting_transfer', 'point_of_interaction': {'transaction_data': {'qr_code': 'qr', 'qr_code_base64': 'b64', 'ticket_url': 'http://t'}}}
             res = self.client.post(f'/api/v1/checkout/orders/{self.order.id}/payments', data=json.dumps({'method':'PIX','idempotencyKey':'idem-12345678','payerEmail':'a@b.com'}), content_type='application/json', HTTP_SEC_FETCH_SITE='same-origin')
         self.assertEqual(res.status_code, 201)
@@ -74,7 +80,7 @@ class PaymentFlowTests(PaymentsBase):
         self.assertTrue(InventoryMovement.objects.filter(type='RESERVE', order=self.order).exists())
 
     def test_create_payment_provider_failure_returns_502_and_keeps_reservation(self):
-        with patch('apps.payments.views.mp_create_payment', side_effect=Exception('timeout')):
+        with patch('apps.payments.gateways.mp_create_payment', side_effect=Exception('timeout')):
             res = self.client.post(f'/api/v1/checkout/orders/{self.order.id}/payments', data=json.dumps({'method':'PIX','idempotencyKey':'idem-fail-12345','payerEmail':'a@b.com'}), content_type='application/json', HTTP_SEC_FETCH_SITE='same-origin')
         self.assertEqual(res.status_code, 502)
         body = res.json()
@@ -98,7 +104,7 @@ class PaymentFlowTests(PaymentsBase):
         secret='whsec'
         headers = self._sig_headers(secret, '123')
         with patch.dict(os.environ, {'MERCADO_PAGO_WEBHOOK_SECRET': secret}):
-            with patch('apps.payments.views.mp_get_payment') as gp:
+            with patch('apps.payments.gateways.mp_get_payment') as gp:
                 gp.return_value = {'id':123,'status':'approved','status_detail':'accredited','external_reference':str(self.order.id),'transaction_amount':10.0,'currency_id':'BRL'}
                 res = self.client.post('/api/v1/payments/webhooks/mercadopago?data.id=123', data=json.dumps({'data':{'id':'123'}}), content_type='application/json', **headers)
         self.assertEqual(res.status_code, 200)
@@ -113,7 +119,7 @@ class PaymentFlowTests(PaymentsBase):
         secret='whsec'
         headers = self._sig_headers(secret, '123')
         with patch.dict(os.environ, {'MERCADO_PAGO_WEBHOOK_SECRET': secret}):
-            with patch('apps.payments.views.mp_get_payment') as gp:
+            with patch('apps.payments.gateways.mp_get_payment') as gp:
                 gp.return_value = {'id':123,'status':'approved','external_reference':str(self.order.id),'transaction_amount':10.0,'currency_id':'BRL'}
                 res = self.client.post('/api/v1/payments/webhooks/mercadopago?data.id=123', data='{}', content_type='application/json', **headers)
         self.assertEqual(res.status_code, 200)
@@ -127,7 +133,7 @@ class PaymentFlowTests(PaymentsBase):
         secret='whsec'
         headers = self._sig_headers(secret, '124')
         with patch.dict(os.environ, {'MERCADO_PAGO_WEBHOOK_SECRET': secret}):
-            with patch('apps.payments.views.mp_get_payment') as gp:
+            with patch('apps.payments.gateways.mp_get_payment') as gp:
                 gp.return_value = {'id':124,'status':'rejected','external_reference':str(self.order.id),'transaction_amount':10.0,'currency_id':'BRL'}
                 res = self.client.post('/api/v1/payments/webhooks/mercadopago?data.id=124', data='{}', content_type='application/json', **headers)
         self.assertEqual(res.status_code, 200)
@@ -162,7 +168,7 @@ class PaymentFlowTests(PaymentsBase):
         secret='whsec'
         headers = self._sig_headers(secret, '125')
         with patch.dict(os.environ, {'MERCADO_PAGO_WEBHOOK_SECRET': secret}):
-            with patch('apps.payments.views.mp_get_payment') as gp:
+            with patch('apps.payments.gateways.mp_get_payment') as gp:
                 gp.return_value = {'id':125,'status':'pending','external_reference':str(self.order.id),'transaction_amount':10.0,'currency_id':'BRL'}
                 res = self.client.post('/api/v1/payments/webhooks/mercadopago?data.id=125', data='{}', content_type='application/json', **headers)
         self.assertEqual(res.status_code, 200)
@@ -228,7 +234,7 @@ class PaymentFlowTests(PaymentsBase):
         secret='whsec'
         headers = self._sig_headers(secret, 'late1')
         with patch.dict(os.environ, {'MERCADO_PAGO_WEBHOOK_SECRET': secret}):
-            with patch('apps.payments.views.mp_get_payment') as gp:
+            with patch('apps.payments.gateways.mp_get_payment') as gp:
                 gp.return_value = {'id':'late1','status':'approved','external_reference':str(self.order.id),'transaction_amount':10.0,'currency_id':'BRL','date_approved':(now-timedelta(minutes=5)).isoformat()}
                 res = self.client.post('/api/v1/payments/webhooks/mercadopago?data.id=late1', data='{}', content_type='application/json', **headers)
         self.assertEqual(res.status_code, 200)
@@ -242,7 +248,7 @@ class PaymentFlowTests(PaymentsBase):
         self.inv.quantity_on_hand = 1
         self.inv.quantity_reserved = 0
         self.inv.save()
-        with patch('apps.payments.views.mp_create_payment') as mp:
+        with patch('apps.payments.gateways.mp_create_payment') as mp:
             mp.return_value = {'id': 'p1', 'status': 'pending', 'status_detail': 'pending', 'point_of_interaction': {'transaction_data': {'qr_code': 'qr'}}}
             res1 = self.client.post(f'/api/v1/checkout/orders/{self.order.id}/payments', data=json.dumps({'method':'PIX','idempotencyKey':'idem-race-1','payerEmail':'a@b.com'}), content_type='application/json', HTTP_SEC_FETCH_SITE='same-origin')
         self.assertEqual(res1.status_code, 201)
@@ -250,7 +256,7 @@ class PaymentFlowTests(PaymentsBase):
         now=timezone.now()
         order2 = Order.objects.create(code='MYL-2', status='PENDING', channel='WEB', currency='BRL', subtotal_cents=1000, discount_cents=0, shipping_cents=0, total_cents=1000, payment_method='PIX', payment_status='PENDING', idempotency_key='order-idem-2', shipping_recipient_name='Ana', shipping_phone='11999999999', shipping_cep='01001000', shipping_street='Rua', shipping_number='1', shipping_district='Centro', shipping_city='SP', shipping_state='SP', shipping_country='BR', created_at=now, updated_at=now)
         OrderItem.objects.create(order=order2, product=self.product, variant=self.variant, product_name_snapshot='Produto', size_snapshot='M', unit_price_cents=1000, quantity=1, line_total_cents=1000, created_at=now, updated_at=now)
-        with patch('apps.payments.views.mp_create_payment') as mp:
+        with patch('apps.payments.gateways.mp_create_payment') as mp:
             mp.return_value = {'id': 'p2', 'status': 'pending', 'status_detail': 'pending', 'point_of_interaction': {'transaction_data': {'qr_code': 'qr'}}}
             res2 = self.client.post(f'/api/v1/checkout/orders/{order2.id}/payments', data=json.dumps({'method':'PIX','idempotencyKey':'idem-race-2','payerEmail':'a@b.com'}), content_type='application/json', HTTP_SEC_FETCH_SITE='same-origin')
         self.assertEqual(res2.status_code, 409)
@@ -266,7 +272,7 @@ class MercadoPagoAuditFixTests(PaymentsBase):
     def _post_webhook(self, data_id, mp_payload, query='', secret='whsec'):
         headers = self._sig_headers(secret, data_id)
         with patch.dict(os.environ, {'MERCADO_PAGO_WEBHOOK_SECRET': secret}):
-            with patch('apps.payments.views.mp_get_payment') as gp:
+            with patch('apps.payments.gateways.mp_get_payment') as gp:
                 gp.return_value = mp_payload
                 res = self.client.post(f'/api/v1/payments/webhooks/mercadopago?data.id={data_id}{query}', data='{}', content_type='application/json', **headers)
                 return res, gp
@@ -325,7 +331,7 @@ class StockConsumptionOnApprovalTests(PaymentsBase):
     def _webhook(self, data_id, status, secret='whsec'):
         headers = self._sig_headers(secret, data_id)
         with patch.dict(os.environ, {'MERCADO_PAGO_WEBHOOK_SECRET': secret}):
-            with patch('apps.payments.views.mp_get_payment') as gp:
+            with patch('apps.payments.gateways.mp_get_payment') as gp:
                 gp.return_value = {'id': int(data_id), 'status': status, 'external_reference': str(self.order.id), 'transaction_amount': 10.0, 'currency_id': 'BRL'}
                 return self.client.post(f'/api/v1/payments/webhooks/mercadopago?data.id={data_id}', data='{}', content_type='application/json', **headers)
 

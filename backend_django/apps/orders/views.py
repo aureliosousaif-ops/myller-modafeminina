@@ -136,15 +136,19 @@ def admin_order_status(request, order_id):
             return Response({"success":False,"error":{"code":"PAYMENT_NOT_CONFIRMED","message":"Não é possível marcar como PAID sem pagamento confirmado."}}, status=409)
     if new_status == 'CANCELED':
         if o.payment_status == 'PAID':
-            return Response({"success":False,"error":{"code":"PAID_ORDER_CANCEL_BLOCKED","message":"Pedido pago não pode ser cancelado por aqui: o estorno precisa ser feito no Mercado Pago."}}, status=409)
+            return Response({"success":False,"error":{"code":"PAID_ORDER_CANCEL_BLOCKED","message":"Pedido pago não pode ser cancelado por aqui: o estorno precisa ser feito no provedor do pagamento (Mercado Pago ou Asaas)."}}, status=409)
         paid_payment = o.payments.filter(status='PAID').first()
         if paid_payment:
-            return Response({"success":False,"error":{"code":"PAID_ORDER_CANCEL_BLOCKED","message":"Pedido com pagamento confirmado: o estorno ou cancelamento precisa ser feito no Mercado Pago."}}, status=409)
+            return Response({"success":False,"error":{"code":"PAID_ORDER_CANCEL_BLOCKED","message":"Pedido com pagamento confirmado: o estorno precisa ser feito no provedor do pagamento (Mercado Pago ou Asaas)."}}, status=409)
         # Release reservations safely (idempotent). Do not fake refunds.
-        from apps.payments.views import release_reservation
-        payments = list(o.payments.all().order_by('-created_at'))
-        for p in payments:
-            release_reservation(str(o.id), str(p.id), f"release:{p.id}:admin_cancel")
+        # Antes de cancelar, encerra o PIX no provedor para a cliente não pagar um pedido cancelado.
+        from apps.payments import flow
+        for p in o.payments.filter(status='PENDING').order_by('-created_at'):
+            state = flow.shut_at_provider(p) if (p.external_id or p.provider == 'ASAAS') else 'closed'
+            if state == 'paid':
+                return Response({"success":False,"error":{"code":"PAID_ORDER_CANCEL_BLOCKED","message":"O PIX deste pedido acabou de ser pago. Atualize a página; o estorno precisa ser feito no provedor."}}, status=409)
+            flow.close_locally(p.id, 'CANCELED', 'admin_cancel', **({"closeState":"uncertain"} if state == 'uncertain' else {}))
+        o.refresh_from_db()
         o.status='CANCELED'
         if admin_note is not None: o.admin_note = admin_note
         o.updated_at=timezone.now(); o.save()
@@ -167,13 +171,14 @@ def checkout_config(request):
     from django.conf import settings
     import os
     # Mesmos nomes aceitos por apps/payments/mercadopago.get_mp_config (chave pública não é segredo).
+    from apps.payments.gateways import available_providers
     from apps.payments.provider_settings import get_effective_config
     eff = get_effective_config()
     pk = eff.public_key or ''
     environment = (eff.environment or 'sandbox').lower()
     if environment not in ('sandbox', 'production'):
         environment = 'sandbox'
-    return Response({"success":True,"data":{"environment": environment, "publicKey": pk, "enabled": bool(pk), "methods":["PIX"], "note":"Novas compras somente por PIX."}})
+    return Response({"success":True,"data":{"environment": environment, "publicKey": pk, "enabled": bool(pk), "methods":["PIX"], "providers": available_providers(), "note":"Novas compras somente por PIX."}})
 
 
 def _ensure_origin(request):
@@ -401,20 +406,23 @@ def _public_order(o):
 
 
 @api_view(["GET"])
-@authentication_classes([])
+@authentication_classes([CustomerSessionAuthentication])
 @permission_classes([AllowAny])
 def checkout_order_detail(request, order_id):
-    o=Order.objects.filter(id=order_id).first()
+    from apps.payments.views import order_for_customer
+    o=order_for_customer(request, order_id)
     if not o: return Response({"success":False,"error":{"code":"NOT_FOUND","message":"Order not found."}}, status=404)
     data=_public_order(o); data['canPay']= (o.status != 'AWAITING_SHIPPING' and o.total_cents is not None)
     return Response({"success":True,"data":{"order":data}})
 
 
 @api_view(["GET"])
-@authentication_classes([])
+@authentication_classes([CustomerSessionAuthentication])
 @permission_classes([AllowAny])
 def checkout_payment_options(request, order_id):
-    o=Order.objects.prefetch_related('items__product').filter(id=order_id).first()
+    from apps.payments.gateways import available_providers
+    from apps.payments.views import order_for_customer
+    o=order_for_customer(request, order_id, 'items__product')
     if not o: return Response({"success":False,"error":{"code":"NOT_FOUND","message":"Order not found."}}, status=404)
     if o.status == 'AWAITING_SHIPPING' or o.total_cents is None or o.shipping_cents is None:
         return Response({"success":False,"error":{"code":"SHIPPING_REQUIRED","message":"Shipping quote required before payment options."}}, status=409)
@@ -425,7 +433,8 @@ def checkout_payment_options(request, order_id):
         pix_sub += (p.price_pix_cents or 0) * it.quantity
     shipping=o.shipping_cents
     discount=int(o.discount_cents or 0)
-    return Response({"success":True,"data":{"currency":o.currency,"shippingCents":shipping,"discountCents":discount,"options":{
+    return Response({"success":True,"data":{"currency":o.currency,"shippingCents":shipping,"discountCents":discount,"providers":available_providers(),
+        "options":{
         "pix":{"available":True,"subtotalCents":pix_sub,"totalCents":pix_sub-discount+shipping},
         # Novas compras somente por PIX; o histórico de pagamentos com cartão continua no banco.
         "card": {"available":False,"reason":"Novas compras aceitam somente PIX."}
