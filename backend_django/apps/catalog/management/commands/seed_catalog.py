@@ -24,7 +24,7 @@ from apps.catalog.slugify import generate_unique_slug
 from apps.inventory.models import Inventory, InventoryMovement
 
 SEED_FILE = Path(__file__).resolve().parents[2] / "seed_data.json"
-SIZE_ORDER = {"PP": 0, "P": 1, "M": 2, "G": 3, "GG": 4, "U": 5}
+SIZE_ORDER = {"PP": 0, "P": 1, "M": 2, "G": 3, "GG": 4, "U": 5, "Único": 5}
 
 
 class DryRun(Exception):

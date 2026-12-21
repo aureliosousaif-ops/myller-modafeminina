@@ -35,7 +35,7 @@ COLUMNS = {
     "largura": "width", "largura cm": "width",
     "altura": "height", "altura cm": "height",
 }
-SIZE_ORDER = ["PP", "P", "M", "G", "GG", "XG", "XGG", "EG", "EGG", "U", "UNICO"]
+SIZE_ORDER = ["PP", "P", "M", "G", "GG", "XG", "XGG", "EG", "EGG", "Único"]
 
 
 class ImportFileError(ValueError):
@@ -295,7 +295,7 @@ def normalize_size(label: str) -> str:
     label = re.sub(r"\s+", " ", str(label or "").strip())
     plain = _plain(label).replace(" ", "")
     if plain in ("unico", "u", "tamanhounico"):
-        return "U"
+        return "Único"
     return label.upper() if len(label) <= 4 else label
 
 
@@ -316,7 +316,7 @@ def parse_sizes(sizes, stock):
                     raise ValueError
                 out[token] = out.get(token, 0) + qty
     if not out:
-        out["U"] = default
+        out["Único"] = default
     order = {s: i for i, s in enumerate(SIZE_ORDER)}
     return sorted(out.items(), key=lambda kv: (order.get(kv[0], 99), kv[0]))
 

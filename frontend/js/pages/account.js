@@ -264,6 +264,15 @@ function fmtDay(iso) {
 }
 
 function deliveryHtml(dl) {
+  if (dl?.pickup) {
+    const p = dl.pickup;
+    const rows = [`<div><dt>Retirada na loja</dt><dd>${esc(p.address)}</dd></div>`];
+    if (p.hours) rows.push(`<div><dt>Horário</dt><dd>${esc(p.hours)}</dd></div>`);
+    if (p.notes) rows.push(`<div><dt>Observação</dt><dd>${esc(p.notes)}</dd></div>`);
+    if (dl.statusLabel) rows.push(`<div><dt>Situação</dt><dd>${esc(dl.statusLabel)}</dd></div>`);
+    if (dl.deliveredAt) rows.push(`<div><dt>Retirado em</dt><dd>${esc(fmtDate(dl.deliveredAt))}</dd></div>`);
+    return `<h3 style="margin:18px 0 0;font-size:1rem">Retirada</h3><dl class="order-delivery">${rows.join('')}</dl>`;
+  }
   if (!dl || (!dl.carrierLabel && !dl.trackingCode && !(dl.events || []).length && !dl.service)) return '';
   const rows = [];
   if (dl.carrierLabel) rows.push(`<div><dt>Transportadora</dt><dd>${esc(dl.carrierLabel)}${dl.service ? ` · ${esc(dl.service)}` : ''}</dd></div>`);

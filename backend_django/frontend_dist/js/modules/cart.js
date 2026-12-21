@@ -9,6 +9,8 @@ export function createCart({ products, storage, storageKey }) {
   function normalize(items) {
     if (!Array.isArray(items)) return [];
     return items
+      // Tamanho antigo "U" agora se chama "Único": a sacola salva continua valendo.
+      .map((item) => (item && item.size === 'U' && productById(item.id)?.sizes.includes('Único') ? { ...item, size: 'Único' } : item))
       .filter((item) => {
         const product = item && productById(item.id);
         return (

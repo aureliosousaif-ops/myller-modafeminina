@@ -362,6 +362,8 @@ STORE_KEYS = {
     "senderState": "sender_state", "packageWeightGrams": "package_weight_grams", "packageLengthCm": "package_length_cm",
     "packageWidthCm": "package_width_cm", "packageHeightCm": "package_height_cm",
     "declaredValueMode": "declared_value_mode", "declaredValueCents": "declared_value_cents",
+    "pickupEnabled": "pickup_enabled", "pickupAddress": "pickup_address", "pickupHours": "pickup_hours",
+    "pickupNotes": "pickup_notes",
 }
 INTEGRATION_KEYS = {
     ship_config.MELHOR_ENVIO: {"environment": "environment", "clientId": "client_id", "redirectUri": "redirect_uri", "userAgent": "user_agent"},

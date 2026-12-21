@@ -1769,6 +1769,12 @@ function drawShippingSettings(root, d, alive) {
           .join('')}</select></label>
         <label class="field" id="ss-declared-wrap" ${(sv.declaredValueMode || 'ITEMS') === 'FIXED' ? '' : 'hidden'}><span>Valor fixo por envio</span><span class="input-prefix"><b>R$</b><input class="input" name="declaredValue" inputmode="decimal" placeholder="100,00" value="${esc(centsToInput(sv.declaredValueCents))}" /></span></label>
         <p class="hint span-2">O valor declarado entra na cotação e na etiqueta do Melhor Envio. A cotação direta dos Correios não envia valor declarado.</p>
+        <fieldset class="field span-2 measures"><legend>Retirada na loja física <span class="hint">(a cliente busca a peça e não paga frete)</span></legend>
+          <label class="check"><input type="checkbox" name="pickupEnabled" ${sv.pickupEnabled ? 'checked' : ''} /> Oferecer retirada na loja no checkout</label>
+          <label class="field"><span>Endereço da loja</span><input class="input" name="pickupAddress" maxlength="200" placeholder="Rua, número, bairro, cidade" value="${esc(sv.pickupAddress || '')}" /></label>
+          <label class="field"><span>Horário de retirada</span><input class="input" name="pickupHours" maxlength="120" placeholder="Seg a sáb, 9h às 18h" value="${esc(sv.pickupHours || '')}" /></label>
+          <label class="field"><span>Observação (opcional)</span><input class="input" name="pickupNotes" maxlength="200" placeholder="Ex.: traga um documento com foto" value="${esc(sv.pickupNotes || '')}" /></label>
+        </fieldset>
         <div class="form-actions span-2"><button class="btn btn-primary" type="submit" id="ss-store-save">Salvar loja e expedição</button></div>
       </form>
     </section>

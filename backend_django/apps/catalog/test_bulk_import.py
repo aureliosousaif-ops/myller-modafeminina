@@ -123,7 +123,7 @@ class ParsingTests(TestCase):
         self.assertIsNone(bulk_import.parse_money(""))
         self.assertEqual(bulk_import.parse_sizes("G, P, M", "2"), [("P", 2), ("M", 2), ("G", 2)])
         self.assertEqual(bulk_import.parse_sizes("P:1 / XG:3", ""), [("P", 1), ("XG", 3)])
-        self.assertEqual(bulk_import.parse_sizes("", "5"), [("U", 5)])
+        self.assertEqual(bulk_import.parse_sizes("", "5"), [("Único", 5)])
 
     def test_reads_xlsx_and_pdf(self):
         rows, _ = bulk_import.read_file("a.xlsx", make_xlsx([["Produto", "Categoria", "Valor", "Qtd"], ["Top Fita", "Blusas", 59.9, 4]]))

@@ -64,7 +64,7 @@ def admin_orders(request):
     if payment_status: qs=qs.filter(payment_status=payment_status)
     total=qs.count(); items=[]
     for o in qs.order_by('-created_at')[(page-1)*page_size:page*page_size]:
-        items.append({"id":str(o.id),"code":o.code,"status":o.status,"paymentStatus":o.payment_status,"channel":o.channel,"currency":o.currency,"totalCents":o.total_cents,"subtotalCents":o.subtotal_cents,"shippingCents":o.shipping_cents,"createdAt":o.created_at.isoformat() if o.created_at else None,"recipientName":o.shipping_recipient_name,"shippingCity":o.shipping_city,"shippingState":o.shipping_state,"customer": ({"id":str(o.customer.id),"fullName":o.customer.full_name,"email":o.customer.email} if o.customer_id else None), "_count":{"items":o.items_total,"payments":o.payments_total}})
+        items.append({"id":str(o.id),"code":o.code,"deliveryMethod":("PICKUP" if o.carrier=="PICKUP" else "SHIPPING"),"status":o.status,"paymentStatus":o.payment_status,"channel":o.channel,"currency":o.currency,"totalCents":o.total_cents,"subtotalCents":o.subtotal_cents,"shippingCents":o.shipping_cents,"createdAt":o.created_at.isoformat() if o.created_at else None,"recipientName":o.shipping_recipient_name,"shippingCity":o.shipping_city,"shippingState":o.shipping_state,"customer": ({"id":str(o.customer.id),"fullName":o.customer.full_name,"email":o.customer.email} if o.customer_id else None), "_count":{"items":o.items_total,"payments":o.payments_total}})
     return Response({"success":True,"data":{"items":items,"pagination":pagination_payload(page,page_size,total)}})
 
 
@@ -76,7 +76,7 @@ def admin_order_detail(request, order_id):
     o=Order.objects.select_related('customer','shipping_address').prefetch_related('items__product','items__variant__size','payments','inventory_movements').filter(id=order_id).first()
     if not o: return Response({"success":False,"error":{"code":"NOT_FOUND","message":"Order not found."}}, status=404)
     return Response({"success":True,"data":{"order":{
-        "id":str(o.id),"code":o.code,"status":o.status,"channel":o.channel,"currency":o.currency,"subtotalCents":o.subtotal_cents,"discountCents":o.discount_cents,"shippingCents":o.shipping_cents,"totalCents":o.total_cents,"paymentMethod":o.payment_method,"paymentStatus":o.payment_status,"customerNote":o.customer_note,"adminNote":o.admin_note,
+        "id":str(o.id),"code":o.code,"deliveryMethod":("PICKUP" if o.carrier=="PICKUP" else "SHIPPING"),"status":o.status,"channel":o.channel,"currency":o.currency,"subtotalCents":o.subtotal_cents,"discountCents":o.discount_cents,"shippingCents":o.shipping_cents,"totalCents":o.total_cents,"paymentMethod":o.payment_method,"paymentStatus":o.payment_status,"customerNote":o.customer_note,"adminNote":o.admin_note,
         "shipping": {"recipientName":o.shipping_recipient_name,"phone":o.shipping_phone,"cep":o.shipping_cep,"street":o.shipping_street,"number":o.shipping_number,"complement":o.shipping_complement,"district":o.shipping_district,"city":o.shipping_city,"state":o.shipping_state,"country":o.shipping_country},
         "customer": ({"id":str(o.customer.id),"fullName":o.customer.full_name,"email":o.customer.email,"phone":o.customer.phone} if o.customer_id else None),
         "items":[{"id":str(i.id),"productNameSnapshot":i.product_name_snapshot,"sizeSnapshot":i.size_snapshot,"quantity":i.quantity,"unitPriceCents":i.unit_price_cents,"lineTotalCents":i.line_total_cents,"productId":str(i.product_id) if i.product_id else None,"variantId":str(i.variant_id) if i.variant_id else None} for i in o.items.all()],
@@ -178,7 +178,10 @@ def checkout_config(request):
     environment = (eff.environment or 'sandbox').lower()
     if environment not in ('sandbox', 'production'):
         environment = 'sandbox'
-    return Response({"success":True,"data":{"environment": environment, "publicKey": pk, "enabled": bool(pk), "methods":["PIX"], "providers": available_providers(), "note":"Novas compras somente por PIX."}})
+    from apps.shipping import config as ship_config
+    pick = ship_config.pickup()
+    pickup = {"available": pick["enabled"], "address": pick["address"], "hours": pick["hours"], "notes": pick["notes"]} if pick["enabled"] else {"available": False}
+    return Response({"success":True,"data":{"environment": environment, "publicKey": pk, "enabled": bool(pk), "methods":["PIX"], "providers": available_providers(), "pickup": pickup, "note":"Novas compras somente por PIX."}})
 
 
 def _ensure_origin(request):
@@ -317,14 +320,29 @@ def checkout_orders(request):
         return Response({"success":False,"error":{"code":"PAYMENT_METHOD_NOT_ALLOWED","message":"Novas compras aceitam somente PIX."}}, status=400)
     if not customer.get('fullName') or not customer.get('email') or not customer.get('phone'):
         return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Dados do cliente inválidos."}}, status=400)
-    if not shipping.get('cep') or not shipping.get('street') or not shipping.get('number') or not shipping.get('district') or not shipping.get('city') or not shipping.get('state'):
+    delivery_method=str(data.get('deliveryMethod') or 'SHIPPING').strip().upper()
+    if delivery_method not in ('SHIPPING','PICKUP'):
+        return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Forma de entrega inválida."}}, status=400)
+    pickup_info=None
+    if delivery_method=='PICKUP':
+        from apps.shipping import config as ship_config
+        pickup_info=ship_config.pickup()
+        if not pickup_info['enabled']:
+            return Response({"success":False,"error":{"code":"PICKUP_UNAVAILABLE","message":"A retirada na loja não está disponível agora. Escolha a entrega."}}, status=400)
+        # Retirada: sem endereço de entrega nem cotação; o frete é zero.
+        shipping={}
+        data=dict(data); data.pop('shippingQuoteId',None); data.pop('shippingOptionKey',None)
+    if delivery_method=='PICKUP':
+        cep_digits=None
+    elif not shipping.get('cep') or not shipping.get('street') or not shipping.get('number') or not shipping.get('district') or not shipping.get('city') or not shipping.get('state'):
         return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Endereço inválido."}}, status=400)
-    cep_digits=normalize_cep(shipping.get('cep'))
-    if not cep_digits:
-        return Response({"success":False,"error":{"code":"INVALID_CEP","message":"CEP inválido: use 8 números."}}, status=400)
-    if str(shipping.get('state') or '').strip().upper() not in UFS:
-        return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Estado (UF) inválido."}}, status=400)
-    shipping=dict(shipping); shipping['cep']=format_cep(cep_digits); shipping['state']=str(shipping['state']).strip().upper()
+    if delivery_method!='PICKUP':
+        cep_digits=normalize_cep(shipping.get('cep'))
+        if not cep_digits:
+            return Response({"success":False,"error":{"code":"INVALID_CEP","message":"CEP inválido: use 8 números."}}, status=400)
+        if str(shipping.get('state') or '').strip().upper() not in UFS:
+            return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Estado (UF) inválido."}}, status=400)
+        shipping=dict(shipping); shipping['cep']=format_cep(cep_digits); shipping['state']=str(shipping['state']).strip().upper()
     quote_id=str(data.get('shippingQuoteId') or '').strip(); option_key=str(data.get('shippingOptionKey') or '').strip()
     if not isinstance(items,list) or not items:
         return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Itens inválidos."}}, status=400)
@@ -357,12 +375,14 @@ def checkout_orders(request):
                     return Response({"success":False,"error":{"code":e.code,"message":e.message}}, status=e.status)
             code = _new_order_code()
             order=Order.objects.create(code=code, customer=account, status='AWAITING_SHIPPING', channel='WEB', currency='BRL', subtotal_cents=subtotal, discount_cents=discount, shipping_cents=None, total_cents=None, payment_method='PIX', payment_status='PENDING', customer_note=None, admin_note=None, idempotency_key=idempotency_key,
-                                       shipping_recipient_name=customer.get('fullName'), shipping_phone=customer.get('phone'), shipping_cep=shipping.get('cep'), shipping_street=shipping.get('street'), shipping_number=shipping.get('number'), shipping_complement=shipping.get('complement'), shipping_district=shipping.get('district'), shipping_city=shipping.get('city'), shipping_state=str(shipping.get('state')).upper(), shipping_country='BR', created_at=now, updated_at=now)
+                                       shipping_recipient_name=customer.get('fullName'), shipping_phone=customer.get('phone'), shipping_cep=shipping.get('cep'), shipping_street=shipping.get('street'), shipping_number=shipping.get('number'), shipping_complement=shipping.get('complement'), shipping_district=shipping.get('district'), shipping_city=shipping.get('city'), shipping_state=(str(shipping.get('state')).upper() if shipping.get('state') else None), shipping_country='BR', created_at=now, updated_at=now)
             for product,variant,unit,qty,size_label in order_items:
                 OrderItem.objects.create(order=order, product=product, variant=variant, product_name_snapshot=product.name, sku_snapshot=None, size_snapshot=size_label, color_snapshot=None, unit_price_cents=unit, quantity=qty, line_total_cents=unit*qty, created_at=now, updated_at=now)
             if coupon is not None:
                 CouponRedemption.objects.create(coupon=coupon, order=order, customer=account, code_snapshot=coupon.code, discount_cents=discount, created_at=now)
-            if chosen is not None:
+            if pickup_info is not None:
+                _attach_pickup(order, now)
+            elif chosen is not None:
                 _attach_shipping(order, quote, chosen, now)
     except IntegrityError:
         # Corrida na mesma idempotencyKey (MySQL: "Duplicate entry"; SQLite: "UNIQUE constraint").
@@ -373,6 +393,18 @@ def checkout_orders(request):
     if order.status == 'PENDING':
         return Response({"success":True,"data":{"order":_public_order(order),"nextStep":"PAYMENT","message":"Pedido criado com o frete escolhido."}}, status=201)
     return Response({"success":True,"data":{"order":_public_order(order),"nextStep":"AWAITING_SHIPPING_QUOTE","message":"Pedido criado. Aguardando cotação de frete pelo administrador."}}, status=201)
+
+
+def _attach_pickup(order, now):
+    """Retirada na loja física: frete zero e pagamento liberado na hora."""
+    order.shipping_cents=0
+    order.total_cents=int(order.subtotal_cents)-int(order.discount_cents or 0)
+    order.status='PENDING'
+    order.carrier='PICKUP'
+    order.carrier_name=None
+    order.shipping_service='Retirada na loja'
+    order.updated_at=now
+    order.save()
 
 
 def _attach_shipping(order, quote, option, now):
@@ -402,7 +434,7 @@ def _new_order_code():
 
 
 def _public_order(o):
-    return {"id":str(o.id),"code":o.code,"status":o.status,"paymentStatus":o.payment_status,"shippingCents":o.shipping_cents,"totalCents":o.total_cents,"subtotalCents":o.subtotal_cents,"discountCents":o.discount_cents,"currency":o.currency,"paymentMethod":o.payment_method,"createdAt":o.created_at.isoformat() if o.created_at else None}
+    return {"id":str(o.id),"code":o.code,"deliveryMethod":("PICKUP" if o.carrier=="PICKUP" else "SHIPPING"),"status":o.status,"paymentStatus":o.payment_status,"shippingCents":o.shipping_cents,"totalCents":o.total_cents,"subtotalCents":o.subtotal_cents,"discountCents":o.discount_cents,"currency":o.currency,"paymentMethod":o.payment_method,"createdAt":o.created_at.isoformat() if o.created_at else None}
 
 
 @api_view(["GET"])

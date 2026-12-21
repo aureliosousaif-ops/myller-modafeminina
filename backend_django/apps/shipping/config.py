@@ -264,7 +264,24 @@ def clean_store(data):
     if mode == "FIXED" and not cents:
         raise SettingsError("declaredValueCents", "Informe o valor declarado fixo.")
     out["declared_value_cents"] = cents if mode == "FIXED" else None
+    out["pickup_enabled"] = data.get("pickupEnabled") in (True, "true", "on", "1", 1)
+    out["pickup_address"] = _text(data, "pickupAddress", 200)
+    out["pickup_hours"] = _text(data, "pickupHours", 120)
+    out["pickup_notes"] = _text(data, "pickupNotes", 200)
+    if out["pickup_enabled"] and not out["pickup_address"]:
+        raise SettingsError("pickupAddress", "Informe o endereço da loja para a retirada.")
     return out
+
+
+def pickup():
+    """Retirada na loja física: {"enabled", "address", "hours", "notes"}. Desligada por padrão."""
+    address = str(store_value("pickup_address") or "").strip()
+    return {
+        "enabled": bool(store_value("pickup_enabled")) and bool(address),
+        "address": address,
+        "hours": str(store_value("pickup_hours") or "").strip(),
+        "notes": str(store_value("pickup_notes") or "").strip(),
+    }
 
 
 def clean_integration(scope, data):

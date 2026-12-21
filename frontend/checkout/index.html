@@ -45,6 +45,22 @@
               <input name="phone" required autocomplete="tel" />
             </label>
 
+            <div class="checkout-delivery" id="delivery-choice" hidden>
+              <h2 class="checkout-section-title" id="delivery-title">Como você quer receber?</h2>
+              <div class="checkout-delivery__options" role="radiogroup" aria-labelledby="delivery-title">
+                <label class="checkout-delivery__option">
+                  <input type="radio" name="deliveryMethod" value="SHIPPING" checked />
+                  <span><strong>Receber em casa</strong><small class="checkout-muted">Frete calculado pelo CEP</small></span>
+                </label>
+                <label class="checkout-delivery__option">
+                  <input type="radio" name="deliveryMethod" value="PICKUP" />
+                  <span><strong>Retirar na loja</strong><small class="checkout-delivery__free">Sem frete</small></span>
+                </label>
+              </div>
+              <div class="checkout-pickup" id="pickup-info" hidden role="status" aria-live="polite"></div>
+            </div>
+
+            <div id="ship-block">
             <h2 class="checkout-section-title">3. Endereço de entrega</h2>
             <label id="saved-address-wrap" hidden>Usar um endereço salvo
               <select id="saved-address" aria-describedby="saved-address-hint">
@@ -92,6 +108,7 @@
                 <div id="shipping-options-list"></div>
               </fieldset>
               <button type="button" class="btn btn--ghost" id="shipping-refresh" hidden>Calcular de novo</button>
+            </div>
             </div>
 
             <h2 class="checkout-section-title">5. Método de pagamento</h2>

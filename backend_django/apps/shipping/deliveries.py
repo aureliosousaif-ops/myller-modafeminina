@@ -18,6 +18,7 @@ CARRIERS = {
     "JT": "J&T Express",
     "AZUL": "Azul Cargo Express",
     "LOCAL": "Entrega local (motoboy)",
+    "PICKUP": "Retirada na loja",
     "OTHER": "Outra transportadora",
 }
 # Só links de páginas públicas de rastreio conhecidas; sem montar URL com parâmetros.
@@ -314,6 +315,11 @@ def delivery_payload(order, *, admin=False):
             for e in events
         ],
     }
+    if order.carrier == "PICKUP":
+        from .config import pickup
+
+        info = pickup()
+        payload["pickup"] = {"address": info["address"], "hours": info["hours"], "notes": info["notes"]}
     if admin:
         payload["shipment"] = shipment_admin_payload(shipment)
         payload["allowedEvents"] = sorted(_ALLOWED.get(order.delivery_status, set()), key=list(DELIVERY_STATUS).index)

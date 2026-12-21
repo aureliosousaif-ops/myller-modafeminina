@@ -66,6 +66,47 @@ function getFormData() {
   };
 }
 
+/* ---------- Retirada na loja física (sem frete) ---------- */
+let pickupInfo = null; // { address, hours, notes } quando a loja oferece retirada
+
+function isPickup() {
+  return !!pickupInfo && document.querySelector('input[name="deliveryMethod"]:checked')?.value === 'PICKUP';
+}
+
+function applyDeliveryMethod() {
+  const pickup = isPickup();
+  const block = $('ship-block');
+  block.hidden = pickup;
+  // Campos escondidos ficam desligados: não são exigidos nem enviados.
+  block.querySelectorAll('input, select, button').forEach((el) => { el.disabled = pickup; });
+  const info = $('pickup-info');
+  info.hidden = !pickup;
+  if (pickup) {
+    info.innerHTML = `<strong>Retire na loja</strong><span>${esc(pickupInfo.address)}</span>`
+      + (pickupInfo.hours ? `<span>Horário: ${esc(pickupInfo.hours)}</span>` : '')
+      + (pickupInfo.notes ? `<small class="checkout-muted">${esc(pickupInfo.notes)}</small>` : '')
+      + '<small class="checkout-muted">Avisamos pelo WhatsApp quando a peça estiver separada. Leve o código do pedido.</small>';
+  } else if (!shippingQuote) {
+    fetchShippingQuote(); // voltou para a entrega: calcula o frete do CEP já digitado
+  }
+  renderAsideTotals();
+}
+
+async function setupDelivery() {
+  let data = null;
+  try {
+    ({ data } = await api('/api/v1/checkout/config'));
+  } catch {
+    data = null;
+  }
+  const p = data?.data?.pickup;
+  if (!p?.available) return;
+  pickupInfo = { address: p.address || '', hours: p.hours || '', notes: p.notes || '' };
+  $('delivery-choice').hidden = false;
+  document.querySelectorAll('input[name="deliveryMethod"]').forEach((r) => r.addEventListener('change', applyDeliveryMethod));
+  applyDeliveryMethod();
+}
+
 function renderCart() {
   const cart = readCart();
   const summary = $('cart-summary');
@@ -336,6 +377,7 @@ async function fetchShippingQuote() {
 }
 
 function setupShipping() {
+  setupDelivery();
   $('shipping-refresh').addEventListener('click', () => fetchShippingQuote());
   const buttons = document.querySelectorAll('#shipping-sort [data-sort]');
   buttons.forEach((b) => b.addEventListener('click', () => {
@@ -388,13 +430,16 @@ function renderAsideTotals() {
   const box = $('aside-totals');
   if (!box) return;
   const opt = chosenOption();
-  if (!appliedCoupon && !opt) { box.innerHTML = ''; return; }
+  const pickup = isPickup();
+  if (!appliedCoupon && !opt && !pickup) { box.innerHTML = ''; return; }
   let html = '';
   if (appliedCoupon) {
     html += `<p><span>Peças</span><span>${esc(money(appliedCoupon.subtotalCents))}</span></p>`
       + `<p class="is-discount"><span>Cupom ${esc(appliedCoupon.code)}</span><span>−${esc(money(appliedCoupon.discountCents))}</span></p>`;
   }
-  html += opt
+  html += pickup
+    ? '<p><span>Retirada na loja</span><span>Sem frete</span></p>'
+    : opt
     ? `<p><span>Frete · ${esc(opt.service)}</span><span>${esc(money(opt.priceCents))}</span></p>`
     : '<p class="checkout-muted">O frete é somado depois da cotação.</p>';
   box.innerHTML = html;
@@ -469,7 +514,7 @@ async function createOrder() {
 
   showNotice('Criando pedido...', '');
   $('create-order-btn').disabled = true;
-  if (shippingQuote?.options?.length && !shippingChoice) {
+  if (!isPickup() && shippingQuote?.options?.length && !shippingChoice) {
     $('create-order-btn').disabled = false;
     showNotice('Escolha uma opção de frete para continuar.', 'error');
     $('shipping-options-list').querySelector('input')?.focus();
@@ -477,7 +522,10 @@ async function createOrder() {
   }
   const body = { ...payload, items: cartToOrderItems(cart), idempotencyKey };
   if (appliedCoupon) body.couponCode = appliedCoupon.code;
-  if (shippingChoice && shippingQuote) {
+  if (isPickup()) {
+    body.deliveryMethod = 'PICKUP';
+    delete body.shippingAddress;
+  } else if (shippingChoice && shippingQuote) {
     body.shippingQuoteId = shippingQuote.quoteId;
     body.shippingOptionKey = shippingChoice;
   }
@@ -494,6 +542,11 @@ async function createOrder() {
       setCouponStatus(data.error.message, 'error');
     }
     if (/^(QUOTE_|OPTION_)/.test(String(data?.error?.code || ''))) fetchShippingQuote();
+    if (data?.error?.code === 'PICKUP_UNAVAILABLE') {
+      pickupInfo = null;
+      $('delivery-choice').hidden = true;
+      applyDeliveryMethod();
+    }
     showNotice((data && data.error && data.error.message) || 'Não foi possível criar o pedido.', 'error');
     return;
   }
