@@ -491,7 +491,7 @@ const VIEWS = [
     perm: 'shipping:integrations',
     group: 'Operação',
     subtitle:
-      'Origem, embalagem padrão, Melhor Envio e Correios. Credenciais ficam cifradas no servidor.',
+      'SuperFrete, origem, embalagem padrão, etiquetas e envios. O token fica só no servidor.',
     render: renderShippingSettings,
   },
   {
@@ -1456,7 +1456,7 @@ async function openDelivery(id, onChange) {
 }
 
 // ---------------------------------------------------------------------------
-// Frete escolhido, etiqueta e rastreio (Melhor Envio / Correios)
+// Frete escolhido, etiqueta e rastreio (SuperFrete; Melhor Envio e Correios só em pedidos antigos)
 // ---------------------------------------------------------------------------
 function packageText(pkg) {
   if (!pkg) return '—';
@@ -1511,20 +1511,31 @@ function shipmentSection(o, d, canWrite) {
     : '';
   let actions = '';
   const canLabel = can('shipping:labels') && o.status !== 'CANCELED';
-  if (!sh.labelSupported) {
+  const sf = sh.provider === 'SUPERFRETE';
+  const pname = sf ? 'SuperFrete' : 'Melhor Envio';
+  const notPaid = o.paymentStatus && o.paymentStatus !== 'PAID';
+  if (sf && d.trackingCode)
+    rows.push(['Rastreio', `<span class="mono">${esc(d.trackingCode)}</span>`]);
+  if (sh.labelSupported && notPaid && ['NONE', 'CANCELED'].includes(sh.labelStatus)) {
+    actions =
+      '<p class="hint">A etiqueta fica disponível depois que o pagamento do pedido for confirmado.</p>';
+  } else if (!sh.labelSupported) {
     actions =
       '<p class="hint">Etiqueta dos Correios: gere a pré-postagem no sistema dos Correios com o contrato da loja e depois informe o código de rastreio em “Dados do envio”.</p>';
-  } else if (canLabel && sh.labelStatus === 'NONE') {
+  } else if (canLabel && (sh.labelStatus === 'NONE' || (sf && sh.labelStatus === 'CANCELED'))) {
     actions = `<form id="sh-prepare" class="form-grid">
         <label class="field"><span>CPF ou CNPJ da destinatária</span><input class="input" id="sh-doc" inputmode="numeric" autocomplete="off" maxlength="18" required></label>
         <label class="field"><span>Chave da NF-e <span class="hint">(opcional)</span></span><input class="input mono" id="sh-nfe" inputmode="numeric" autocomplete="off" maxlength="54"></label>
-        <p class="hint span-2">Sem NF-e, a etiqueta vai com declaração de conteúdo. O documento é enviado ao Melhor Envio e não fica guardado na loja.</p>
-        <div class="span-2"><button class="btn btn-ghost" type="submit" id="sh-prepare-btn">Preparar etiqueta (sem pagar)</button></div>
+        <p class="hint span-2">Sem NF-e, a etiqueta vai com declaração de conteúdo. O documento é enviado à ${pname} e não fica guardado na loja.</p>
+        <div class="span-2"><button class="btn btn-ghost" type="submit" id="sh-prepare-btn">${sf ? 'Criar etiqueta (sem pagar)' : 'Preparar etiqueta (sem pagar)'}</button></div>
       </form>`;
   } else if (canLabel && sh.labelStatus === 'IN_CART') {
-    actions = `<div class="row-actions"><button class="btn btn-primary" type="button" id="sh-buy">Comprar etiqueta · ${esc(money(sh.labelPriceCents))}</button>
-      <button class="btn btn-ghost" type="button" id="sh-remove">Remover do carrinho</button></div>
-      <p class="hint">A compra usa o saldo da carteira do Melhor Envio.</p>`;
+    actions = `<div class="row-actions"><button class="btn btn-primary" type="button" id="sh-buy">${sf ? 'Pagar etiqueta' : 'Comprar etiqueta'} · ${esc(money(sh.labelPriceCents))}</button>
+      <button class="btn btn-ghost" type="button" id="sh-remove">${sf ? 'Cancelar etiqueta' : 'Remover do carrinho'}</button></div>
+      <p class="hint">O pagamento usa o saldo da carteira ${sf ? 'SuperFrete' : 'do Melhor Envio'}. O frete pago pela cliente não vai automaticamente para lá: mantenha a carteira com saldo.</p>`;
+  } else if (canLabel && sf && sh.labelPrintable) {
+    actions =
+      '<div class="row-actions"><button class="btn btn-primary" type="button" id="sh-print">Abrir etiqueta para imprimir</button><span id="sh-print-link"></span></div>';
   } else if (canLabel && sh.labelStatus === 'PURCHASED') {
     actions =
       '<div class="row-actions"><button class="btn btn-primary" type="button" id="sh-generate">Gerar etiqueta</button></div>';
@@ -1556,15 +1567,17 @@ function wireShipmentActions(id, o, d, onChange) {
       body: { recipientDocument: $('#sh-doc').value, invoiceKey: $('#sh-nfe').value || null },
     });
     setBusy(btn, false);
-    if (after(r, 'Etiqueta no carrinho do Melhor Envio. Confira o valor antes de comprar.'))
-      openDelivery(id, onChange);
+    const sfMsg = 'Etiqueta criada na SuperFrete. Confira o valor antes de pagar.';
+    const meMsg = 'Etiqueta no carrinho do Melhor Envio. Confira o valor antes de comprar.';
+    if (after(r, d.shipment.provider === 'SUPERFRETE' ? sfMsg : meMsg)) openDelivery(id, onChange);
   });
   $('#sh-buy')?.addEventListener('click', async () => {
     const price = d.shipment.labelPriceCents;
+    const sf = d.shipment.provider === 'SUPERFRETE';
     const yes = await confirmDialog({
-      title: 'Comprar etiqueta?',
-      text: `Pedido ${o.code}: ${d.shipment.carrier} · ${d.shipment.service} por ${money(price)}, pago com o saldo do Melhor Envio. Esta ação não gera uma segunda etiqueta.`,
-      okLabel: 'Comprar etiqueta',
+      title: sf ? 'Pagar etiqueta?' : 'Comprar etiqueta?',
+      text: `Pedido ${o.code}: ${d.shipment.carrier} · ${d.shipment.service} por ${money(price)}, pago com o saldo ${sf ? 'da carteira SuperFrete' : 'do Melhor Envio'}. Esta ação não gera uma segunda etiqueta.`,
+      okLabel: sf ? 'Pagar etiqueta' : 'Comprar etiqueta',
     });
     if (!yes) return;
     const btn = $('#sh-buy');
@@ -1574,7 +1587,8 @@ function wireShipmentActions(id, o, d, onChange) {
       body: { confirm: true, confirmPriceCents: price },
     });
     setBusy(btn, false);
-    if (after(r, 'Etiqueta comprada.')) openDelivery(id, onChange);
+    if (after(r, sf ? 'Etiqueta paga. Já pode imprimir.' : 'Etiqueta comprada.'))
+      openDelivery(id, onChange);
   });
   $('#sh-generate')?.addEventListener('click', async () => {
     const btn = $('#sh-generate');
@@ -1587,15 +1601,19 @@ function wireShipmentActions(id, o, d, onChange) {
     if (after(r, 'Etiqueta gerada.')) openDelivery(id, onChange);
   });
   $('#sh-remove')?.addEventListener('click', async () => {
+    const sf = d.shipment.provider === 'SUPERFRETE';
     const yes = await confirmDialog({
-      title: 'Remover do carrinho?',
-      text: 'A etiqueta ainda não paga sai do carrinho do Melhor Envio.',
-      okLabel: 'Remover',
+      title: sf ? 'Cancelar etiqueta?' : 'Remover do carrinho?',
+      text: sf
+        ? 'A etiqueta ainda não paga é cancelada na SuperFrete. Depois você pode criar outra.'
+        : 'A etiqueta ainda não paga sai do carrinho do Melhor Envio.',
+      okLabel: sf ? 'Cancelar etiqueta' : 'Remover',
       danger: true,
     });
     if (!yes) return;
     const r = await api(`${base}/label`, { method: 'DELETE' });
-    if (after(r, 'Etiqueta removida do carrinho.')) openDelivery(id, onChange);
+    if (after(r, sf ? 'Etiqueta cancelada.' : 'Etiqueta removida do carrinho.'))
+      openDelivery(id, onChange);
   });
   $('#sh-print')?.addEventListener('click', async () => {
     const btn = $('#sh-print');
@@ -1715,6 +1733,22 @@ const SHIP_PACKAGE_FIELDS = [
   ['packageHeightCm', 'Altura (cm)'],
 ];
 const SHIP_SECRET_LABELS = {
+  sandboxToken: [
+    'Token da SuperFrete · sandbox (testes)',
+    'sandbox.superfrete.com › Integrações › Token. Usado quando o ambiente é Testes.',
+  ],
+  token: [
+    'Token da SuperFrete · produção',
+    'web.superfrete.com › Integrações › Token. Usado quando o ambiente é Produção.',
+  ],
+  sandboxWebhookSecret: [
+    'Segredo do webhook · sandbox',
+    'secret_token devolvido ao criar o webhook no sandbox.',
+  ],
+  webhookSecret: [
+    'Segredo do webhook · produção',
+    'secret_token devolvido ao criar o webhook em produção.',
+  ],
   clientSecret: ['Client secret do aplicativo', 'Área Dev do Melhor Envio › seu aplicativo.'],
   accessToken: [
     'Token de acesso fixo (opcional)',
@@ -1725,6 +1759,82 @@ const SHIP_SECRET_LABELS = {
     'Gerado no CWS dos Correios para o usuário do Meu Correios.',
   ],
 };
+
+async function loadSuperFreteAccount(alive) {
+  const r = await api('/api/v1/admin/shipping/superfrete/account');
+  const box = $('#sf-account .panel-body');
+  if (!alive() || !box) return;
+  if (!r.ok) {
+    box.innerHTML = `<p class="form-error">${esc(r.error)}</p>`;
+    return;
+  }
+  const a = r.data;
+  const conn = {
+    ok: ['ok', 'Conectada'],
+    unauthorized: ['danger', 'Token recusado'],
+    unavailable: ['warn', 'Indisponível agora'],
+    not_configured: ['warn', 'Não configurada'],
+  }[a.connection] || ['', a.connection];
+  const acc = a.account || {};
+  box.innerHTML = `<dl class="dl">
+      <div><dt>Conexão</dt><dd><span class="badge ${conn[0]}">${conn[1]}</span></dd></div>
+      <div><dt>Ambiente</dt><dd>${a.environment === 'production' ? 'Produção' : 'Testes (sandbox)'}</dd></div>
+      ${acc.name ? `<div><dt>Conta</dt><dd>${esc(acc.name)}</dd></div>` : ''}
+      <div><dt>Saldo</dt><dd>${acc.balanceCents === null || acc.balanceCents === undefined ? '—' : esc(money(acc.balanceCents))}</dd></div>
+      ${acc.shipmentsAvailable !== null && acc.shipmentsAvailable !== undefined ? `<div><dt>Etiquetas disponíveis no limite</dt><dd>${esc(acc.shipmentsAvailable)}</dd></div>` : ''}
+      ${a.missing?.length ? `<div><dt>Falta configurar</dt><dd>${a.missing.map(esc).join(', ')}</dd></div>` : ''}
+    </dl>
+    ${a.message ? `<p class="${acc.balanceCents === 0 || a.connection !== 'ok' ? 'form-error' : 'hint'}" role="status">${esc(a.message)}</p>` : ''}
+    <p class="hint muted small">O frete pago pela cliente fica com a loja; a SuperFrete cobra a etiqueta da carteira. Mantenha saldo antes de pagar etiquetas.</p>`;
+}
+
+function wireShipmentsList(alive) {
+  const tabs = $('#sf-ship-tabs');
+  const list = $('#sf-ship-list');
+  if (!tabs || !list) return;
+  const load = async (filter) => {
+    $$('[data-filter]', tabs).forEach((b) => {
+      const on = b.dataset.filter === filter;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    list.innerHTML = '<p class="muted">Carregando…</p>';
+    const r = await api(`/api/v1/admin/shipping/shipments?filter=${encodeURIComponent(filter)}`);
+    if (!alive()) return;
+    if (!r.ok) {
+      list.innerHTML = `<p class="form-error">${esc(r.error)}</p>`;
+      return;
+    }
+    const items = r.data.items;
+    if (!items.length) {
+      list.innerHTML = '<p class="muted">Nada por aqui.</p>';
+      return;
+    }
+    list.innerHTML = `<div class="table-wrap"><table class="data"><thead><tr><th>Pedido</th><th>Serviço</th><th>Etiqueta</th><th>Rastreio</th><th>Entrega</th></tr></thead><tbody>
+      ${items
+        .map(
+          (i) => `<tr class="is-clickable" data-order="${esc(i.orderId)}" tabindex="0">
+          <td><strong>${esc(i.code)}</strong><br><span class="muted small">${esc(i.city || '')}${i.state ? `/${esc(i.state)}` : ''}</span></td>
+          <td>${esc(i.carrier)} · ${esc(i.service)}<br><span class="muted small">${esc(i.providerLabel)} · cobrado ${esc(money(i.priceCents))}</span></td>
+          <td>${esc(i.labelStatusLabel)}${i.labelPriceCents ? `<br><span class="muted small">${esc(money(i.labelPriceCents))}</span>` : ''}${i.lastError ? `<br><span class="form-error small">${esc(i.lastError)}</span>` : ''}</td>
+          <td>${i.trackingCode ? `<span class="mono">${esc(i.trackingCode)}</span>` : '—'}</td>
+          <td>${esc(i.deliveryStatusLabel || '—')}${i.lastWebhook ? `<br><span class="muted small">${esc(i.lastWebhook.event)} · ${esc(fmtDate(i.lastWebhook.at))}</span>` : ''}</td>
+        </tr>`,
+        )
+        .join('')}</tbody></table></div>`;
+    $$('[data-order]', list).forEach((row) => {
+      const open = () => openDelivery(row.dataset.order, () => load(filter));
+      row.addEventListener('click', open);
+      row.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') open();
+      });
+    });
+  };
+  $$('[data-filter]', tabs).forEach((b) =>
+    b.addEventListener('click', () => load(b.dataset.filter)),
+  );
+  load('awaiting');
+}
 
 async function renderShippingSettings(root, alive) {
   setActions('');
@@ -1805,13 +1915,47 @@ function drawShippingSettings(root, d, alive) {
   const st = d.store;
   const me = d.melhorEnvio;
   const co = d.correios;
+  const sf = d.superfrete;
   const sv = st.values;
+  const hookUrl = `${globalThis.location.origin}${sf.webhook.path}`;
   const services = [...(co.values.services || [])];
   while (services.length < 6) services.push({ code: '', name: '' });
   const callback = `${globalThis.location.origin}/api/v1/shipping/melhorenvio/callback`;
   root.innerHTML = `
     ${ready ? '' : `<div class="notice warn">${icon('alert')}<div><strong>Criptografia não configurada</strong>Sem a variável MYLLER_SETTINGS_ENCRYPTION_KEY no servidor, as credenciais não podem ser salvas aqui: continuam só nas variáveis da hospedagem. Os demais campos funcionam normalmente.</div></div>`}
-    <div class="grid-2-even">${shipStatusHtml('Melhor Envio', me, 'ss-test-me')}${shipStatusHtml('Correios (contrato da loja)', co, 'ss-test-co')}</div>
+    <div class="grid-2-even">${shipStatusHtml('SuperFrete', sf, 'ss-test-sf')}
+      <section class="panel" id="sf-account"><div class="panel-head"><div><h2>Carteira SuperFrete</h2><p>Saldo usado para pagar as etiquetas.</p></div></div>
+        <div class="panel-body"><p class="muted">Consultando…</p></div></section></div>
+    <section class="panel">
+      <div class="panel-head"><div><h2>Envios pela SuperFrete</h2><p>Pedidos pagos aguardando etiqueta, etiquetas em andamento, falhas e histórico. Clique no pedido para gerar, pagar ou imprimir a etiqueta.</p></div></div>
+      <div class="panel-body">
+        <div class="tabs" role="tablist" id="sf-ship-tabs">
+          <button class="tab active" type="button" role="tab" aria-selected="true" data-filter="awaiting">Aguardando etiqueta</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-filter="in_progress">Em andamento</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-filter="errors">Falhas</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-filter="history">Histórico</button>
+        </div>
+        <div id="sf-ship-list"><p class="muted">Carregando…</p></div>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><div><h2>SuperFrete</h2><p>Integração única de frete: cotação no checkout, etiquetas e rastreio.${sf.updatedAt ? ` Última alteração ${esc(fmtDate(sf.updatedAt))}${sf.updatedBy ? ` por ${esc(sf.updatedBy)}` : ''}.` : ''}</p></div></div>
+      <form class="panel-body form-grid" id="ss-sf" autocomplete="off" novalidate>
+        <label class="check span-2"><input type="checkbox" name="enabled" ${sf.enabled ? 'checked' : ''} /> Usar a SuperFrete nas cotações do checkout</label>
+        <label class="field"><span>Ambiente</span><select class="select" name="environment"><option value="sandbox" ${sf.environment === 'sandbox' ? 'selected' : ''}>Testes (sandbox)</option><option value="production" ${sf.environment === 'production' ? 'selected' : ''}>Produção</option></select></label>
+        ${shipFieldHtml('services', 'Serviços cotados (códigos)', sf.values, sf.envValues, { max: 30, mono: true, placeholder: sf.defaultServices })}
+        ${shipFieldHtml('userAgent', 'Identificação com e-mail técnico', sf.values, sf.envValues, { cls: 'span-2', max: 120, placeholder: 'MYLLER Loja (contato@seudominio.com.br)' })}
+        <p class="hint span-2">Códigos: 1 PAC, 2 SEDEX, 17 Mini Envios (Correios), 3 Jadlog, 31 Loggi, 33 J&amp;T (só em contas liberadas). Vazio usa ${esc(sf.defaultServices)}.</p>
+        ${shipSecretHtml('sandboxToken', sf.secrets.sandboxToken, ready)}
+        ${shipSecretHtml('token', sf.secrets.token, ready)}
+        <div class="field span-2"><span>Webhook</span>
+          <input class="input mono" readonly value="${esc(hookUrl)}" aria-label="Endereço do webhook" />
+          <span class="hint muted small">Cadastre este endereço na SuperFrete com os eventos ${sf.webhook.events.map(esc).join(', ')}. Cole abaixo o secret_token que a SuperFrete devolve na criação. Notificações sem assinatura válida são recusadas.</span></div>
+        ${shipSecretHtml('sandboxWebhookSecret', sf.secrets.sandboxWebhookSecret, ready)}
+        ${shipSecretHtml('webhookSecret', sf.secrets.webhookSecret, ready)}
+        <div class="form-actions span-2"><button class="btn btn-primary" type="submit" id="ss-sf-save">Salvar SuperFrete</button></div>
+      </form>
+    </section>
     <section class="panel">
       <div class="panel-head"><div><h2>Loja e expedição</h2><p>Origem das encomendas e remetente das etiquetas.${st.updatedAt ? ` Última alteração ${esc(fmtDate(st.updatedAt))}${st.updatedBy ? ` por ${esc(st.updatedBy)}` : ''}.` : ''}</p></div></div>
       <form class="panel-body form-grid" id="ss-store" autocomplete="off" novalidate>
@@ -1828,7 +1972,7 @@ function drawShippingSettings(root, d, alive) {
           )
           .join('')}</select></label>
         <label class="field" id="ss-declared-wrap" ${(sv.declaredValueMode || 'ITEMS') === 'FIXED' ? '' : 'hidden'}><span>Valor fixo por envio</span><span class="input-prefix"><b>R$</b><input class="input" name="declaredValue" inputmode="decimal" placeholder="100,00" value="${esc(centsToInput(sv.declaredValueCents))}" /></span></label>
-        <p class="hint span-2">O valor declarado entra na cotação e na etiqueta do Melhor Envio. A cotação direta dos Correios não envia valor declarado.</p>
+        <p class="hint span-2">O valor declarado entra na cotação e na etiqueta da SuperFrete (seguro).</p>
         <fieldset class="field span-2 measures"><legend>Retirada na loja física <span class="hint">(a cliente busca a peça e não paga frete)</span></legend>
           <label class="check"><input type="checkbox" name="pickupEnabled" ${sv.pickupEnabled ? 'checked' : ''} /> Oferecer retirada na loja no checkout</label>
           <label class="field"><span>Endereço da loja</span><input class="input" name="pickupAddress" maxlength="200" placeholder="Rua, número, bairro, cidade" value="${esc(sv.pickupAddress || '')}" /></label>
@@ -1838,6 +1982,8 @@ function drawShippingSettings(root, d, alive) {
         <div class="form-actions span-2"><button class="btn btn-primary" type="submit" id="ss-store-save">Salvar loja e expedição</button></div>
       </form>
     </section>
+    <details class="panel legacy-integrations"><summary class="panel-head"><div><h2>Integrações antigas (fora do checkout)</h2><p>Melhor Envio e Correios diretos foram substituídos pela SuperFrete. Ficam aqui só para consultar pedidos antigos.</p></div></summary>
+    <div class="grid-2-even">${shipStatusHtml('Melhor Envio', me, 'ss-test-me')}${shipStatusHtml('Correios (contrato da loja)', co, 'ss-test-co')}</div>
     <section class="panel">
       <div class="panel-head"><div><h2>Melhor Envio</h2><p>Dados do aplicativo criado na Área Dev do Melhor Envio.${me.updatedAt ? ` Última alteração ${esc(fmtDate(me.updatedAt))}${me.updatedBy ? ` por ${esc(me.updatedBy)}` : ''}.` : ''}</p></div></div>
       <form class="panel-body form-grid" id="ss-me" autocomplete="off" novalidate>
@@ -1868,7 +2014,7 @@ function drawShippingSettings(root, d, alive) {
         <p class="hint span-2">A etiqueta (pré-postagem) dos Correios continua no sistema dos Correios; depois informe o código de rastreio na entrega.</p>
         <div class="form-actions span-2"><button class="btn btn-primary" type="submit" id="ss-co-save">Salvar Correios</button></div>
       </form>
-    </section>`;
+    </section></details>`;
 
   const redraw = (data) => alive() && drawShippingSettings(root, data, alive);
   const formData = (form) =>
@@ -1957,6 +2103,7 @@ function drawShippingSettings(root, d, alive) {
       );
     });
   };
+  integrationForm('#ss-sf', 'superfrete', 'SuperFrete');
   integrationForm('#ss-me', 'melhorenvio', 'Melhor Envio');
   integrationForm('#ss-co', 'correios', 'Correios');
   const test = (btnId, path) =>
@@ -1971,7 +2118,10 @@ function drawShippingSettings(root, d, alive) {
       toast(r.data.message, r.data.ok ? 'ok' : 'err');
       redraw(r.data.settings);
     });
+  test('#ss-test-sf', 'superfrete');
   test('#ss-test-me', 'melhorenvio');
+  loadSuperFreteAccount(alive);
+  wireShipmentsList(alive);
   test('#ss-test-co', 'correios');
   $('#ss-me-connect')?.addEventListener('click', async () => {
     const r = await api('/api/v1/admin/shipping/melhorenvio/authorize', {

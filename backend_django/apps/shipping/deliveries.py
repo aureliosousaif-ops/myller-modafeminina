@@ -188,6 +188,8 @@ def add_event(order, data, actor_name=None, source="MANUAL", external_id=None):
         raise DeliveryError("INVALID_TRANSITION", f"Não é possível registrar “{DELIVERY_STATUS[status]}” depois de “{current}”.", 409)
     if status == "SHIPPED" and not order.carrier:
         raise DeliveryError("CARRIER_REQUIRED", "Escolha a transportadora antes de marcar como enviado.", 409)
+    if status == "SHIPPED":
+        _require_paid_label(order)
     now = timezone.now()
     occurred = _parse_dt(data.get("occurredAt"), "occurredAt") or now
     if occurred > now + timedelta(minutes=5) or occurred < order.created_at - timedelta(days=1):
@@ -303,9 +305,16 @@ def _last_update(events, shipment):
     return max(stamps).isoformat() if stamps else None
 
 
-PROVIDER_LABELS = {"MELHOR_ENVIO": "Melhor Envio", "CORREIOS": "Correios (contrato da loja)", "MANUAL": "Cotação da loja"}
-LABEL_STATUS = {"NONE": "Sem etiqueta", "IN_CART": "No carrinho do Melhor Envio (não paga)", "PURCHASED": "Paga, aguardando geração",
-                "GENERATED": "Gerada, pronta para imprimir", "CANCELED": "Cancelada"}
+PROVIDER_LABELS = {"SUPERFRETE": "SuperFrete", "MELHOR_ENVIO": "Melhor Envio", "CORREIOS": "Correios (contrato da loja)", "MANUAL": "Cotação da loja"}
+LABEL_STATUS = {"NONE": "Sem etiqueta", "IN_CART": "Criada, aguardando pagamento", "PURCHASED": "Paga, pronta para imprimir",
+                "GENERATED": "Gerada com rastreio, pronta para imprimir", "CANCELED": "Cancelada"}
+
+
+def _require_paid_label(order):
+    """Envio pela SuperFrete só pode ser marcado como enviado com a etiqueta paga."""
+    shipment = _shipment_of(order)
+    if shipment and shipment.provider == "SUPERFRETE" and shipment.label_status not in ("PURCHASED", "GENERATED"):
+        raise DeliveryError("LABEL_NOT_PAID", "Pague a etiqueta na SuperFrete antes de marcar como enviado.", 409)
 
 
 def shipment_admin_payload(shipment):
@@ -319,7 +328,9 @@ def shipment_admin_payload(shipment):
         "package": shipment.package, "labelStatus": shipment.label_status,
         "labelStatusLabel": LABEL_STATUS.get(shipment.label_status, shipment.label_status),
         "labelPriceCents": shipment.label_price_cents, "providerProtocol": shipment.provider_protocol,
-        "labelSupported": shipment.provider == "MELHOR_ENVIO",
+        "labelSupported": shipment.provider in ("SUPERFRETE", "MELHOR_ENVIO"),
+        "labelPrintable": (shipment.label_status in ("PURCHASED", "GENERATED")) if shipment.provider == "SUPERFRETE" else shipment.label_status == "GENERATED",
+        "providerOrderId": shipment.provider_order_id,
         "trackingSyncedAt": shipment.tracking_synced_at.isoformat() if shipment.tracking_synced_at else None,
         "lastError": shipment.last_error,
         "quoteId": str(shipment.quote_id) if shipment.quote_id else None,

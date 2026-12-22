@@ -22,3 +22,7 @@ urlpatterns += [
     path("orders/<uuid:order_id>/shipment/label/print", views.admin_shipment_label_print),
     path("orders/<uuid:order_id>/shipment/tracking/sync", views.admin_shipment_tracking_sync),
 ]
+urlpatterns += [
+    path("shipping/superfrete/account", views.admin_superfrete_account),
+    path("shipping/shipments", views.admin_shipments),
+]

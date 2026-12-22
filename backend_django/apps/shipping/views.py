@@ -97,7 +97,7 @@ def _delivery_error(e):
 def _delivery_row(o):
     customer = o.customer.full_name if o.customer_id else (o.shipping_recipient_name or "")
     return {
-        "id": str(o.id), "code": o.code, "status": o.status, "customerName": customer,
+        "id": str(o.id), "code": o.code, "status": o.status, "paymentStatus": o.payment_status, "customerName": customer,
         "city": o.shipping_city, "state": o.shipping_state, "cep": o.shipping_cep,
         "deliveryStatus": o.delivery_status,
         "phone": o.shipping_phone if o.carrier == "PICKUP" else None,
@@ -193,6 +193,7 @@ from . import labels as shipping_labels
 from . import tracking as shipping_tracking
 from .providers import correios as correios_api
 from .providers import melhorenvio as me_api
+from .providers import superfrete as sf_api
 
 OAUTH_STATE_KEY = "melhorenvio:oauth-state:{state}"
 
@@ -369,8 +370,9 @@ STORE_KEYS = {
 INTEGRATION_KEYS = {
     ship_config.MELHOR_ENVIO: {"environment": "environment", "clientId": "client_id", "redirectUri": "redirect_uri", "userAgent": "user_agent"},
     ship_config.CORREIOS: {"environment": "environment", "username": "username", "postcard": "postcard", "contract": "contract", "dr": "dr", "services": "services"},
+    ship_config.SUPERFRETE: {"environment": "environment", "userAgent": "user_agent", "services": "services"},
 }
-SCOPE_PATHS = {"melhorenvio": ship_config.MELHOR_ENVIO, "correios": ship_config.CORREIOS}
+SCOPE_PATHS = {"melhorenvio": ship_config.MELHOR_ENVIO, "correios": ship_config.CORREIOS, "superfrete": ship_config.SUPERFRETE}
 TEST_THROTTLE_KEY = "shipping:settings:test:{scope}"
 
 
@@ -447,7 +449,15 @@ def _settings_payload():
         "tokenExpiresAt": token.expires_at.isoformat() if token and token.expires_at else None,
     })
     co = integration(ship_config.CORREIOS, correios_api, {})
-    return {"store": store, "melhorEnvio": me, "correios": co, "encryptionReady": crypto.encryption_ready()}
+    sf = integration(ship_config.SUPERFRETE, sf_api, {
+        "missingForLabels": [ship_config.label(n) for n in sf_api.missing_settings(for_labels=True) if n not in sf_api.missing_settings()],
+        "token": {"set": bool(sf_api.token_hint()), "hint": sf_api.token_hint(), "envName": sf_api.TOKEN_ENV[sf_api.environment()]},
+        "webhook": {"secretSet": bool(sf_api.webhook_secret()), "envName": sf_api.WEBHOOK_SECRET_ENV[sf_api.environment()],
+                    "path": "/api/v1/shipping/superfrete/webhook",
+                    "events": ["order.created", "order.released", "order.generated", "order.posted", "order.delivered", "order.cancelled", "tracking.updated"]},
+        "defaultServices": sf_api.DEFAULT_SERVICES,
+    })
+    return {"store": store, "superfrete": sf, "melhorEnvio": me, "correios": co, "encryptionReady": crypto.encryption_ready()}
 
 
 def _settings_guard(request, write):
@@ -517,8 +527,8 @@ def _run_test(scope):
     """Cota um pacote de exemplo do CEP de origem para ele mesmo. Não compra nada."""
     from .providers.base import NotConfigured, ProviderError, Unauthorized
 
-    module = me_api if scope == ship_config.MELHOR_ENVIO else correios_api
-    name = "Melhor Envio" if module is me_api else "Correios"
+    module = {ship_config.MELHOR_ENVIO: me_api, ship_config.SUPERFRETE: sf_api}.get(scope, correios_api)
+    name = {me_api: "Melhor Envio", sf_api: "SuperFrete"}.get(module, "Correios")
     missing = module.missing_settings()
     if missing:
         return False, "Configuração incompleta. Falta: " + ", ".join(ship_config.label(n) for n in missing) + "."
@@ -554,3 +564,108 @@ def admin_shipping_settings_test(request, provider):
     ok, message = _run_test(scope)
     ship_config.record_check(scope, ok, message)
     return _no_store(Response({"success": True, "data": {"ok": ok, "message": ship_config.scrub(message), "settings": _settings_payload()}}))
+
+
+
+# ---------------------------------------------------------------------------
+# SuperFrete: webhook público, conta (saldo) e envios para o painel.
+# ---------------------------------------------------------------------------
+@csrf_exempt
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def superfrete_webhook(request):
+    """Recebe eventos da SuperFrete. Só aceita corpo assinado (X-ME-Signature, HMAC-SHA256 hex)."""
+    raw = request.body or b""
+    if len(raw) > 64 * 1024 or not sf_api.verify_webhook(raw, request.headers.get("X-ME-Signature", "")):
+        return _err("INVALID_SIGNATURE", "Assinatura inválida.", 401)
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return _err("INVALID_INPUT", "Corpo inválido.", 400)
+    result = shipping_tracking.handle_sf_webhook(payload)
+    return Response({"success": True, "data": {"result": result}})
+
+
+@api_view(["GET"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_superfrete_account(request):
+    """Situação da conexão e saldo da carteira (quando a API informa). Nunca devolve o token."""
+    if not _perm(request, "deliveries:read"): return _forbidden("deliveries:read")
+    from .providers.base import ProviderError, Unauthorized
+
+    data = {"enabled": ship_config.enabled(ship_config.SUPERFRETE), "environment": sf_api.environment(),
+            "configured": sf_api.is_configured(),
+            "missing": [ship_config.label(n) for n in sf_api.missing_settings()],
+            "connection": "not_configured", "account": None, "message": None}
+    if sf_api.missing_settings():
+        return _no_store(Response({"success": True, "data": data}))
+    if not cache.add("superfrete:account:throttle", 1, timeout=5):
+        cached = cache.get("superfrete:account:last")
+        if cached:
+            return _no_store(Response({"success": True, "data": cached}))
+    try:
+        data["account"] = sf_api.account()
+        data["connection"] = "ok"
+        balance = data["account"].get("balanceCents")
+        if balance is not None and balance <= 0:
+            data["message"] = "Carteira SuperFrete sem saldo: recarregue antes de pagar etiquetas."
+    except Unauthorized:
+        data["connection"], data["message"] = "unauthorized", "A SuperFrete recusou o token deste ambiente."
+    except ProviderError as e:
+        data["connection"], data["message"] = "unavailable", ship_config.scrub(e.message)
+    cache.set("superfrete:account:last", data, 60)
+    return _no_store(Response({"success": True, "data": data}))
+
+
+SHIPMENT_FILTERS = {
+    "awaiting": "Pagos aguardando etiqueta",
+    "in_progress": "Etiqueta criada ou paga, ainda não enviada",
+    "errors": "Com falha na última tentativa",
+    "history": "Histórico de envios",
+}
+
+
+@api_view(["GET"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_shipments(request):
+    """Envios pela SuperFrete por situação: aguardando etiqueta, em andamento, com falha e histórico."""
+    if not _perm(request, "deliveries:read"): return _forbidden("deliveries:read")
+    from .models import Shipment, ShippingWebhookEvent
+
+    kind = str(request.query_params.get("filter") or "awaiting")
+    if kind not in SHIPMENT_FILTERS:
+        return _err("INVALID_INPUT", "Filtro inválido.", 400)
+    qs = Shipment.objects.select_related("order").exclude(order__carrier="PICKUP")
+    if kind == "awaiting":
+        qs = qs.filter(provider=sf_api.PROVIDER, label_status__in=("NONE", "CANCELED"), order__payment_status="PAID",
+                       order__status__in=("PAID", "PICKING")).order_by("order__created_at")
+    elif kind == "in_progress":
+        qs = qs.filter(provider=sf_api.PROVIDER, label_status__in=("IN_CART", "PURCHASED", "GENERATED"),
+                       order__status__in=("PAID", "PICKING")).order_by("order__created_at")
+    elif kind == "errors":
+        qs = qs.filter(provider=sf_api.PROVIDER).exclude(last_error__isnull=True).exclude(last_error="").order_by("-updated_at")
+    else:
+        qs = qs.order_by("-updated_at")
+    rows = list(qs[:100])
+    last_events = {}
+    ids = [r.provider_order_id for r in rows if r.provider_order_id]
+    for ev in ShippingWebhookEvent.objects.filter(provider_order_id__in=ids).order_by("received_at"):
+        last_events[ev.provider_order_id] = {"event": ev.event, "at": ev.received_at.isoformat()}
+    items = [{
+        "orderId": str(r.order_id), "code": r.order.code, "orderStatus": r.order.status,
+        "paymentStatus": r.order.payment_status, "provider": r.provider,
+        "providerLabel": dlv.PROVIDER_LABELS.get(r.provider, r.provider),
+        "carrier": r.carrier_name, "service": r.service_name, "priceCents": r.price_cents,
+        "labelStatus": r.label_status, "labelStatusLabel": dlv.LABEL_STATUS.get(r.label_status, r.label_status),
+        "labelPriceCents": r.label_price_cents, "trackingCode": r.order.tracking_code,
+        "deliveryStatus": r.order.delivery_status,
+        "deliveryStatusLabel": dlv.DELIVERY_STATUS.get(r.order.delivery_status) if r.order.delivery_status else None,
+        "lastError": r.last_error, "lastWebhook": last_events.get(r.provider_order_id),
+        "city": r.order.shipping_city, "state": r.order.shipping_state,
+        "createdAt": r.order.created_at.isoformat() if r.order.created_at else None,
+        "updatedAt": r.updated_at.isoformat() if r.updated_at else None,
+    } for r in rows]
+    return _no_store(Response({"success": True, "data": {"filter": kind, "filters": SHIPMENT_FILTERS, "items": items}}))

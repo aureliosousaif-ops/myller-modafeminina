@@ -169,6 +169,12 @@ def admin_order_status(request, order_id):
         has_paid = o.payments.filter(status='PAID').exists()
         if not has_paid:
             return Response({"success":False,"error":{"code":"PAYMENT_NOT_CONFIRMED","message":"Não é possível marcar como PAID sem pagamento confirmado."}}, status=409)
+    if new_status == 'SHIPPED':
+        from apps.shipping.deliveries import DeliveryError, _require_paid_label
+        try:
+            _require_paid_label(o)
+        except DeliveryError as e:
+            return Response({"success":False,"error":{"code":e.code,"message":e.message}}, status=409)
     if new_status == 'CANCELED':
         if o.payment_status == 'PAID':
             return Response({"success":False,"error":{"code":"PAID_ORDER_CANCEL_BLOCKED","message":"Pedido pago não pode ser cancelado por aqui: o estorno precisa ser feito no provedor do pagamento (Mercado Pago ou Asaas)."}}, status=409)

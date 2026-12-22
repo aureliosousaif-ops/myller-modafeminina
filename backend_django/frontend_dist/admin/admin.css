@@ -2314,3 +2314,18 @@ dialog::backdrop {
 .cms-photo-opt[aria-pressed='true'] {
   border-color: var(--gold, #d4b45a);
 }
+
+/* Integrações de frete antigas (recolhidas) */
+.legacy-integrations > summary {
+  cursor: pointer;
+  list-style: none;
+}
+.legacy-integrations > summary::-webkit-details-marker {
+  display: none;
+}
+.legacy-integrations[open] > summary {
+  margin-bottom: 16px;
+}
+#sf-ship-tabs {
+  margin-bottom: 12px;
+}

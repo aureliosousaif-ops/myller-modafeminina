@@ -26,7 +26,7 @@ class ShippingQuote(models.Model):
 class Shipment(models.Model):
     """Frete escolhido no pedido e a etiqueta. Um envio por pedido."""
 
-    PROVIDERS = ("MELHOR_ENVIO", "CORREIOS", "MANUAL")
+    PROVIDERS = ("SUPERFRETE", "MELHOR_ENVIO", "CORREIOS", "MANUAL")  # MELHOR_ENVIO/CORREIOS: só histórico
     LABEL_STATUS = ("NONE", "IN_CART", "PURCHASED", "GENERATED", "CANCELED")
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -41,7 +41,7 @@ class Shipment(models.Model):
     delivery_days_max = models.PositiveSmallIntegerField(null=True, blank=True)
     package = models.JSONField(default=dict)  # peso e medidas usados na cotação
     label_status = models.CharField(max_length=16, default="NONE")
-    provider_order_id = models.CharField(max_length=64, null=True, blank=True)  # id da etiqueta no Melhor Envio
+    provider_order_id = models.CharField(max_length=64, null=True, blank=True)  # id da etiqueta no fornecedor (SuperFrete)
     provider_protocol = models.CharField(max_length=64, null=True, blank=True)
     label_price_cents = models.IntegerField(null=True, blank=True)
     label_purchased_at = models.DateTimeField(null=True, blank=True)
@@ -84,7 +84,7 @@ class ShippingSetting(models.Model):
     MYLLER_SETTINGS_ENCRYPTION_KEY), que nunca voltam ao navegador.
     """
 
-    scope = models.CharField(primary_key=True, max_length=20)  # STORE | MELHOR_ENVIO | CORREIOS
+    scope = models.CharField(primary_key=True, max_length=20)  # STORE | SUPERFRETE | MELHOR_ENVIO | CORREIOS
     enabled = models.BooleanField(default=True)
     values = models.JSONField(default=dict, blank=True)
     secrets_enc = models.JSONField(default=dict, blank=True)
@@ -97,3 +97,21 @@ class ShippingSetting(models.Model):
     class Meta:
         managed = True
         db_table = "shipping_settings"
+
+
+class ShippingWebhookEvent(models.Model):
+    """Registro dos webhooks de frete recebidos (sem dados pessoais). `dedupe_key` garante idempotência."""
+
+    id = models.BigAutoField(primary_key=True)
+    provider = models.CharField(max_length=16)
+    event = models.CharField(max_length=40)
+    provider_order_id = models.CharField(max_length=64)
+    dedupe_key = models.CharField(max_length=120, unique=True)
+    data = models.JSONField(default=dict, blank=True)  # situação, rastreio e datas; nada de endereço ou documento
+    result = models.CharField(max_length=20, default="received")  # processed | unknown_order | received
+    received_at = models.DateTimeField()
+
+    class Meta:
+        managed = True
+        db_table = "shipping_webhook_events"
+        indexes = [models.Index(fields=["provider_order_id", "received_at"], name="idx_ship_webhook_order")]

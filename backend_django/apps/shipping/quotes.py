@@ -1,4 +1,7 @@
-"""Cotação central: consulta Melhor Envio e Correios em paralelo, junta, tira duplicadas e classifica.
+"""Cotação central: consulta a SuperFrete (integrador único), tira duplicadas e classifica.
+
+Melhor Envio e Correios diretos saíram do fluxo ativo; os nomes continuam em PROVIDER_LABELS só para
+mostrar pedidos antigos.
 
 Peso, medidas e valores vêm sempre do banco. Uma integração que falhar não derruba a outra.
 """
@@ -13,12 +16,13 @@ from datetime import timedelta
 from django.db import connections
 from django.utils import timezone
 
-from .providers import correios, melhorenvio
+from .providers import correios, melhorenvio, superfrete
 from .providers.base import NotConfigured, ProviderError
 
 logger = logging.getLogger("myller.shipping")
-PROVIDERS = {melhorenvio.PROVIDER: melhorenvio, correios.PROVIDER: correios}
-PROVIDER_LABELS = {melhorenvio.PROVIDER: melhorenvio.LABEL, correios.PROVIDER: correios.LABEL, "MANUAL": "Cotação da loja"}
+PROVIDERS = {superfrete.PROVIDER: superfrete}
+PROVIDER_LABELS = {superfrete.PROVIDER: superfrete.LABEL, melhorenvio.PROVIDER: melhorenvio.LABEL,
+                   correios.PROVIDER: correios.LABEL, "MANUAL": "Cotação da loja"}
 QUOTE_TTL = timedelta(minutes=30)
 # Mesmo serviço nas duas integrações: só mostra os dois se a diferença for relevante.
 DUPLICATE_PRICE_CENTS = 100

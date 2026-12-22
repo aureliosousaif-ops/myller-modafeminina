@@ -20,8 +20,8 @@ from django.utils import timezone
 
 logger = logging.getLogger(__name__)
 
-STORE, MELHOR_ENVIO, CORREIOS = "STORE", "MELHOR_ENVIO", "CORREIOS"
-SCOPES = (STORE, MELHOR_ENVIO, CORREIOS)
+STORE, MELHOR_ENVIO, CORREIOS, SUPERFRETE = "STORE", "MELHOR_ENVIO", "CORREIOS", "SUPERFRETE"
+SCOPES = (STORE, MELHOR_ENVIO, CORREIOS, SUPERFRETE)
 
 # nome da variável -> (escopo, campo, é segredo, rótulo)
 FIELDS = {
@@ -51,7 +51,17 @@ FIELDS = {
     "CORREIOS_CONTRACT": (CORREIOS, "contract", False, "Contrato"),
     "CORREIOS_DR": (CORREIOS, "dr", False, "DR do contrato"),
     "CORREIOS_SERVICES": (CORREIOS, "services", False, "Serviços do contrato"),
+    "SUPERFRETE_ENVIRONMENT": (SUPERFRETE, "environment", False, "Ambiente da SuperFrete"),
+    "SUPERFRETE_USER_AGENT": (SUPERFRETE, "user_agent", False, "Identificação (User-Agent com e-mail técnico)"),
+    "SUPERFRETE_SERVICES": (SUPERFRETE, "services", False, "Serviços cotados"),
+    "SUPERFRETE_SANDBOX_TOKEN": (SUPERFRETE, "sandbox_token", True, "Token da SuperFrete (sandbox)"),
+    "SUPERFRETE_TOKEN": (SUPERFRETE, "token", True, "Token da SuperFrete (produção)"),
+    "SUPERFRETE_SANDBOX_WEBHOOK_SECRET": (SUPERFRETE, "sandbox_webhook_secret", True, "Segredo do webhook (sandbox)"),
+    "SUPERFRETE_WEBHOOK_SECRET": (SUPERFRETE, "webhook_secret", True, "Segredo do webhook (produção)"),
 }
+# Segredos lidos só de variáveis de ambiente (nenhum hoje; os da SuperFrete também podem vir do painel, cifrados).
+ENV_ONLY_SECRETS = ()
+ENV_ONLY_LABELS = {}
 BY_FIELD = {(scope, field): name for name, (scope, field, _s, _l) in FIELDS.items()}
 PACKAGE_FIELDS = ("package_weight_grams", "package_length_cm", "package_width_cm", "package_height_cm")
 DECLARED_MODES = {"ITEMS": "Valor das peças", "FIXED": "Valor fixo por envio", "NONE": "Não declarar"}
@@ -75,6 +85,8 @@ class SettingsError(ValueError):
 def label(name):
     if " ou " in name:  # ex.: "MELHORENVIO_SENDER_DOCUMENT ou MELHORENVIO_SENDER_COMPANY_DOCUMENT"
         return " ou ".join(label(part.strip()) for part in name.split(" ou "))
+    if name in ENV_ONLY_LABELS:
+        return ENV_ONLY_LABELS[name]
     return FIELDS.get(name, (None, None, None, name))[3]
 
 
@@ -287,6 +299,20 @@ def pickup():
 def clean_integration(scope, data):
     """Valores não secretos de uma integração."""
     out = {}
+    if scope == SUPERFRETE:
+        env_ = str(data.get("environment") or "sandbox").lower()
+        if env_ not in ("sandbox", "production"):
+            raise SettingsError("environment", "Ambiente inválido.")
+        out["environment"] = env_
+        agent = _text(data, "userAgent", 120)
+        if agent and "@" not in agent:
+            raise SettingsError("userAgent", "Inclua o e-mail de contato técnico, ex.: MYLLER Loja (contato@dominio).")
+        out["user_agent"] = agent
+        codes = [c.strip() for c in str(data.get("services") or "").split(",") if c.strip()]
+        if any(c not in ("1", "2", "3", "17", "31", "33") for c in codes):
+            raise SettingsError("services", "Serviços: use os códigos 1 (PAC), 2 (SEDEX), 17 (Mini Envios), 3 (Jadlog), 31 (Loggi) ou 33 (J&T).")
+        out["services"] = ",".join(dict.fromkeys(codes))
+        return out
     if scope == MELHOR_ENVIO:
         env_ = str(data.get("environment") or "sandbox").lower()
         if env_ not in ("sandbox", "production"):
@@ -339,7 +365,8 @@ def clean_integration(scope, data):
     return out
 
 
-SECRET_FIELDS = {MELHOR_ENVIO: {"clientSecret": "client_secret", "accessToken": "access_token"}, CORREIOS: {"accessCode": "access_code"}}
+SECRET_FIELDS = {MELHOR_ENVIO: {"clientSecret": "client_secret", "accessToken": "access_token"}, CORREIOS: {"accessCode": "access_code"}, SUPERFRETE: {"sandboxToken": "sandbox_token", "token": "token",
+                 "sandboxWebhookSecret": "sandbox_webhook_secret", "webhookSecret": "webhook_secret"}}
 
 
 def clean_secrets(scope, data):
@@ -410,6 +437,8 @@ def save_integration(scope, data, admin_name):
         row.updated_by_name = (admin_name or "")[:120]
         row.updated_at = timezone.now()
         row.save()
+    if scope == SUPERFRETE:
+        cache.delete("superfrete:account:last")
     if scope == CORREIOS:
         from .providers import correios
 
@@ -440,6 +469,10 @@ def scrub(text):
             for value in (get(name), os.environ.get(name, "")):
                 if value and len(value) >= 4:
                     text = text.replace(value, "••••")
+    for name in ENV_ONLY_SECRETS:
+        value = (os.environ.get(name) or "").strip()
+        if len(value) >= 4:
+            text = text.replace(value, "••••")
     return text
 
 

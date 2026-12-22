@@ -254,7 +254,7 @@ async function loadSavedAddresses() {
   }
 }
 
-/* ---------- Frete: cotação no servidor (Melhor Envio + Correios) ---------- */
+/* ---------- Frete: cotação no servidor (SuperFrete) ---------- */
 let shippingQuote = null; // { quoteId, options, partial, manualFallback }
 let shippingChoice = null; // chave da opção escolhida
 let shippingSort = 'price';

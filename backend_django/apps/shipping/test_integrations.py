@@ -1,4 +1,7 @@
-"""Frete com Melhor Envio + Correios: cotação, comparação, escolha, etiqueta, rastreio e permissões.
+"""Fluxo LEGADO (Melhor Envio + Correios diretos): cotação, comparação, escolha, etiqueta, rastreio.
+
+Esses integradores saíram do fluxo ativo (a SuperFrete os substituiu, veja test_superfrete.py), mas o
+código continua para pedidos antigos; aqui eles são religados só dentro do teste.
 
 Todas as chamadas externas são simuladas: nenhuma etiqueta real é comprada.
 """
@@ -90,6 +93,11 @@ class FreightBase(CouponCheckoutBase):
         self.env = mock.patch.dict(os.environ, ENV)
         self.env.start()
         self.addCleanup(self.env.stop)
+        from apps.shipping.providers import correios as _co, melhorenvio as _me
+
+        legacy = mock.patch.dict(quotes.PROVIDERS, {_me.PROVIDER: _me, _co.PROVIDER: _co}, clear=True)
+        legacy.start()
+        self.addCleanup(legacy.stop)
         self.me = FakeHttp({"/api/v2/me/shipment/calculate": (200, ME_QUOTE)})
         self.co = FakeHttp(correios_routes())
         for target, fake in (("apps.shipping.providers.melhorenvio.http_json", self.me), ("apps.shipping.providers.correios.http_json", self.co)):
