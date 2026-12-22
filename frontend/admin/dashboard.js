@@ -223,7 +223,7 @@ async function api(path, { method = 'GET', body, raw, headers = {} } = {}) {
 // ---------------------------------------------------------------------------
 // Primitivas de interface
 // ---------------------------------------------------------------------------
-function toast(message, kind = 'ok') {
+function toast(message, kind = 'ok', ms) {
   const box = $('#toasts');
   const el = document.createElement('div');
   el.className = `toast ${kind}`;
@@ -236,7 +236,7 @@ function toast(message, kind = 'ok') {
     if (box.matches(':popover-open')) box.hidePopover();
     box.showPopover();
   }
-  setTimeout(() => el.remove(), kind === 'err' ? 8000 : 4500);
+  setTimeout(() => el.remove(), ms ?? (kind === 'err' ? 8000 : 4500));
 }
 
 function setBusy(btn, busy) {
@@ -588,6 +588,8 @@ const VIEWS = [
 ];
 let renderSeq = 0;
 const navCounts = {};
+// Pedidos pagos que chegaram enquanto o painel estava aberto e ainda não foram vistos.
+let unseenPaid = 0;
 
 function allowedViews() {
   return VIEWS.filter((v) => can(v.perm));
@@ -636,7 +638,8 @@ async function navigate() {
   closeMenu();
   drawer.close();
   setNotice('');
-  document.title = `${view.label} | MYLLER Admin`;
+  if (view.id === 'orders') unseenPaid = 0;
+  document.title = `${unseenPaid ? `(${unseenPaid}) ` : ''}${view.label} | MYLLER Admin`;
   $('#page-title').textContent = view.label;
   $('#page-subtitle').textContent = view.subtitle;
   setActions('');
@@ -1153,6 +1156,8 @@ const DELIVERY_STATUS = {
   DELIVERY_FAILED: ['Tentativa sem sucesso', 'warn'],
   DELIVERED: ['Entregue', 'ok'],
   RETURNED: ['Devolvido', 'danger'],
+  READY_FOR_PICKUP: ['Pronto para retirada', 'gold'],
+  PICKED_UP: ['Retirado na loja', 'ok'],
 };
 const deliveryFilters = { tab: 'pending', q: '' };
 
@@ -1293,13 +1298,28 @@ async function openDelivery(id, onChange) {
     ? `<ol class="timeline">${d.events
         .map(
           (e) =>
-            `<li class="${e.status === 'DELIVERED' ? 'ok' : e.status === 'DELIVERY_FAILED' || e.status === 'RETURNED' ? 'danger' : ''}"><time>${esc(fmtDate(e.at))}${e.location ? ` · ${esc(e.location)}` : ''}</time>${esc(e.label)}${e.description ? ` — ${esc(e.description)}` : ''}${e.by ? `<span class="cell-sub"> por ${esc(e.by)}</span>` : ''}</li>`,
+            `<li class="${e.status === 'DELIVERED' || e.status === 'PICKED_UP' ? 'ok' : e.status === 'DELIVERY_FAILED' || e.status === 'RETURNED' ? 'danger' : ''}"><time>${esc(fmtDate(e.at))}${e.location ? ` · ${esc(e.location)}` : ''}</time>${esc(e.label)}${e.description ? ` — ${esc(e.description)}` : ''}${e.by ? `<span class="cell-sub"> por ${esc(e.by)}</span>` : ''}</li>`,
         )
         .join('')}</ol>`
     : '<p class="muted small" style="margin:0">Nenhuma movimentação registrada.</p>';
   const allowed = d.allowedEvents || [];
+  const isPickup = d.carrier === 'PICKUP';
+  const pk = d.pickup || {};
+  const pickupSection = isPickup
+    ? `<section><h3 class="section-title">Retirada na loja</h3>
+        <div class="box" style="display:grid;gap:12px;padding:16px">
+          <p class="small" style="margin:0">${esc(pk.address || 'Endereço da loja não configurado')}${pk.hours ? ` · ${esc(pk.hours)}` : ''}</p>
+          ${o.phone ? `<p class="small muted" style="margin:0">WhatsApp da cliente: ${esc(o.phone)}</p>` : ''}
+          <div style="display:flex;gap:10px;flex-wrap:wrap">
+            ${canWrite && allowed.includes('READY_FOR_PICKUP') ? `<button class="btn btn-primary" type="button" id="pk-ready">${pk.whatsappUrl ? 'Pronto para retirada · avisar no WhatsApp' : 'Marcar como pronto para retirada'}</button>` : ''}
+            ${d.status === 'READY_FOR_PICKUP' && pk.whatsappUrl ? `<a class="btn btn-ghost" href="${esc(pk.whatsappUrl)}" target="_blank" rel="noopener noreferrer">Avisar a cliente no WhatsApp</a>` : ''}
+            ${canWrite && allowed.includes('PICKED_UP') ? `<button class="btn btn-primary" type="button" id="pk-done">Confirmar que a cliente retirou</button>` : ''}
+          </div>
+          ${pk.whatsappUrl ? '' : '<p class="hint small muted" style="margin:0">O pedido não tem um telefone válido: avise a cliente por outro meio.</p>'}
+        </div></section>`
+    : '';
   const eventForm =
-    canWrite && allowed.length
+    canWrite && allowed.length && !isPickup
       ? `<section><h3 class="section-title">Registrar movimentação</h3>
         <form id="dv-event" class="form-grid">
           <label class="field"><span>Situação</span><select class="select" id="dv-status" required>${allowed
@@ -1314,10 +1334,15 @@ async function openDelivery(id, onChange) {
       : '';
   drawer.open({
     title: `Entrega · ${o.code}`,
-    subtitle: `${o.customerName || ''} · ${o.city || ''}/${o.state || ''} · CEP ${o.cep || '—'}`,
+    subtitle: isPickup
+      ? `${o.customerName || ''} · Retirada na loja`
+      : `${o.customerName || ''} · ${o.city || ''}/${o.state || ''} · CEP ${o.cep || '—'}`,
     body: `
       <div style="display:flex;gap:8px;flex-wrap:wrap">${badge(ORDER_STATUS, o.status)}${d.status ? badge(DELIVERY_STATUS, d.status) : '<span class="badge">Sem movimentação</span>'}${d.late ? '<span class="badge warn">Previsão vencida</span>' : ''}</div>
-      <section><h3 class="section-title">Dados do envio</h3>
+      ${
+        isPickup
+          ? pickupSection
+          : `<section><h3 class="section-title">Dados do envio</h3>
         <form id="dv-details" class="form-grid">
           <label class="field"><span>Transportadora</span><select class="select" id="dv-carrier" ${ro}><option value="">Selecione</option>${carrierOpts}</select></label>
           <label class="field" id="dv-carrier-name-wrap" ${d.carrier === 'OTHER' ? '' : 'hidden'}><span>Nome da transportadora</span><input class="input" id="dv-carrier-name" maxlength="60" value="${esc(d.carrierName || '')}" ${ro}></label>
@@ -1328,11 +1353,46 @@ async function openDelivery(id, onChange) {
           ${canWrite ? '<div class="span-2"><button class="btn btn-ghost" type="submit" id="dv-save">Salvar dados do envio</button></div>' : ''}
         </form>
       </section>
-      ${shipmentSection(o, d, canWrite)}
+      ${shipmentSection(o, d, canWrite)}`
+      }
       ${eventForm}
       <section><h3 class="section-title">Movimentações</h3>${events}</section>`,
   });
   wireShipmentActions(id, o, d, onChange);
+  const pickupEvent = async (status, btn, win) => {
+    setBusy(btn, true);
+    const r = await api(`/api/v1/admin/orders/${encodeURIComponent(id)}/delivery/events`, {
+      method: 'POST',
+      body: { status, occurredAt: new Date().toISOString() },
+    });
+    setBusy(btn, false);
+    if (!r.ok) {
+      win?.close();
+      toast(r.error, 'err');
+      return;
+    }
+    const url = r.data?.delivery?.pickup?.whatsappUrl;
+    if (win && url) win.location.href = url;
+    else win?.close();
+    toast(`${o.code}: ${(DELIVERY_STATUS[status] || [status])[0]}.`);
+    onChange?.();
+    openDelivery(id, onChange);
+  };
+  $('#pk-ready')?.addEventListener('click', (e) => {
+    // A janela abre já no clique (senão o navegador bloqueia) e recebe o link do WhatsApp depois.
+    const win = pk.whatsappUrl ? window.open('', '_blank') : null;
+    if (win) win.opener = null;
+    pickupEvent('READY_FOR_PICKUP', e.currentTarget, win);
+  });
+  $('#pk-done')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const yes = await confirmDialog({
+      title: 'Confirmar retirada?',
+      text: `O pedido ${o.code} será marcado como retirado na loja e concluído.`,
+      okLabel: 'Confirmar retirada',
+    });
+    if (yes) pickupEvent('PICKED_UP', btn, null);
+  });
   $('#dv-carrier')?.addEventListener('change', (e) => {
     $('#dv-carrier-name-wrap').hidden = e.target.value !== 'OTHER';
   });
@@ -4926,6 +4986,7 @@ async function init() {
   buildNav();
   window.addEventListener('hashchange', navigate);
   await navigate();
+  startPaidAlerts();
   if (
     can('orders:read:awaiting-shipping') &&
     currentViewId() !== 'overview' &&
@@ -4937,6 +4998,112 @@ async function init() {
       buildNav();
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Alerta de pedido novo pago (som, aviso na tela e notificação do navegador)
+// ---------------------------------------------------------------------------
+const PAID_SEEN_KEY = 'myller_admin_paid_seen';
+
+function paidBeep() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    const ctx = new Ctx();
+    [0, 0.25].forEach((at) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.frequency.value = 880;
+      gain.gain.setValueAtTime(0.0001, ctx.currentTime + at);
+      gain.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + at + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + at + 0.2);
+      osc.start(ctx.currentTime + at);
+      osc.stop(ctx.currentTime + at + 0.22);
+    });
+  } catch {
+    // Sem som disponível: o aviso na tela continua.
+  }
+}
+
+function refreshTitle() {
+  const base = document.title.replace(/^\(\d+\) /, '');
+  document.title = `${unseenPaid ? `(${unseenPaid}) ` : ''}${base}`;
+}
+
+async function checkPaidOrders() {
+  const since = window.localStorage.getItem(PAID_SEEN_KEY);
+  const r = await api(
+    `/api/v1/admin/orders/paid-feed${since ? `?since=${encodeURIComponent(since)}` : ''}`,
+  );
+  if (!r.ok) return;
+  const { now, items, toHandle } = r.data;
+  window.localStorage.setItem(PAID_SEEN_KEY, now);
+  if (navCounts.orders !== toHandle) {
+    navCounts.orders = toHandle;
+    buildNav();
+  }
+  // Na primeira vez neste computador só marca o ponto de partida (sem alertar pedidos antigos).
+  if (!since || !items.length) return;
+  if (currentViewId() !== 'orders') unseenPaid += items.length;
+  refreshTitle();
+  const o = items[0];
+  const msg =
+    items.length === 1
+      ? `Novo pedido pago: ${o.code} · ${o.customerName} · ${money(o.totalCents)}${o.deliveryMethod === 'PICKUP' ? ' · retirada na loja' : ''}`
+      : `${items.length} novos pedidos pagos. O último: ${o.code} · ${money(o.totalCents)}`;
+  toast(msg, 'ok', 20000);
+  paidBeep();
+  if ('Notification' in window && window.Notification.permission === 'granted') {
+    const n = new window.Notification('MYLLER · novo pedido pago', {
+      body: msg,
+      tag: 'myller-paid',
+    });
+    n.onclick = () => {
+      window.focus();
+      location.hash = '#/orders';
+      n.close();
+    };
+  }
+  if (currentViewId() === 'orders' || currentViewId() === 'overview') navigate();
+}
+
+function notifyButton() {
+  if (!('Notification' in window) || window.Notification.permission !== 'default') return;
+  const logout = $('#logout-btn');
+  if (!logout || $('#notify-btn')) return;
+  const btn = document.createElement('button');
+  btn.className = 'nav-item';
+  btn.id = 'notify-btn';
+  btn.type = 'button';
+  btn.innerHTML = `${icon('info')}<span>Ativar alertas de pedido</span>`;
+  btn.addEventListener('click', async () => {
+    const res = await window.Notification.requestPermission();
+    btn.remove();
+    toast(
+      res === 'granted'
+        ? 'Alertas ativados: avisamos quando entrar um pedido pago.'
+        : 'Sem permissão do navegador: o aviso continua aparecendo aqui no painel.',
+      res === 'granted' ? 'ok' : 'info',
+    );
+  });
+  logout.before(btn);
+}
+
+function startPaidAlerts() {
+  if (!can('orders:read')) return;
+  notifyButton();
+  checkPaidOrders();
+  window.setInterval(() => {
+    if (!document.hidden) checkPaidOrders();
+  }, 45000);
+  // Aba em segundo plano: confere com menos frequência e logo ao voltar.
+  window.setInterval(() => {
+    if (document.hidden) checkPaidOrders();
+  }, 120000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) checkPaidOrders();
+  });
 }
 
 init();

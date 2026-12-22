@@ -648,20 +648,19 @@
           <div class="total-row">
             <span>Total no Pix</span><strong id="cartTotal">R$ 0,00</strong>
           </div>
-          <p class="ship-note">
-            Frete calculado no atendimento — mais barato para todo o Tocantins!
-          </p>
-                    <a class="btn btn--primary btn--block" id="siteCheckoutBtn" href="/checkout/">Pagar no site via Pix</a>
-          <a
-            class="btn btn--ghost btn--block"
-            id="checkoutBtn"
-            href="#contato"
-            target="_blank"
-            rel="noopener noreferrer"
-            ><svg class="ico ico--fill" aria-hidden="true"><use href="#i-wa" /></svg>Finalizar
-            pedido pelo WhatsApp</a
-          >
-          <p class="cart-note" style="margin-top:8px;font-size:12px;opacity:.8;">Pagamento no site em ambiente sandbox (teste). A confirmação final é feita pelo servidor.</p>
+          <p class="ship-note">Frete calculado pelo CEP no checkout, ou retire na loja sem frete.</p>
+          <p class="cart-choice__title">Como você quer finalizar?</p>
+          <div class="cart-choice">
+            <a class="cart-choice__opt cart-choice__opt--main" id="siteCheckoutBtn" href="/checkout/">
+              <span class="cart-choice__ico" aria-hidden="true">PIX</span>
+              <span class="cart-choice__txt"><strong>Pagar no site com Pix</strong><small>Confirmação automática na hora</small></span>
+            </a>
+            <span class="cart-choice__or" aria-hidden="true">ou</span>
+            <a class="cart-choice__opt" id="checkoutBtn" href="#contato" target="_blank" rel="noopener noreferrer">
+              <span class="cart-choice__ico cart-choice__ico--wa" aria-hidden="true"><svg class="ico ico--fill"><use href="#i-wa" /></svg></span>
+              <span class="cart-choice__txt"><strong>Pedir pelo WhatsApp</strong><small>Fale com a loja e combine tudo</small></span>
+            </a>
+          </div>
         </div>
       </div>
     </div>

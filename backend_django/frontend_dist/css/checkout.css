@@ -546,3 +546,114 @@ body.checkout-page  {
   background: #eef6fb;
   color: #0b1017;
 }
+
+/* Rádios não herdam a largura total dos campos */
+.checkout-form input[type='radio'],
+.checkout-form input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  margin: 2px 0 0;
+  flex: none;
+  accent-color: #285c80;
+}
+
+/* Método de pagamento e entrega: cartões com respiro */
+.checkout-form .checkout-methods {
+  display: grid;
+  gap: 10px;
+}
+.checkout-form .checkout-method {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 12px;
+  align-items: start;
+  padding: 16px;
+  border: 1px solid #285c80;
+  border-radius: 12px;
+  background: #f4f8fb;
+  box-shadow: inset 0 0 0 1px #285c80;
+  cursor: pointer;
+}
+.checkout-method span,
+.checkout-delivery__option span {
+  display: grid;
+  gap: 4px;
+  line-height: 1.35;
+}
+.checkout-method strong,
+.checkout-delivery__option strong {
+  color: #0b1017;
+  font-size: 1rem;
+}
+.checkout-method small,
+.checkout-delivery__option small {
+  color: #4b5e6a;
+  font-size: 0.86rem;
+}
+.checkout-form .checkout-delivery__options {
+  gap: 12px;
+}
+.checkout-form .checkout-delivery__option {
+  padding: 16px;
+  gap: 12px;
+}
+
+/* Tela do PIX */
+.payment-panel .pay-providers {
+  gap: 12px;
+}
+.payment-panel .pay-provider {
+  padding: 16px 18px;
+  min-height: 80px;
+}
+.payment-panel .pay-provider__text {
+  gap: 4px;
+  line-height: 1.35;
+}
+.payment-panel .pay-form {
+  gap: 10px;
+  margin-top: 20px;
+  max-width: none;
+}
+.pay-form label {
+  font-weight: 600;
+  color: #0b1017;
+}
+.pay-form .btn,
+#copy-pix-btn {
+  width: 100%;
+  min-height: 48px;
+}
+.payment-panel .pix-result {
+  display: grid;
+  gap: 12px;
+  padding: 20px;
+  text-align: center;
+}
+#pix-code {
+  display: grid;
+  gap: 12px;
+  justify-items: center;
+}
+#pix-code label {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+  font-weight: 600;
+}
+#pix-copy {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid #d7dde2;
+  border-radius: 10px;
+  font: 0.8rem/1.4 ui-monospace, monospace;
+  word-break: break-all;
+  resize: none;
+}
+.checkout-delivery__option .checkout-delivery__free {
+  color: #1f5f37;
+  font-weight: 600;
+}

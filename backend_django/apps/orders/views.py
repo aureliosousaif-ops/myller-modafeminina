@@ -1,9 +1,10 @@
 import re
+from datetime import datetime, timedelta
 import secrets
 
 from django.utils import timezone
 from django.db import IntegrityError
-from django.db.models import Q, Count
+from django.db.models import Q, Count, Min
 from apps.core.pagination import parse_page, pagination_payload
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import AllowAny
@@ -47,6 +48,40 @@ ALLOWED_TRANSITIONS = {
   'CANCELED': [],
   'PAYMENT_REVIEW': ['PENDING', 'PAID', 'CANCELED'],
 }
+
+
+@api_view(["GET"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_paid_feed(request):
+    """Pedidos que ficaram pagos depois de `since` (alerta de pedido novo no painel).
+
+    A hora do pagamento é a primeira vez que o histórico registrou o pedido como pago,
+    então mudanças de etapa depois disso não repetem o alerta.
+    """
+    if not _perm(request,'orders:read'): return _forbidden('orders:read')
+    now=timezone.now()
+    since=None
+    raw=(request.query_params.get('since') or '').strip()
+    if raw:
+        try:
+            since=datetime.fromisoformat(raw.replace('Z','+00:00'))
+            if timezone.is_naive(since): since=timezone.make_aware(since)
+        except ValueError:
+            since=None
+    if since is None or since > now:
+        since=now
+    since=max(since, now-timedelta(days=2))
+    qs=(Order.objects.filter(payment_status='PAID').exclude(status='CANCELED').select_related('customer')
+        .annotate(paid_at=Min('events__created_at', filter=Q(events__payment_status='PAID')))
+        .filter(paid_at__gt=since).order_by('-paid_at')[:20])
+    items=[{"id":str(o.id),"code":o.code,"customerName":(o.customer.full_name if o.customer_id else o.shipping_recipient_name) or "",
+            "totalCents":o.total_cents,"paidAt":o.paid_at.isoformat(),
+            "deliveryMethod":("PICKUP" if o.carrier=="PICKUP" else "SHIPPING")} for o in qs]
+    to_handle=Order.objects.filter(payment_status='PAID', status='PAID').count()
+    response=Response({"success":True,"data":{"now":now.isoformat(),"items":items,"toHandle":to_handle}})
+    response["Cache-Control"]="no-store"
+    return response
 
 
 @api_view(["GET"])

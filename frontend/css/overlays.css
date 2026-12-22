@@ -467,3 +467,93 @@
   text-decoration: line-through;
   border-style: dashed;
 }
+
+/* Sacola: escolha entre pagar no site e pedir pelo WhatsApp */
+.cart-choice__title {
+  margin: 4px 0 10px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.cart-choice {
+  display: grid;
+  gap: 18px;
+}
+.cart-choice__opt {
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  gap: 14px;
+  align-items: center;
+  min-height: 72px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  color: var(--text);
+  text-decoration: none;
+  transition: border-color 0.2s var(--ease), transform 0.2s var(--ease);
+}
+.cart-choice__opt:hover {
+  border-color: var(--blue);
+  transform: translateY(-1px);
+}
+.cart-choice__opt:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+}
+.cart-choice__opt--main {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #fff;
+}
+.cart-choice__ico {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.16);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.cart-choice__ico--wa {
+  background: #1f7a4d;
+  color: #fff;
+}
+.cart-choice__ico .ico {
+  width: 22px;
+  height: 22px;
+}
+.cart-choice__txt {
+  display: grid;
+  gap: 3px;
+  line-height: 1.25;
+}
+.cart-choice__txt strong {
+  font-size: 0.98rem;
+  font-weight: 600;
+}
+.cart-choice__txt small {
+  font-size: 0.8rem;
+  opacity: 0.85;
+}
+.cart-choice__or {
+  display: flex;
+  margin: 2px 0;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+}
+.cart-choice__or::before,
+.cart-choice__or::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.35;
+}

@@ -10,7 +10,7 @@ from .models import Order
 from .test_coupons import SAME, CouponCheckoutBase
 
 
-class PickupCheckoutTests(CouponCheckoutBase):
+class PickupBase(CouponCheckoutBase):
     def _enable(self, enabled=True, address='Rua das Flores, 10, Centro, Palmas'):
         ShippingSetting.objects.update_or_create(scope=ship_config.STORE, defaults={
             'enabled': True, 'updated_at': timezone.now(),
@@ -25,6 +25,8 @@ class PickupCheckoutTests(CouponCheckoutBase):
         }
         return self.client.post('/api/v1/checkout/orders', data=json.dumps(payload), content_type='application/json', **SAME)
 
+
+class PickupCheckoutTests(PickupBase):
     def test_config_hides_pickup_when_off(self):
         data = self.client.get('/api/v1/checkout/config').json()['data']
         self.assertEqual(data['pickup'], {'available': False})
@@ -67,3 +69,56 @@ class PickupCheckoutTests(CouponCheckoutBase):
             ship_config.clean_store({'pickupEnabled': True, 'pickupAddress': ''})
         out = ship_config.clean_store({'pickupEnabled': True, 'pickupAddress': 'Rua A, 1'})
         self.assertTrue(out['pickup_enabled'])
+
+
+class PickupReadyTests(PickupBase):
+    """Painel: separar, avisar no WhatsApp e confirmar a retirada."""
+
+    def _paid_pickup(self):
+        self._enable()
+        self._pickup_order()
+        Order.objects.update(payment_status='PAID', status='PAID')
+        return Order.objects.get()
+
+    def test_ready_then_picked_up(self):
+        from apps.orders.events import progress
+        from apps.shipping import deliveries as dlv
+
+        order = self._paid_pickup()
+        self.assertEqual(dlv.allowed_events(order), {'PREPARING', 'READY_FOR_PICKUP'})
+        with self.assertRaises(dlv.DeliveryError):
+            dlv.add_event(order, {'status': 'SHIPPED'})
+        dlv.add_event(order, {'status': 'READY_FOR_PICKUP'})
+        order.refresh_from_db()
+        self.assertEqual((order.status, order.delivery_status), ('PICKING', 'READY_FOR_PICKUP'))
+        prog = progress(order)
+        self.assertEqual(prog['steps'][prog['current']], 'Pronto para retirada')
+        url = dlv.delivery_payload(order, admin=True)['pickup']['whatsappUrl']
+        self.assertTrue(url.startswith('https://wa.me/5511999999999?text='))
+        self.assertIn(order.code, url)
+        self.assertNotIn('whatsappUrl', dlv.delivery_payload(order)['pickup'])
+        dlv.add_event(order, {'status': 'PICKED_UP'})
+        order.refresh_from_db()
+        self.assertEqual((order.status, order.delivery_status), ('DELIVERED', 'PICKED_UP'))
+        self.assertIsNotNone(order.delivered_at)
+        self.assertEqual(dlv.allowed_events(order), set())
+
+    def test_customer_sees_ready_label(self):
+        from apps.shipping import deliveries as dlv
+
+        order = self._paid_pickup()
+        dlv.add_event(order, {'status': 'READY_FOR_PICKUP'})
+        data = self.client.get(f'/api/v1/store/me/orders/{order.id}')
+        self.assertEqual(data.status_code, 200, data.content)
+        self.assertIn('Pronto para retirada', data.content.decode())
+
+    def test_no_whatsapp_link_without_phone(self):
+        from apps.shipping import deliveries as dlv
+
+        order = self._paid_pickup()
+        Order.objects.update(shipping_phone='123')
+        order.refresh_from_db()
+        if order.customer_id:
+            type(order.customer).objects.filter(id=order.customer_id).update(phone=None)
+            order.refresh_from_db()
+        self.assertIsNone(dlv.pickup_whatsapp_url(order))

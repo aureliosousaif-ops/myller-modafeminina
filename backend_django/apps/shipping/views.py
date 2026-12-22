@@ -100,11 +100,12 @@ def _delivery_row(o):
         "id": str(o.id), "code": o.code, "status": o.status, "customerName": customer,
         "city": o.shipping_city, "state": o.shipping_state, "cep": o.shipping_cep,
         "deliveryStatus": o.delivery_status,
+        "phone": o.shipping_phone if o.carrier == "PICKUP" else None,
         "deliveryStatusLabel": dlv.DELIVERY_STATUS.get(o.delivery_status) if o.delivery_status else None,
         "carrierLabel": dlv.carrier_label(o), "service": o.shipping_service, "trackingCode": o.tracking_code,
         "postedAt": o.posted_at.isoformat() if o.posted_at else None,
         "estimatedDeliveryDate": o.estimated_delivery_date.isoformat() if o.estimated_delivery_date else None,
-        "late": bool(o.estimated_delivery_date and o.delivery_status not in ("DELIVERED", "RETURNED") and o.estimated_delivery_date < timezone.localdate()),
+        "late": bool(o.estimated_delivery_date and o.delivery_status not in ("DELIVERED", "RETURNED", "PICKED_UP") and o.estimated_delivery_date < timezone.localdate()),
         "createdAt": o.created_at.isoformat() if o.created_at else None,
     }
 

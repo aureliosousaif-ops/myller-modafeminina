@@ -34,10 +34,12 @@ DELIVERY_STATUS = {
     "DELIVERY_FAILED": "Tentativa de entrega sem sucesso",
     "DELIVERED": "Entregue",
     "RETURNED": "Devolvido ao remetente",
+    "READY_FOR_PICKUP": "Pronto para retirada",
+    "PICKED_UP": "Retirado na loja",
     "CARRIER_UPDATE": "Atualização da transportadora",  # evento do fornecedor que não muda a etapa
 }
 _ON_THE_WAY = {"SHIPPED", "IN_TRANSIT", "OUT_FOR_DELIVERY", "DELIVERY_FAILED"}
-_FINAL = {"DELIVERED", "RETURNED"}
+_FINAL = {"DELIVERED", "RETURNED", "PICKED_UP"}
 # Estado atual da entrega -> movimentações aceitas
 _ALLOWED = {
     None: {"PREPARING", "SHIPPED"},
@@ -46,6 +48,43 @@ _ALLOWED = {
     "DELIVERED": set(),
     "RETURNED": set(),
 }
+# Retirada na loja: separar, avisar a cliente e registrar a retirada.
+_ALLOWED_PICKUP = {
+    None: {"PREPARING", "READY_FOR_PICKUP"},
+    "PREPARING": {"PREPARING", "READY_FOR_PICKUP"},
+    "READY_FOR_PICKUP": {"PICKED_UP"},
+    "PICKED_UP": set(),
+}
+
+
+def allowed_events(order):
+    table = _ALLOWED_PICKUP if order.carrier == "PICKUP" else _ALLOWED
+    return table.get(order.delivery_status, set())
+
+
+def pickup_whatsapp_url(order):
+    """Link do WhatsApp com o aviso de retirada para o telefone da cliente (None sem telefone)."""
+    from urllib.parse import quote
+
+    from .config import pickup
+
+    phone = order.shipping_phone or (order.customer.phone if order.customer_id else None)
+    digits = re.sub(r"\D", "", str(phone or ""))
+    if len(digits) in (10, 11):
+        digits = "55" + digits
+    if not (12 <= len(digits) <= 13):
+        return None
+    name = (order.shipping_recipient_name or (order.customer.full_name if order.customer_id else "") or "").split()
+    info = pickup()
+    lines = [f"Olá{', ' + name[0] if name else ''}! Seu pedido {order.code} da MYLLER já está separado e pronto para retirada."]
+    if info["address"]:
+        lines.append(f"Endereço: {info['address']}")
+    if info["hours"]:
+        lines.append(f"Horário: {info['hours']}")
+    if info["notes"]:
+        lines.append(info["notes"])
+    lines.append("Leve o código do pedido. Qualquer dúvida, é só responder esta mensagem.")
+    return "https://wa.me/" + digits + "?text=" + quote("\n".join(lines))
 DELIVERABLE_ORDER_STATUS = {"PAID", "PICKING", "SHIPPED", "DELIVERED"}
 
 
@@ -144,7 +183,7 @@ def add_event(order, data, actor_name=None, source="MANUAL", external_id=None):
     status = str(data.get("status") or "").strip().upper()
     if status not in DELIVERY_STATUS:
         raise DeliveryError("INVALID_INPUT", "Situação da entrega inválida.")
-    if status not in _ALLOWED.get(order.delivery_status, set()):
+    if status not in allowed_events(order):
         current = DELIVERY_STATUS.get(order.delivery_status, "sem movimentação")
         raise DeliveryError("INVALID_TRANSITION", f"Não é possível registrar “{DELIVERY_STATUS[status]}” depois de “{current}”.", 409)
     if status == "SHIPPED" and not order.carrier:
@@ -167,7 +206,9 @@ def add_event(order, data, actor_name=None, source="MANUAL", external_id=None):
             order.posted_at = order.posted_at or occurred
             if order.status in ("PAID", "PICKING"):
                 order.status = "SHIPPED"
-        elif status == "DELIVERED":
+        elif status == "READY_FOR_PICKUP" and order.status == "PAID":
+            order.status = "PICKING"
+        elif status in ("DELIVERED", "PICKED_UP"):
             order.delivered_at = occurred
             order.status = "DELIVERED"
         order.updated_at = now
@@ -199,7 +240,7 @@ def record_provider_event(order, status, *, occurred_at=None, description=None, 
     when = min(occurred_at or now, now)
     when = max(when, order.created_at)
     data = {"status": status, "occurredAt": when.isoformat(), "description": description, "location": location}
-    allowed = status in _ALLOWED.get(order.delivery_status, set())
+    allowed = status in allowed_events(order)
     if allowed and order.payment_status == "PAID" and order.status in DELIVERABLE_ORDER_STATUS \
             and (status != "SHIPPED" or order.carrier):
         add_event(order, data, actor_name=None, source="PROVIDER", external_id=external_id)
@@ -216,7 +257,10 @@ def sync_from_order_status(order, new_status, actor_name=None):
     """Mudança de etapa feita pela tela do pedido: mantém a entrega coerente (sem inventar dados)."""
     from apps.orders.models import DeliveryEvent
 
-    mapping = {"PICKING": "PREPARING", "SHIPPED": "SHIPPED", "DELIVERED": "DELIVERED"}
+    if order.carrier == "PICKUP":
+        mapping = {"PICKING": "PREPARING", "DELIVERED": "PICKED_UP"}
+    else:
+        mapping = {"PICKING": "PREPARING", "SHIPPED": "SHIPPED", "DELIVERED": "DELIVERED"}
     status = mapping.get(new_status)
     if not status or order.delivery_status == status:
         return
@@ -226,7 +270,7 @@ def sync_from_order_status(order, new_status, actor_name=None):
     fields = {"delivery_status": status}
     if status == "SHIPPED" and not order.posted_at:
         fields["posted_at"] = now
-    if status == "DELIVERED":
+    if status in ("DELIVERED", "PICKED_UP"):
         fields["delivered_at"] = now
     for k, v in fields.items():
         setattr(order, k, v)
@@ -320,7 +364,9 @@ def delivery_payload(order, *, admin=False):
 
         info = pickup()
         payload["pickup"] = {"address": info["address"], "hours": info["hours"], "notes": info["notes"]}
+        if admin:
+            payload["pickup"]["whatsappUrl"] = pickup_whatsapp_url(order)
     if admin:
         payload["shipment"] = shipment_admin_payload(shipment)
-        payload["allowedEvents"] = sorted(_ALLOWED.get(order.delivery_status, set()), key=list(DELIVERY_STATUS).index)
+        payload["allowedEvents"] = sorted(allowed_events(order), key=list(DELIVERY_STATUS).index)
     return payload

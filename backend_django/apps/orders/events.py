@@ -38,6 +38,12 @@ STEPS = ["Pedido confirmado", "Preparando pedido", "Enviado", "Em trânsito", "S
 _STATUS_STEP = {"PAID": 0, "PICKING": 1, "SHIPPED": 2, "DELIVERED": 5}
 _DELIVERY_STEP = {"PREPARING": 1, "SHIPPED": 2, "IN_TRANSIT": 3, "DELIVERY_FAILED": 3, "OUT_FOR_DELIVERY": 4,
                   "DELIVERED": 5}
+# Retirada na loja: sem transportadora
+PICKUP_STEPS = ["Pedido confirmado", "Em separação", "Pronto para retirada", "Retirado na loja"]
+_PICKUP_STATUS_STEP = {"PAID": 0, "PICKING": 1, "DELIVERED": 3}
+_PICKUP_DELIVERY_STEP = {"PREPARING": 1, "READY_FOR_PICKUP": 2, "PICKED_UP": 3}
+_PICKUP_LABELS = {"Pedido entregue": "Pedido retirado na loja",
+                  "Frete calculado, aguardando o pagamento": "Aguardando o pagamento"}
 
 
 def record_change(order_id, previous, current):
@@ -78,6 +84,8 @@ def timeline(order):
         items.append({"label": "Pedido feito", "at": order.created_at.isoformat(), "tone": ""})
     for idx, ev in enumerate(events):
         label = _label(ev, idx == 0 and not legacy)
+        if order.carrier == "PICKUP":
+            label = _PICKUP_LABELS.get(label, label)
         if not label or (items and items[-1]["label"] == label):
             continue
         tone = TONES.get(ev.status if ev.status != ev.previous_status else ev.payment_status, "")
@@ -93,10 +101,13 @@ def timeline(order):
 
 def progress(order):
     """Etapa atual (índice em STEPS). -1 antes do pagamento ou quando cancelado."""
-    base = {"steps": STEPS, "canceled": order.status == "CANCELED", "awaitingPayment": False}
+    pickup = order.carrier == "PICKUP"
+    steps, by_status, by_delivery = ((PICKUP_STEPS, _PICKUP_STATUS_STEP, _PICKUP_DELIVERY_STEP) if pickup
+                                     else (STEPS, _STATUS_STEP, _DELIVERY_STEP))
+    base = {"steps": steps, "canceled": order.status == "CANCELED", "awaitingPayment": False}
     if order.status == "CANCELED":
         return {**base, "current": -1}
-    if order.payment_status != "PAID" or order.status not in _STATUS_STEP:
+    if order.payment_status != "PAID" or order.status not in by_status:
         return {**base, "current": -1, "awaitingPayment": order.status != "PAYMENT_REVIEW"}
-    current = max(_STATUS_STEP[order.status], _DELIVERY_STEP.get(order.delivery_status, 0))
+    current = max(by_status[order.status], by_delivery.get(order.delivery_status, 0))
     return {**base, "current": current, "returned": order.delivery_status == "RETURNED"}
