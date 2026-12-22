@@ -295,7 +295,8 @@ assert.equal(model.count(), 0, 'remoção deve limpar o estado da sacola');
   assert.equal(normalizeText('  SAÍA Plissáda '), 'saia plissada', 'busca ignora acento e caixa');
   assert.deepEqual(sortSizes(['GG', '40', 'M', 'P', '38', 'XYZ', 'M']), ['P', 'M', 'GG', '38', '40', 'XYZ']);
   assert.deepEqual(cat.sizes, ['P', 'M', 'G', 'GG'], 'tamanhos em ordem de grade');
-  assert.equal(ids(), 'abc', 'sem filtro mostra tudo na ordem da API');
+  assert.equal(ids(), 'acb', 'sem filtro: ordem da API, com as esgotadas no fim');
+  assert.equal(cat.list('colecao').map((p) => p.id).join(''), 'acb', 'lançamentos: esgotadas no fim');
   cat.setQuery('saía');
   assert.equal(ids(), 'a', 'busca sem acento encontra pelo nome');
   cat.setQuery('floral');
@@ -315,12 +316,37 @@ assert.equal(model.count(), 0, 'remoção deve limpar o estado da sacola');
   cat.setSort('price_asc');
   assert.equal(ids(), 'cab', 'menor preço primeiro');
   cat.setSort('price_desc');
-  assert.equal(ids(), 'bac', 'maior preço primeiro');
+  assert.equal(ids(), 'acb', 'maior preço primeiro, esgotadas no fim');
   cat.setSort('hack');
   assert.equal(cat.sort, 'recent', 'ordem inválida volta ao padrão');
   cat.select('Saias');
   cat.setQuery('vestido');
   assert.equal(ids(), '', 'busca respeita a categoria escolhida');
+  // "U", "Único" e "Tamanho único" viram uma opção só, sem mudar o valor enviado no pedido.
+  const uni = createCatalog({
+    products: [mk('u1', 'Um', 'X', 10, ['Único'], ['Único']), mk('u2', 'Dois', 'X', 10, ['Tamanho único'], ['Tamanho único'])],
+    filters: ['Todos', 'X'],
+  });
+  assert.deepEqual(uni.sizes, ['Único'], 'filtro sem tamanho único duplicado');
+  uni.setSize('Único');
+  assert.equal(uni.visibleProducts().length, 2, 'filtro Único encontra as duas grafias');
+  const both = adaptProduct({
+    externalKey: 'v', name: 'V', pricePixCents: 1000,
+    variants: [
+      { size: 'Tamanho único', inStock: false, maxQuantity: 0 },
+      { size: 'Único', inStock: true, maxQuantity: 1 },
+    ],
+  });
+  assert.deepEqual(both.allSizes, ['Único'], 'mesma peça com as duas grafias mostra a que tem estoque');
+  const { spotlightItems } = await import('../js/modules/spotlight.js');
+  assert.equal(spotlightItems(items).map((p) => p.id).join(''), 'ac', 'vitrine: só peças disponíveis');
+  assert.equal(spotlightItems([items[1]]).length, 1, 'vitrine: tudo esgotado ainda mostra as peças');
+  assert.equal(spotlightItems(Array.from({ length: 12 }, () => items[0])).length, 8, 'vitrine: no máximo 8');
+  const sectionOf = (section) => adaptProduct({ externalKey: 'v', name: 'V', pricePixCents: 1000, section }).section;
+  assert.deepEqual(['DROP', 'COLECAO', 'ESTOQUE'].map(sectionOf), ['drop', 'colecao', 'estoque'], 'onde a peça aparece');
+  const { hasSingleSize } = await import('../js/modules/product-view.js');
+  assert.equal(hasSingleSize(both), true);
+  assert.equal(hasSingleSize(items[0]), false, 'com grade de tamanhos a cliente escolhe');
   assert.match(html, /id="catalogSearch"[^>]*type="search"|type="search"[^>]*id="catalogSearch"/, 'campo de busca na vitrine');
   assert.match(html, /<span class="sr-only">Buscar peças<\/span>/, 'busca com rótulo acessível');
   assert.match(main, /PAGE_SIZE = 12/, 'vitrine mostra 12 peças por vez');

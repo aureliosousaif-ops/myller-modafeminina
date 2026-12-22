@@ -1,4 +1,4 @@
-import { fetchCatalog } from '../modules/catalog-api.js?v=bc387654e5';
+import { fetchCatalog } from '../modules/catalog-api.js?v=bf6b707267';
 
 const CART_KEY = 'myller_cart_v1';
 // Nome, foto e preço de referência vêm do catálogo da API; o total final é sempre do servidor.

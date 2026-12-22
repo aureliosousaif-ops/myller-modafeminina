@@ -42,6 +42,13 @@ class ImportFileError(ValueError):
     """Arquivo que não dá para ler. A mensagem vai para a tela."""
 
 
+# Coluna "Seção" da planilha. Vazia ou desconhecida: Nova coleção (como sempre foi).
+SECTION_ALIASES = {
+    "drop": "DROP", "novidade": "DROP", "novidades": "DROP",
+    "estoque": "ESTOQUE", "todas as pecas": "ESTOQUE", "so em todas as pecas": "ESTOQUE",
+}
+
+
 def _plain(text) -> str:
     text = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode()
     return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
@@ -357,7 +364,7 @@ def check_rows(rows, *, categories, existing, create_categories=False):
         except ValueError:
             sizes = []
             errors.append("Estoque inválido.")
-        section = "DROP" if _plain(raw.get("section")) == "drop" else "COLECAO"
+        section = SECTION_ALIASES.get(_plain(raw.get("section")), "COLECAO")
         measures = {}
         for key, field, high in (("weight", "weight_grams", 30_000), ("length", "length_cm", 200),
                                  ("width", "width_cm", 200), ("height", "height_cm", 200)):

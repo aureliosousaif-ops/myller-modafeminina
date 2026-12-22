@@ -2,10 +2,11 @@ import { CONFIG } from './config.js';
 import { ALL_FILTER, fetchCatalog } from './modules/catalog-api.js';
 import { store } from './modules/storage.js';
 import { waLink } from './modules/whatsapp.js';
-import { createProductView } from './modules/product-view.js';
+import { createProductView, hasSingleSize, notifyLink } from './modules/product-view.js';
 import { createCart } from './modules/cart.js';
 import { initNewsletter } from './modules/newsletter.js';
-import { createCatalog } from './modules/catalog.js';
+import { createCatalog, sizeLabel } from './modules/catalog.js';
+import { createSpotlight } from './modules/spotlight.js';
 import { createOverlayController } from './modules/overlays.js';
 import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favorites.js';
 
@@ -153,11 +154,15 @@ import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favor
     $('#dropTrack').innerHTML = list.map((p, i) => productView.card(p, i, 'drop')).join('');
     toggleSection('novidades', catalogState.status !== 'ready' || list.length > 0);
   }
+  const spotlight = createSpotlight({
+    root: $('#spotlight'),
+    view: productView,
+    isReduced,
+    onChange: () => paintFavorites(),
+  });
   function renderCollection() {
     const list = catalog.list('colecao');
-    $('#colGrid').innerHTML = list
-      .map((p, i) => productView.card(p, i, i === 0 ? 'feature' : 'row'))
-      .join('');
+    spotlight.render(list);
     toggleSection('colecoes', catalogState.status !== 'ready' || list.length > 0);
   }
 
@@ -289,7 +294,8 @@ import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favor
         (shown.length < list.length ? ` · mostrando ${shown.length}` : '');
       const rest = list.length - shown.length;
       $('#catalogMore').hidden = rest <= 0;
-      $('#catalogMoreBtn').textContent = `Ver mais peças (${rest})`;
+      $('#catalogMoreText').textContent = rest === 1 ? 'Ver mais 1 peça' : `Ver mais ${rest} peças`;
+      $('#catalogMoreBar').style.width = `${Math.round((shown.length / list.length) * 100)}%`;
     }
     observeReveals(grid);
   }
@@ -310,14 +316,13 @@ import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favor
     if (!changed) return;
     refreshGrid({ animate: true });
   }
-  /** Setas do carrossel de peças: andam uma "tela" de peças e somem nas pontas. */
-  function initProductCarousel() {
-    const box = $('#productCarousel');
-    const grid = $('#productGrid');
-    const prev = $('#carouselPrev');
-    const next = $('#carouselNext');
-    if (!box || !grid || !prev || !next) return;
-    const more = () => !$('#catalogMore').hidden;
+  /** Setas do carrossel de peças: andam uma "tela" de peças e somem nas pontas.
+      `moreBox`/`moreBtn` (opcionais): "Ver mais peças", acionado pela seta no fim da faixa. */
+  function initCardCarousel(box, moreBox, moreBtn) {
+    const grid = $('.grid', box);
+    const prev = $('.carousel__arrow--prev', box);
+    const next = $('.carousel__arrow--next', box);
+    const more = () => !!moreBox && !moreBox.hidden;
     const update = () => {
       const max = grid.scrollWidth - grid.clientWidth;
       const atEnd = grid.scrollLeft >= max - 4;
@@ -328,7 +333,7 @@ import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favor
     const step = (dir) => {
       const max = grid.scrollWidth - grid.clientWidth;
       if (dir > 0 && grid.scrollLeft >= max - 4 && more()) {
-        $('#catalogMoreBtn').click(); // fim da faixa: traz mais peças
+        moreBtn.click(); // fim da faixa: traz mais peças
         return;
       }
       grid.scrollBy({ left: dir * grid.clientWidth * 0.9, behavior: isReduced() ? 'auto' : 'smooth' });
@@ -343,7 +348,7 @@ import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favor
     });
     globalThis.addEventListener('resize', update, { passive: true });
     new globalThis.MutationObserver(update).observe(grid, { childList: true });
-    new globalThis.MutationObserver(update).observe($('#catalogMore'), { attributes: true });
+    if (moreBox) new globalThis.MutationObserver(update).observe(moreBox, { attributes: true });
     update();
   }
   /** Redesenha a grade voltando à primeira página de resultados. */
@@ -403,7 +408,7 @@ import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favor
     first?.querySelector('a, button')?.focus({ preventScroll: true });
     first?.scrollIntoView({ behavior: isReduced() ? 'auto' : 'smooth', block: 'nearest', inline: 'start' });
   });
-  initProductCarousel();
+  initCardCarousel($('#productCarousel'), $('#catalogMore'), $('#catalogMoreBtn'));
   $('#productGrid').addEventListener('click', (e) => {
     if (!e.target.closest('[data-catalog-clear]')) return;
     catalog.clearRefinements();
@@ -427,7 +432,7 @@ import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favor
       p.name +
       '\n' +
       '• Tamanho: ' +
-      (modal.size || '(a definir)') +
+      (modal.size ? sizeLabel(modal.size) : '(a definir)') +
       '\n' +
       '• Quantidade: ' +
       modal.qty +
@@ -457,15 +462,17 @@ import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favor
         void el.offsetWidth;
         el.classList.add('shake');
       });
-      const first = $('.sizes input', qvContent);
+      const first = $('.sizes input:not(:disabled)', qvContent);
       if (first) first.focus({ preventScroll: true });
+      // O botão de compra fica fixo: traz os tamanhos para a vista.
+      $('.qv fieldset').scrollIntoView({ behavior: isReduced() ? 'auto' : 'smooth', block: 'center' });
     }
   }
   function openModal(id, opts) {
     const p = byId(id);
     if (!p) return;
     modal.product = p;
-    modal.size = null;
+    modal.size = hasSingleSize(p) ? p.sizes[0] : null;
     modal.qty = 1;
     qvContent.innerHTML = `
     <div class="qv__media">${productView.media(p, PRODUCTS.indexOf(p), true)}</div>
@@ -477,26 +484,25 @@ import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favor
       <fieldset>
         <legend>Tamanho</legend>
         <div class="sizes">
-          ${(p.allSizes || p.sizes).map((s) => { const off = !p.sizes.includes(s); return `<label class="size${off ? ' is-off' : ''}"><input type="radio" name="size" value="${esc(s)}"${off ? ' disabled' : ''}><span>${esc(s)}</span>${off ? '<span class="sr-only"> (esgotado)</span>' : ''}</label>`; }).join('')}
+          ${(p.allSizes || p.sizes).map((s) => { const off = !p.sizes.includes(s); return `<label class="size${off ? ' is-off' : ''}"><input type="radio" name="size" value="${esc(s)}"${off ? ' disabled' : ''}${s === modal.size ? ' checked' : ''}><span>${esc(sizeLabel(s))}</span>${off ? '<span class="sr-only"> (esgotado)</span>' : ''}</label>`; }).join('')}
         </div>
       </fieldset>
       <p class="qv__warn" id="qvWarn" role="status" hidden></p>
-      <div class="qv__row"><span id="qvQtyLabel">Quantidade</span>
+      ${p.soldOut ? `<p class="qv__soldout">Esgotado no momento.</p>
+      <div class="qv__buy"><a class="btn btn--primary" id="qvNotify" href="${esc(notifyLink(p))}" target="_blank" rel="noopener noreferrer"><svg class="ico ico--fill" aria-hidden="true"><use href="#i-wa"/></svg>Avise-me quando chegar</a></div>` : `<div class="qv__row"><span id="qvQtyLabel">Quantidade</span>
         <div class="qty" role="group" aria-labelledby="qvQtyLabel">
           <button type="button" data-qv="minus" aria-label="Diminuir quantidade">−</button>
           <output id="qvQty" aria-live="polite">1</output>
           <button type="button" data-qv="plus" aria-label="Aumentar quantidade">+</button>
         </div>
       </div>
-      <div class="qv__actions">
-        <button type="button" class="btn btn--primary" data-qv="add">Adicionar à sacola</button>
-        <a class="btn btn--ghost" id="qvWa" href="#contato" target="_blank" rel="noopener noreferrer"><svg class="ico ico--fill" aria-hidden="true"><use href="#i-wa"/></svg>Comprar pelo WhatsApp</a>
-      </div>
+      <div class="qv__buy"><button type="button" class="btn btn--primary" data-qv="add">Adicionar à sacola</button></div>
+      <a class="btn btn--ghost" id="qvWa" href="#contato" target="_blank" rel="noopener noreferrer"><svg class="ico ico--fill" aria-hidden="true"><use href="#i-wa"/></svg>Comprar pelo WhatsApp</a>`}
     </div>`;
     updateModalLinks();
     paintFavorites();
-    if (opts && opts.hint) qvMessage('Escolha o tamanho para adicionar à sacola.', false);
-    openLayer(modalLayer, '.sizes input');
+    if (opts && opts.hint && !modal.size) qvMessage('Escolha o tamanho para adicionar à sacola.', false);
+    openLayer(modalLayer, p.soldOut ? '#qvNotify' : '.sizes input:not(:disabled)');
   }
   qvContent.addEventListener('change', (e) => {
     if (e.target.name === 'size') {
@@ -580,7 +586,7 @@ import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favor
       <div class="cart-item__thumb">${productView.cartThumbnail(p)}</div>
       <div>
         <p class="cart-item__name">${esc(p.name)}</p>
-        <p class="cart-item__meta">Tamanho: ${esc(i.size)}</p>
+        <p class="cart-item__meta">Tamanho: ${esc(sizeLabel(i.size))}</p>
         <p class="cart-item__price">${BRL(p.pricePix * i.qty)} <span class="cart-item__price-note">no Pix</span></p>
         <div class="qty" role="group" aria-label="Quantidade de ${esc(p.name)}, tamanho ${esc(i.size)}">
           <button type="button" data-cart="minus" aria-label="Diminuir quantidade" ${i.qty <= 1 ? 'disabled' : ''}>−</button>
@@ -597,7 +603,7 @@ import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favor
 
     const lines = items.map((i, n) => {
       const p = byId(i.id);
-      return `${n + 1}. ${p.name} — Tam. ${i.size} — ${i.qty}x — ${BRL(p.pricePix * i.qty)}`;
+      return `${n + 1}. ${p.name} — Tam. ${sizeLabel(i.size)} — ${i.qty}x — ${BRL(p.pricePix * i.qty)}`;
     });
     const msg =
       'Olá! Gostaria de finalizar meu pedido na MYLLER:\n\n' +

@@ -29,21 +29,8 @@
   width: 24px;
   height: 24px;
 }
-.float-btn--ig {
-  background: linear-gradient(
-    45deg,
-    #feda75 0%,
-    #fa7e1e 25%,
-    #d62976 50%,
-    #962fbf 75%,
-    #4f5bd5 100%
-  );
-}
 .float-btn--wa {
   background: #25d366;
-}
-.float-btn--tt {
-  background: #000;
 }
 .float-btn .tip {
   position: absolute;

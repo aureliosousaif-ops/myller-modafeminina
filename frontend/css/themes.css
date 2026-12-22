@@ -63,9 +63,6 @@
 :root[data-theme='dark'] .about {
   background: var(--off);
 }
-:root[data-theme='dark'] .card--feature {
-  background: linear-gradient(135deg, var(--surface-raised), var(--blue-50));
-}
 :root[data-theme='dark'] .btn--light {
   background: var(--surface-soft);
   color: var(--accent-text);

@@ -18,6 +18,17 @@ export function normalizeText(value) {
     .trim();
 }
 
+const ONE_SIZE = new Set(['u', 'unico', 'tamanho unico']);
+
+/** "U", "Único" e "Tamanho único" são o mesmo tamanho, cadastrado de formas diferentes. */
+export const isOneSize = (label) => ONE_SIZE.has(normalizeText(label));
+
+/** Nome do tamanho para a cliente. O valor original continua indo para a sacola e o pedido. */
+export const sizeLabel = (label) => (isOneSize(label) ? 'Único' : label);
+
+/** Peças esgotadas vão para o fim, mantendo a ordem entre as demais. */
+const soldOutLast = (list) => list.sort((a, b) => Number(!!a.soldOut) - Number(!!b.soldOut));
+
 function sizeRank(label) {
   const up = String(label).toUpperCase();
   const known = SIZE_ORDER.indexOf(up);
@@ -72,7 +83,7 @@ export function createCatalog({ products, filters, initialFilter = 'Todos' }) {
     },
     /** Tamanhos que existem nas peças (em ordem de grade: PP, P, M, G…). */
     get sizes() {
-      return sortSizes(products.flatMap((p) => p.allSizes || []));
+      return sortSizes(products.flatMap((p) => (p.allSizes || []).map(sizeLabel)));
     },
     select(filter) {
       if (!filters.includes(filter)) return false;
@@ -98,7 +109,7 @@ export function createCatalog({ products, filters, initialFilter = 'Todos' }) {
       onlyAvailable = false;
     },
     list(section) {
-      return products.filter((product) => product.section === section);
+      return soldOutLast(products.filter((product) => product.section === section));
     },
     visibleProducts() {
       const terms = normalizeText(query).split(/\s+/).filter(Boolean);
@@ -106,12 +117,12 @@ export function createCatalog({ products, filters, initialFilter = 'Todos' }) {
         (p) =>
           (activeFilter === filters[0] || p.category === activeFilter) &&
           matchesQuery(p, terms) &&
-          (!size || (onlyAvailable ? p.sizes : p.allSizes || []).includes(size)) &&
+          (!size || (onlyAvailable ? p.sizes : p.allSizes || []).map(sizeLabel).includes(size)) &&
           (!onlyAvailable || !p.soldOut),
       );
       if (sort === 'price_asc') list.sort((a, b) => a.pricePix - b.pricePix);
       else if (sort === 'price_desc') list.sort((a, b) => b.pricePix - a.pricePix);
-      return list; // "recent": ordem da API (mais novas primeiro)
+      return soldOutLast(list); // "recent": ordem da API (mais novas primeiro)
     },
   });
 }

@@ -5,6 +5,7 @@ from django.db import models
 class ProductSection(models.TextChoices):
     DROP = "DROP", "DROP"
     COLECAO = "COLECAO", "COLECAO"
+    ESTOQUE = "ESTOQUE", "ESTOQUE"  # sem destaque: só em "Todas as peças"
 
 
 class Category(models.Model):

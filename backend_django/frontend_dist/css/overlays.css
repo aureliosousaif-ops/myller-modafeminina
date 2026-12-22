@@ -292,11 +292,16 @@
 }
 .qv__media {
   position: relative;
-  aspect-ratio: 3/4;
-  max-height: 340px;
+  height: 58vh;
+  height: 58dvh;
+  min-height: 300px;
   width: 100%;
   overflow: hidden;
   background: var(--blue-50);
+}
+/* A peça aparece inteira, sem corte, seja qual for o formato da foto. */
+.qv__media img.zoom {
+  object-fit: contain;
 }
 .qv__info {
   padding: 24px 22px 26px;
@@ -396,11 +401,24 @@
   text-transform: uppercase;
   font-weight: 600;
 }
-.qv__actions {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin-top: 12px;
+/* Botão de compra sempre à vista enquanto a peça rola por trás. */
+.qv__buy {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  margin: 6px -22px 0;
+  padding: 12px 22px;
+  background: inherit;
+}
+.qv__buy .btn {
+  width: 100%;
+}
+.qv__info,
+.qv__grid {
+  background: inherit;
+}
+.qv__soldout {
+  font-weight: 600;
 }
 .shake {
   animation: shake 0.5s var(--ease);
@@ -410,9 +428,7 @@
     grid-template-columns: 0.95fr 1.05fr;
   }
   .qv__media {
-    max-height: none;
     height: 100%;
-    aspect-ratio: auto;
     min-height: 520px;
   }
   .qv__info {

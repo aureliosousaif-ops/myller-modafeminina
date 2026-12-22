@@ -235,3 +235,102 @@
     transform: none;
   }
 }
+
+/* Abertura da loja: desenha o M, o sol acende, o M desliza e revela o resto do nome. */
+.intro {
+  display: none;
+}
+.intro-on {
+  overflow: hidden;
+}
+.intro-on .intro {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  background: #285c80;
+  color: #fff;
+  animation: intro-out 0.5s var(--ease) 2.8s forwards;
+}
+.intro__word {
+  width: min(80vw, 600px);
+  height: auto;
+  overflow: visible;
+  fill: currentColor;
+}
+.intro__m {
+  stroke: currentColor;
+  stroke-width: 3.4;
+  stroke-dasharray: 1;
+  animation:
+    intro-draw 0.9s ease-in-out 0.1s both,
+    intro-fill 0.4s ease-out 0.75s both;
+}
+.intro__mark {
+  animation: intro-slide 0.65s var(--ease) 1.5s both;
+}
+.intro__ray {
+  transform-origin: 278px 107px; /* centro do sol */
+  animation: intro-ray 0.4s var(--ease) both;
+  animation-delay: calc(0.95s + var(--i) * 70ms);
+}
+.intro__l {
+  animation: intro-letter 0.55s var(--ease) both;
+  animation-delay: calc(1.7s + var(--i) * 90ms);
+}
+/* O texto da primeira tela entra quando a abertura sai. */
+.intro-on .hero .rise {
+  animation-play-state: paused;
+}
+@keyframes intro-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes intro-fill {
+  from {
+    fill-opacity: 0;
+  }
+  to {
+    fill-opacity: 1;
+    stroke-width: 0;
+  }
+}
+@keyframes intro-ray {
+  from {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes intro-slide {
+  from {
+    transform: translateX(141px); /* centro do nome (medida do desenho) */
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes intro-letter {
+  from {
+    opacity: 0;
+    transform: translateX(-22px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes intro-out {
+  to {
+    opacity: 0;
+    visibility: hidden;
+  }
+}

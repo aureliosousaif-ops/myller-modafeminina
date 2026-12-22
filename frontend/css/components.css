@@ -548,6 +548,11 @@
   background: rgba(255, 255, 255, 0.92);
   color: var(--blue);
 }
+.badge-launch.badge-launch--out,
+:root[data-theme='dark'] .badge-launch.badge-launch--out {
+  background: var(--night);
+  color: var(--on-brand);
+}
 
 @media (hover: hover) {
   .card:hover {
@@ -575,56 +580,6 @@
 }
 .card:focus-within::before {
   opacity: 1;
-}
-
-/* Variantes de card */
-.card--row {
-  flex-direction: row;
-  gap: 14px;
-  align-items: stretch;
-}
-.card--row .card__media {
-  flex: 0 0 38%;
-  align-self: flex-start;
-}
-.card--row .card__body {
-  padding: 8px 8px 6px 0;
-  justify-content: center;
-}
-.card--row .card__add {
-  margin-top: 6px;
-}
-.card--feature {
-  background: linear-gradient(135deg, var(--white) 0%, var(--blue-50) 100%);
-}
-.card--feature .card__desc {
-  display: block;
-}
-.card--feature .card__name {
-  font-size: clamp(1.7rem, 6vw, 2.9rem);
-}
-.card--feature .price__pix {
-  font-size: 1.6rem;
-}
-@media (min-width: 720px) {
-  .card--feature {
-    flex-direction: row;
-    align-items: center;
-    gap: 40px;
-    padding: 18px;
-  }
-  .card--feature .card__media {
-    flex: 0 0 40%;
-  }
-  .card--feature .card__body {
-    padding: 10px 30px 10px 0;
-    gap: 12px;
-  }
-  .card--feature .card__add {
-    align-self: flex-start;
-    margin-top: 12px;
-    min-width: 240px;
-  }
 }
 
 /* Carregamento do catálogo (API) */

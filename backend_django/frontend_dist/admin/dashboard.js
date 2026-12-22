@@ -163,7 +163,12 @@ const MOVE_TYPE = {
 };
 const ROLE_LABEL = { ADMIN: 'Administrador', MANAGER: 'Gerente', OPERATOR: 'Operador' };
 const CHANNEL = { WEB: 'Site', WHATSAPP: 'WhatsApp' };
-const SECTION = { COLECAO: 'Coleção', DROP: 'Drop' };
+// Onde a peça aparece na loja. Todas entram em "Todas as peças"; as duas primeiras ganham destaque.
+const SECTION = { DROP: 'Novidades', COLECAO: 'Nova coleção', ESTOQUE: 'Só em Todas as peças' };
+const sectionOptions = (current) =>
+  Object.entries(SECTION)
+    .map(([k, l]) => `<option value="${k}" ${current === k ? 'selected' : ''}>${l}</option>`)
+    .join('');
 
 function badge(map, value) {
   const [label, tone] = map[value] || [value || '—', ''];
@@ -2736,14 +2741,7 @@ async function renderProducts(root, alive) {
     <div class="toolbar">
       <label class="search"><span class="sr-only">Buscar produtos</span>${icon('search')}<input class="input" id="pr-q" type="search" placeholder="Nome do produto" value="${esc(productFilters.name)}" /></label>
       <select class="select" id="pr-cat" aria-label="Categoria"><option value="">Categoria: todas</option>${refs.categories.map((c) => `<option value="${esc(c.id)}" ${productFilters.categoryId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
-      <select class="select" id="pr-sec" aria-label="Seção"><option value="">Seção: todas</option>${Object.entries(
-        SECTION,
-      )
-        .map(
-          ([k, l]) =>
-            `<option value="${k}" ${productFilters.section === k ? 'selected' : ''}>${l}</option>`,
-        )
-        .join('')}</select>
+      <select class="select" id="pr-sec" aria-label="Onde aparece"><option value="">Onde aparece: todas</option>${sectionOptions(productFilters.section)}</select>
       <select class="select" id="pr-status" aria-label="Situação"><option value="">Ativos e inativos</option><option value="true" ${productFilters.isActive === 'true' ? 'selected' : ''}>Somente ativos</option><option value="false" ${productFilters.isActive === 'false' ? 'selected' : ''}>Somente inativos</option></select>
     </div>
     <div id="pr-list">${skeleton(6)}</div>
@@ -2784,7 +2782,14 @@ async function renderProducts(root, alive) {
           label: 'Produto',
           primary: true,
           render: (p) =>
-            `<div class="cell-product"><img class="thumb" src="${esc(p.primaryImageUrl || p.primaryImage?.url || '/assets/img/placeholder-product.svg')}" alt="" loading="lazy" width="44" height="56" /><div><div class="cell-main">${esc(p.name)}</div><div class="cell-sub">${esc(p.category?.name || 'Sem categoria')} · ${esc(SECTION[p.section] || p.section || '')}</div></div></div>`,
+            `<div class="cell-product"><img class="thumb" src="${esc(p.primaryImageUrl || p.primaryImage?.url || '/assets/img/placeholder-product.svg')}" alt="" loading="lazy" width="44" height="56" /><div><div class="cell-main">${esc(p.name)}</div><div class="cell-sub">${esc(p.category?.name || 'Sem categoria')}</div></div></div>`,
+        },
+        {
+          label: 'Onde aparece',
+          render: (p) =>
+            can('products:update')
+              ? `<select class="select" data-section="${esc(p.id)}" data-name="${esc(p.name)}" data-current="${esc(p.section)}" aria-label="Onde ${esc(p.name)} aparece na loja">${sectionOptions(p.section)}</select>`
+              : esc(SECTION[p.section] || p.section || ''),
         },
         {
           label: 'Preço PIX',
@@ -2818,6 +2823,24 @@ async function renderProducts(root, alive) {
     onRowOpen(list, 'tr[data-id]', (id) => openProductForm(id, load));
     $$('[data-edit]', list).forEach((b) =>
       b.addEventListener('click', () => openProductForm(b.dataset.edit, load)),
+    );
+    $$('[data-section]', list).forEach((sel) =>
+      sel.addEventListener('change', async () => {
+        sel.disabled = true;
+        const res = await api(`/api/v1/admin/products/${encodeURIComponent(sel.dataset.section)}`, {
+          method: 'PATCH',
+          body: { section: sel.value },
+        });
+        sel.disabled = false;
+        if (!res.ok) {
+          sel.value = sel.dataset.current;
+          toast(res.error, 'err');
+          return;
+        }
+        sel.dataset.current = sel.value;
+        toast(`${sel.dataset.name}: ${SECTION[sel.value]}.`);
+        if (productFilters.section) load();
+      }),
     );
     $$('[data-toggle]', list).forEach((b) =>
       b.addEventListener('click', async () => {
@@ -2962,7 +2985,7 @@ async function openImportForm(onDone) {
       </div>
       <details class="imp-help"><summary>Quais colunas o arquivo pode ter?</summary>
         <p><strong>Obrigatórias:</strong> Nome, Categoria e Preço (ou Preço PIX).</p>
-        <p><strong>Opcionais:</strong> Preço normal, Tamanhos, Estoque, Seção (Coleção ou Drop), Descrição, Código e Peso (g).</p>
+        <p><strong>Opcionais:</strong> Preço normal, Tamanhos, Estoque, Seção (Novidades, Nova coleção ou Estoque), Descrição, Código e Peso (g).</p>
         <p><strong>Tamanhos:</strong> “P, M, G” usa o mesmo estoque para todos; “P:2, M:4” informa o estoque de cada um. Sem tamanho, a peça fica com tamanho único (U).</p>
         <p><strong>PDF em tabela:</strong> uma peça por linha; a foto ao lado de cada linha vai para aquela peça.</p>
         <p><strong>PDF catálogo:</strong> uma peça por página, com o nome na primeira linha, o preço em R$ (“De R$ 209,90 por R$ 189,90” também vale) e, se quiser, “Tamanhos: P, M, G”, “Estoque: 3”, “Categoria: Vestidos” e “Ref: VST-01”. O resto do texto vira a descrição, com as mesmas quebras de linha; as fotos da página vão para a peça, a maior como principal.</p>
@@ -3190,11 +3213,7 @@ async function openProductForm(id, onSaved) {
             `<option value="${esc(c.id)}" ${p.categoryId === c.id ? 'selected' : ''}>${esc(c.name)}${c.isActive ? '' : ' (inativa)'}</option>`,
         )
         .join('')}</select></label>
-      <label class="field"><span>Seção</span><select class="select" name="section" ${dis}>${Object.entries(
-        SECTION,
-      )
-        .map(([k, l]) => `<option value="${k}" ${p.section === k ? 'selected' : ''}>${l}</option>`)
-        .join('')}</select></label>
+      <label class="field"><span>Onde aparece na loja</span><select class="select" name="section" ${dis}>${sectionOptions(p.section)}</select></label>
       <label class="field"><span>Preço PIX *</span><span class="input-prefix"><b>R$</b><input class="input" name="pricePix" inputmode="decimal" placeholder="149,90" required value="${esc(centsToInput(p.pricePixCents))}" ${dis} /></span></label>
       <label class="field"><span>Preço normal <span class="hint">(referência, opcional)</span></span><span class="input-prefix"><b>R$</b><input class="input" name="priceNormal" inputmode="decimal" placeholder="159,90" value="${esc(centsToInput(p.priceNormalCents))}" ${dis} /></span></label>
       <fieldset class="field span-2 measures"><legend>Peça embalada, para o frete <span class="hint">(sem esses dados o frete é cotado à mão)</span></legend>

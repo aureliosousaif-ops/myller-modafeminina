@@ -1,3 +1,5 @@
+import { isOneSize } from './catalog.js?v=744eff0948';
+
 export function createCart({ products, storage, storageKey }) {
   const productById = (id) => products.find((product) => product.id === id);
   // Limite por tamanho vindo do backend (estoque disponível, no máximo 10); 99 sem informação.
@@ -9,8 +11,13 @@ export function createCart({ products, storage, storageKey }) {
   function normalize(items) {
     if (!Array.isArray(items)) return [];
     return items
-      // Tamanho antigo "U" agora se chama "Único": a sacola salva continua valendo.
-      .map((item) => (item && item.size === 'U' && productById(item.id)?.sizes.includes('Único') ? { ...item, size: 'Único' } : item))
+      // "U", "Único" e "Tamanho único" são o mesmo tamanho: a sacola salva continua valendo.
+      .map((item) => {
+        const sizes = (item && productById(item.id)?.sizes) || [];
+        if (!item || sizes.includes(item.size) || !isOneSize(item.size)) return item;
+        const current = sizes.find(isOneSize);
+        return current ? { ...item, size: current } : item;
+      })
       .filter((item) => {
         const product = item && productById(item.id);
         return (

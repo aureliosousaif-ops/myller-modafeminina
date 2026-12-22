@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from apps.accounts.models import AdminUser
 from apps.accounts.security import hash_password
+from apps.accounts.views import _LOGIN_ATTEMPTS
 from apps.catalog.models import Category, Product, Size, ProductVariant
 from apps.inventory.models import Inventory, InventoryMovement
 from apps.orders.models import Order, OrderItem
@@ -16,6 +17,7 @@ SAME = {'HTTP_SEC_FETCH_SITE': 'same-origin'}
 
 class AdminPanelContractTests(TestCase):
     def setUp(self):
+        _LOGIN_ATTEMPTS.clear()  # limite de logins seguidos
         now = timezone.now()
         self.now = now
         for role in ('ADMIN', 'MANAGER', 'OPERATOR'):
@@ -76,6 +78,21 @@ class AdminPanelContractTests(TestCase):
         self.assertEqual(res.status_code, 400)
         self.product.refresh_from_db()
         self.assertEqual(self.product.price_pix_cents, 10000)
+
+    def test_section_only_in_all_pieces(self):
+        """ "Só em Todas as peças": salva, filtra na lista e continua na loja."""
+        c = self.client_for()
+        url = f'/api/v1/admin/products/{self.product.id}'
+        res = c.patch(url, data=json.dumps({'section': 'ESTOQUE'}), content_type='application/json', **SAME)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.product.refresh_from_db()
+        self.assertEqual((self.product.section, self.product.price_pix_cents), ('ESTOQUE', 10000))
+        items = c.get('/api/v1/admin/products?section=ESTOQUE').json()['data']['items']
+        self.assertEqual([p['id'] for p in items], [str(self.product.id)])
+        public = c.get('/api/v1/public/catalog/products').json()['data']['items']
+        self.assertEqual([p['section'] for p in public], ['ESTOQUE'])
+        res = c.patch(url, data=json.dumps({'section': 'OUTRA'}), content_type='application/json', **SAME)
+        self.assertEqual(res.status_code, 400)
 
     def test_patch_variants_deactivates_instead_of_deleting(self):
         c = self.client_for()

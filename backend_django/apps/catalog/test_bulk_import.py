@@ -184,6 +184,8 @@ class ImportApiTests(TestCase):
         self.assertFalse(midi.is_active)
         self.assertEqual((midi.external_key, midi.weight_grams, midi.section), ('VST-1', 350, 'COLECAO'))
         self.assertEqual(Product.objects.get(name='Blusa Alça').section, 'DROP')
+        self.assertEqual([bulk_import.SECTION_ALIASES.get(bulk_import._plain(t), 'COLECAO') for t in ('Novidades', 'Nova coleção', 'Estoque', 'Drop', '')],
+                         ['DROP', 'COLECAO', 'ESTOQUE', 'DROP', 'COLECAO'])
         self.assertTrue(Category.objects.filter(name='Blusas').exists())
         self.assertEqual(ProductVariant.objects.filter(product=midi).count(), 3)
         self.assertEqual(sum(Inventory.objects.filter(variant__product=midi).values_list('quantity_on_hand', flat=True)), 9)

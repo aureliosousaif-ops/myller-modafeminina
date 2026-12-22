@@ -1,10 +1,12 @@
 /* Catálogo oficial: produtos ativos vindos da API Django (MySQL).
    Nenhum produto é definido no código: o painel administrativo controla a vitrine. */
 
+import { isOneSize } from './catalog.js?v=744eff0948';
+
 export const CATALOG_ENDPOINT = '/api/v1/public/catalog/products';
 export const ALL_FILTER = 'Todos';
 
-const SECTIONS = { DROP: 'drop', COLECAO: 'colecao' };
+const SECTIONS = { DROP: 'drop', COLECAO: 'colecao', ESTOQUE: 'estoque' };
 const toReais = (cents) => (Number.isFinite(cents) ? cents / 100 : null);
 
 function safeImageUrl(url) {
@@ -27,9 +29,13 @@ export function adaptProduct(api) {
   if (pricePix === null) return null;
   const images = Array.isArray(api.images) ? [...api.images] : [];
   images.sort((a, b) => Number(!!b.isPrimary) - Number(!!a.isPrimary) || (a.position ?? 0) - (b.position ?? 0));
-  const variants = (Array.isArray(api.variants) ? api.variants : []).filter(
+  const active = (Array.isArray(api.variants) ? api.variants : []).filter(
     (v) => v && v.isActive !== false && typeof v.size === 'string' && v.size,
   );
+  // "Único" e "Tamanho único" na mesma peça: mostra um só, de preferência o que tem estoque.
+  const oneSizes = active.filter((v) => isOneSize(v.size));
+  const oneSize = oneSizes.find((v) => v.inStock && Number(v.maxQuantity) > 0) || oneSizes[0];
+  const variants = active.filter((v) => !isOneSize(v.size) || v === oneSize);
   const stock = Object.fromEntries(
     variants.map((v) => [v.size, Math.max(0, Math.min(Number(v.maxQuantity) || 0, 99))]),
   );
