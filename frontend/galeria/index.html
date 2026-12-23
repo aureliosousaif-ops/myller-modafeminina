@@ -61,14 +61,15 @@
         <div class="gv-stage">
           <div class="gv-screen">
             <span class="gv-tap"><span class="gv-play"><svg class="gv-play__sun" aria-hidden="true"><use href="#i-sun" /></svg></span></span>
+            <div class="gv-info"><p role="status">Carregando os vídeos</p></div>
           </div>
         </div>
-        <div class="gv-info"><p role="status">Carregando os vídeos</p></div>
       </div>
       <noscript><p class="gv-end">Ative o JavaScript do navegador para ver os vídeos.</p></noscript>
     </main>
 
     <p class="sr-only" id="gv-now" role="status"></p>
+    <p class="gv-hint" id="gv-hint" aria-hidden="true"><svg class="ico"><use href="#i-up" /></svg>Deslize para ver mais</p>
     <nav class="gv-nav" id="gv-nav" aria-label="Trocar de vídeo" hidden>
       <button type="button" class="gv-round" id="gv-prev" aria-label="Vídeo anterior"><svg class="ico" aria-hidden="true"><use href="#i-up" /></svg></button>
       <button type="button" class="gv-round" id="gv-next" aria-label="Próximo vídeo"><svg class="ico" aria-hidden="true"><use href="#i-down" /></svg></button>

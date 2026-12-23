@@ -19,6 +19,7 @@ from .models import GalleryVideo
 SAME = {"HTTP_SEC_FETCH_SITE": "same-origin"}
 # Endereços de exemplo: números e códigos inventados só para os testes.
 TIKTOK = "https://www.tiktok.com/@loja.teste/video/7000000000000000001"
+OTHER = "https://www.tiktok.com/@loja.teste/video/7000000000000000002"
 REEL = "https://www.instagram.com/reel/CodigoTeste1/"
 
 
@@ -29,17 +30,17 @@ class ParseLinkTests(SimpleTestCase):
             self.assertEqual(parse_link(link), ("TIKTOK", "7000000000000000001", TIKTOK), link)
         self.assertEqual(parse_link("https://m.tiktok.com/v/7000000000000000001.html")[1], "7000000000000000001")
 
-    def test_instagram_formats(self):
-        for link in (REEL, REEL + "?igsh=abc", "https://instagram.com/reels/CodigoTeste1", "https://www.instagram.com/loja.teste/reel/CodigoTeste1/"):
-            self.assertEqual(parse_link(link), ("INSTAGRAM", "CodigoTeste1", REEL), link)
-        self.assertEqual(parse_link("https://www.instagram.com/p/CodigoTeste1/")[2], "https://www.instagram.com/p/CodigoTeste1/")
+    def test_instagram_is_refused_with_the_reason(self):
+        with mock.patch.object(gallery_links, "_next_address", side_effect=AssertionError("não pode acessar a internet")):
+            for link in (REEL, REEL + "?igsh=abc", "https://instagram.com/p/CodigoTeste1", "https://www.instagram.com/share/reel/BAabc/"):
+                with self.assertRaisesMessage(LinkError, gallery_links.INSTAGRAM_HELP):
+                    parse_link(link)
 
     def test_refuses_anything_else_without_network(self):
         with mock.patch.object(gallery_links, "_next_address", side_effect=AssertionError("não pode acessar a internet")):
             for link in ("", "vestido", "https://youtube.com/watch?v=1", "https://tiktok.com.golpe.com/@a/video/7000000000000000001",
                          "https://golpe.com/?u=" + TIKTOK, "https://user:x@www.tiktok.com/@a/video/7000000000000000001", "http://127.0.0.1/t/abc",
-                         "https://www.tiktok.com:8443/@a/video/7000000000000000001", "https://www.tiktok.com/@loja.teste", "https://www.tiktok.com/@loja.teste/photo/7000000000000000001", "javascript:alert(1)",
-                         "https://www.instagram.com/loja.teste/", "https://www.instagram.com/stories/loja/123456/"):
+                         "https://www.tiktok.com:8443/@a/video/7000000000000000001", "https://www.tiktok.com/@loja.teste", "https://www.tiktok.com/@loja.teste/photo/7000000000000000001", "javascript:alert(1)"):
                 with self.assertRaises(LinkError, msg=link):
                     parse_link(link)
 
@@ -47,9 +48,7 @@ class ParseLinkTests(SimpleTestCase):
         with mock.patch.object(gallery_links, "_next_address", return_value=TIKTOK + "?_r=1") as step:
             self.assertEqual(parse_link("https://vm.tiktok.com/ZMabc/")[1], "7000000000000000001")
             step.assert_called_once_with("https://vm.tiktok.com/ZMabc/")
-        with mock.patch.object(gallery_links, "_next_address", return_value=REEL + "?igsh=1"):
-            self.assertEqual(parse_link("https://www.instagram.com/share/reel/BAabc/")[2], REEL)
-        for target in ("http://169.254.169.254/latest", "https://golpe.com/", None, "https://vm.tiktok.com/ZMabc/"):
+        for target in (REEL, "http://169.254.169.254/latest", "https://golpe.com/", None, "https://vm.tiktok.com/ZMabc/"):
             with mock.patch.object(gallery_links, "_next_address", return_value=target) as step, self.assertRaises(LinkError):
                 parse_link("https://vm.tiktok.com/ZMabc/")
             self.assertLessEqual(step.call_count, gallery_links.MAX_HOPS)
@@ -105,23 +104,33 @@ class GalleryApiTests(TestCase):
         self.assertEqual(self._public(), [])
 
     def test_edit_order_and_remove(self):
-        first, second = self._add(), self._add(REEL, "Vestido Sol")
+        first, second = self._add(), self._add(OTHER, "Vestido Sol")
         self.assertEqual([v["title"] for v in self._public()], ["Vestido Sol", "Vestido Lua"])  # o mais novo primeiro
         self.assertEqual(self._send("post", "/order", {"ids": [first["id"], second["id"]]}).status_code, 200)
         self.assertEqual([v["title"] for v in self._public()], ["Vestido Lua", "Vestido Sol"])
         self.assertEqual(self._send("post", "/order", {"ids": [first["id"]]}).status_code, 409)
         res = self._send("patch", f"/{first['id']}", {"title": "Vestido Lua Azul", "url": TIKTOK, "productId": None})
         self.assertEqual((res.status_code, res.json()["data"]["video"]["title"]), (200, "Vestido Lua Azul"))
-        self.assertEqual(self._send("patch", f"/{first['id']}", {"url": REEL}).status_code, 400)  # já existe
+        self.assertEqual(self._send("patch", f"/{first['id']}", {"url": OTHER}).status_code, 400)  # já existe
         self.assertEqual(self._send("delete", f"/{second['id']}").status_code, 200)
         self.assertEqual([v["title"] for v in self._public()], ["Vestido Lua Azul"])
         self.assertEqual(self._send("delete", f"/{second['id']}").status_code, 404)
         self.assertEqual(self._send("patch", "/nao-e-uuid", {}).status_code, 404)
 
+    def test_old_instagram_video_stays_out_until_the_link_is_replaced(self):
+        now = timezone.now()
+        old = GalleryVideo.objects.create(platform="INSTAGRAM", external_id="CodigoTeste1", url=REEL, title="Vestido Mar", is_active=True, position=0, created_at=now, updated_at=now)
+        self.assertEqual(self._public(), [])
+        self.assertEqual(self._send("patch", f"/{old.id}", {"url": REEL, "title": "Vestido Mar", "isActive": True}).status_code, 400)
+        self.assertEqual(self._send("patch", f"/{old.id}", {"url": REEL, "title": "Vestido Mar Azul", "isActive": False}).status_code, 200)
+        self.assertEqual(self._send("patch", f"/{old.id}", {"url": TIKTOK, "title": "Vestido Mar Azul", "isActive": True}).status_code, 200)
+        self.assertEqual([(v["platform"], v["title"]) for v in self._public()], [("TIKTOK", "Vestido Mar Azul")])
+
     def test_invalid_data_is_refused_with_a_clear_message(self):
         self._add()
-        for body in ({"url": TIKTOK, "title": "Repetido"}, {"url": REEL, "title": " "}, {"url": REEL, "title": "<b>oi</b>"}, {"url": REEL, "title": "x" * 121},
-                     {"url": "https://youtube.com/1", "title": "a"}, {"url": REEL, "title": "a", "productId": "nada"}, {"url": REEL, "title": "a", "isActive": "sim"}):
+        for body in ({"url": TIKTOK, "title": "Repetido"}, {"url": OTHER, "title": " "}, {"url": OTHER, "title": "<b>oi</b>"}, {"url": OTHER, "title": "x" * 121},
+                     {"url": "https://youtube.com/1", "title": "a"}, {"url": OTHER, "title": "a", "productId": "nada"}, {"url": OTHER, "title": "a", "isActive": "sim"},
+                     {"url": REEL, "title": "a"}):
             res = self._send("post", body=body)
             self.assertEqual(res.status_code, 400, body)
             self.assertTrue(res.json()["error"]["message"])

@@ -592,7 +592,7 @@ const VIEWS = [
     icon: 'video',
     perm: 'content:read',
     group: 'Configurações',
-    subtitle: 'Vídeos do TikTok e do Instagram mostrados na página /galeria/.',
+    subtitle: 'Vídeos do TikTok mostrados na página /galeria/.',
     render: renderGallery,
   },
   {
@@ -4626,7 +4626,6 @@ const MP_FIELDS = [
 // Galeria de vídeos (/galeria/)
 // ---------------------------------------------------------------------------
 const GALLERY_API = '/api/v1/admin/cms/gallery';
-const VIDEO_PLATFORM = { TIKTOK: 'TikTok', INSTAGRAM: 'Instagram' };
 
 async function renderGallery(root, alive) {
   const res = await api(GALLERY_API);
@@ -4641,16 +4640,20 @@ async function renderGallery(root, alive) {
   const move = (i, dir, name, off) =>
     `<button class="btn btn-ghost btn-sm" type="button" data-gv-move="${i}" data-dir="${dir}" ${off ? 'disabled' : ''} aria-label="${dir < 0 ? 'Subir' : 'Descer'} ${esc(name)}">${icon(dir < 0 ? 'arrowUp' : 'arrowDown')}</button>`;
   const row = (v, i) => {
-    const product = !v.product
+    // Links do Instagram cadastrados antes de a galeria aceitar só TikTok: ficam guardados, fora da página.
+    const old = v.platform !== 'TIKTOK';
+    const product = old
+      ? 'Link do Instagram: em Editar, troque pelo link do TikTok para mostrar.'
+      : !v.product
       ? 'Sem peça ligada'
       : `Peça: ${v.product.name}${v.product.isActive ? '' : ' (fora da loja: o botão não aparece)'}`;
     return `<li class="gv-row">
       <span class="gv-row__pos">${i + 1}</span>
       ${v.product?.imageUrl ? `<img class="gv-row__photo" src="${esc(v.product.imageUrl)}" alt="" loading="lazy" />` : `<span class="gv-row__photo">${icon('video')}</span>`}
       <div class="grow"><div class="title">${esc(v.title)}</div><div class="cell-sub">${esc(product)}</div>
-        <div class="gv-row__tags"><span class="badge">${VIDEO_PLATFORM[v.platform]}</span><span class="badge ${v.isActive ? 'ok' : 'warn'}">${v.isActive ? 'Na galeria' : 'Oculto'}</span></div></div>
+        <div class="gv-row__tags"><span class="badge ${v.isActive && !old ? 'ok' : 'warn'}">${v.isActive && !old ? 'Na galeria' : 'Oculto'}</span></div></div>
       <div class="gv-row__actions">
-        ${v.isActive ? `<a class="btn btn-ghost btn-sm" href="/galeria/?video=${esc(v.id)}" target="_blank" rel="noopener">Assistir</a>` : ''}
+        ${v.isActive && !old ? `<a class="btn btn-ghost btn-sm" href="/galeria/?video=${esc(v.id)}" target="_blank" rel="noopener">Assistir</a>` : ''}
         ${canWrite ? `${move(i, -1, v.title, i === 0)}${move(i, 1, v.title, i === items.length - 1)}<button class="btn btn-ghost btn-sm" type="button" data-gv-edit="${esc(v.id)}">Editar</button>` : ''}
       </div></li>`;
   };
@@ -4704,7 +4707,7 @@ async function openGalleryForm(video, onSaved) {
     title: video ? 'Editar vídeo' : 'Adicionar vídeo',
     subtitle: video ? v.title : 'O vídeo novo entra em primeiro lugar.',
     body: `<form id="gv-form" class="form-grid" novalidate>
-      <label class="field span-2"><span>Link do vídeo *</span><input class="input" name="url" type="url" required maxlength="2000" autocomplete="off" value="${esc(v.url || '')}" placeholder="Cole aqui o link do TikTok ou do Reel" /><span class="hint">No TikTok ou no Instagram: Compartilhar, depois Copiar link. A conta precisa ser pública.</span></label>
+      <label class="field span-2"><span>Link do vídeo *</span><input class="input" name="url" type="url" required maxlength="2000" autocomplete="off" value="${esc(v.url || '')}" placeholder="Cole aqui o link do vídeo no TikTok" /><span class="hint">No TikTok: Compartilhar, depois Copiar link. A conta precisa ser pública.</span></label>
       <label class="field span-2"><span>Peça da loja <span class="hint">(opcional)</span></span><select class="select" name="productId" disabled><option value="">Carregando as peças…</option></select><span class="hint">Mostra o preço e o botão “Ver vestido na loja”. A foto da peça aparece enquanto o vídeo abre.</span></label>
       <label class="field span-2"><span>Nome do vestido *</span><input class="input" name="title" required maxlength="120" autocomplete="off" value="${esc(v.title || '')}" /></label>
       <label class="field span-2"><span>Descrição <span class="hint">(opcional)</span></span><textarea class="textarea" name="description" rows="3" maxlength="400" placeholder="Ex.: Lastex com brilho, veste do 36 ao 42.">${esc(v.description || '')}</textarea></label>
@@ -4740,7 +4743,7 @@ async function openGalleryForm(video, onSaved) {
   $('#gv-remove')?.addEventListener('click', async (e) => {
     const yes = await confirmDialog({
       title: 'Remover este vídeo?',
-      text: `“${v.title}” sai da galeria. A publicação no ${VIDEO_PLATFORM[v.platform]} não é apagada.`,
+      text: `“${v.title}” sai da galeria. A publicação original não é apagada.`,
       okLabel: 'Remover',
       danger: true,
     });

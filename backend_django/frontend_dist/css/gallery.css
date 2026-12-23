@@ -65,7 +65,7 @@
 }
 .gv-slide {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr);
   height: 100%;
   scroll-snap-align: start;
   scroll-snap-stop: always;
@@ -77,7 +77,7 @@
   place-items: center;
 }
 
-/* O maior 9:16 que cabe; sem foto da peça, pregas de tecido em azul petróleo. */
+/* O maior 9:16 que cabe (no celular, a tela toda); sem foto da peça, pregas de tecido em azul petróleo. */
 .gv-screen {
   position: relative;
   width: min(100cqw, 100cqh * 9 / 16);
@@ -120,29 +120,10 @@
   place-items: center;
   transition: opacity 0.35s;
 }
-[data-state='loading'] .gv-media {
+/* Pausado: o player mostra sugestões da outra rede; no lugar delas fica a foto da peça. */
+[data-state='loading'] .gv-media,
+[data-state='paused'] .gv-media {
   opacity: 0;
-}
-
-/* Cartão do Instagram: ocupa a tela toda e se ajusta sozinho (ver fitCard). */
-[data-kind='card'][data-state='playing'] .gv-screen {
-  width: 100cqw;
-  height: 100cqh;
-  aspect-ratio: auto;
-  border-radius: 0;
-  background: none;
-}
-[data-kind='card'][data-state='playing'] .gv-cover {
-  display: none;
-}
-.gv-insta {
-  flex: none;
-  width: 400px;
-}
-.gv-insta .instagram-media {
-  width: 100% !important;
-  min-width: 0 !important;
-  margin: 0 !important;
 }
 
 /* ---------- Toque: pausar, tocar e som ---------- */
@@ -153,19 +134,15 @@
   width: 100%;
   place-items: center;
 }
-/* No topo do vídeo ficam a autora e a marca da publicação, que continuam clicáveis. */
-[data-state='playing'] .gv-tap,
-[data-state='paused'] .gv-tap {
-  top: 64px;
-  height: calc(100% - 64px);
-  padding-bottom: 64px;
-}
 [data-state='loading'] .gv-tap,
-[data-state='idle'] .gv-tap {
+[data-state='idle'] .gv-tap,
+[data-state='ready'] .gv-tap {
   pointer-events: none;
 }
-[data-state='failed'] .gv-tap,
-[data-kind='card'][data-state='playing'] .gv-tap {
+[data-state='ready'] .gv-play {
+  opacity: 0;
+}
+[data-state='failed'] .gv-tap {
   display: none;
 }
 .gv-play {
@@ -207,9 +184,6 @@
   opacity: 0;
 }
 .gv-sound {
-  position: absolute;
-  bottom: 14px;
-  left: 14px;
   display: none;
   align-items: center;
   gap: 8px;
@@ -222,8 +196,8 @@
   color: var(--on-dark);
   font-size: 0.86rem;
 }
-[data-kind='full'][data-state='playing'] .gv-sound,
-[data-kind='full'][data-state='paused'] .gv-sound {
+[data-state='playing'] .gv-sound,
+[data-state='paused'] .gv-sound {
   display: inline-flex;
 }
 .gv-sound .ico {
@@ -256,26 +230,32 @@
   max-width: 28ch;
 }
 
-/* ---------- Nome, preço e botão da loja ---------- */
+/* ---------- Nome, preço e botão da loja ----------
+   Por cima do vídeo. À direita fica livre a coluna de curtidas do player. */
 .gv-info {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: baseline;
-  gap: 4px 16px;
-  min-height: 72px;
-  padding: 10px 16px max(16px, env(safe-area-inset-bottom));
+  justify-items: start;
+  gap: 6px;
+  padding: 96px 68px max(22px, env(safe-area-inset-bottom)) 16px;
+  background: linear-gradient(transparent, rgb(11 16 23 / 62%) 45%, rgb(11 16 23 / 88%));
+  color: var(--on-dark);
+  pointer-events: none;
 }
-.gv-info > :not(h2, .gv-price) {
-  grid-column: 1 / -1;
+.gv-info > :is(a, button) {
+  pointer-events: auto;
 }
-.gv-info:not(:has(.btn)) {
-  padding-right: 78px;
+[data-state='failed'] .gv-info {
+  display: none;
 }
 .gv-info h2 {
   display: -webkit-box;
   overflow: hidden;
   font-family: var(--serif);
-  font-size: 1.4rem;
+  font-size: 1.5rem;
   font-weight: 600;
   line-height: 1.1;
   -webkit-box-orient: vertical;
@@ -284,14 +264,13 @@
   overflow-wrap: anywhere;
 }
 .gv-price {
-  font-size: 0.95rem;
+  font-size: 0.98rem;
   font-weight: 600;
 }
 .gv-text {
   display: -webkit-box;
   overflow: hidden;
-  color: var(--text-muted);
-  font-size: 0.88rem;
+  font-size: 0.9rem;
   line-height: 1.4;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -299,19 +278,30 @@
 }
 .gv-page .btn {
   min-height: 48px;
-  padding: 0 20px;
+  padding: 0 24px;
   letter-spacing: 0;
   white-space: nowrap;
 }
 .gv-info .btn {
-  min-height: 46px;
-  margin: 4px 62px 0 0;
+  margin-top: 6px;
 }
-@media (max-height: 700px) {
-  .gv-text {
-    -webkit-line-clamp: 1;
-    line-clamp: 1;
-  }
+
+/* Quanto do vídeo já passou. */
+.gv-bar {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 3px;
+  background: rgb(220 232 239 / 26%);
+}
+.gv-bar i {
+  display: block;
+  height: 100%;
+  background: var(--gold);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.55s linear;
 }
 .gv-shop {
   background: var(--gold);
@@ -325,22 +315,23 @@
   color: inherit;
 }
 
-/* ---------- Setas ---------- */
+/* ---------- Setas e aviso de deslizar ---------- */
 .gv-nav {
   position: fixed;
   z-index: 2;
-  right: 16px;
-  bottom: max(16px, env(safe-area-inset-bottom));
+  top: 50%;
+  right: clamp(16px, 3vw, 48px);
   display: grid;
   gap: 10px;
+  transform: translateY(-50%);
 }
 .gv-nav[hidden] {
   display: none;
 }
 .gv-round {
   display: grid;
-  width: 46px;
-  height: 46px;
+  width: 48px;
+  height: 48px;
   border: 1px solid var(--gv-line);
   border-radius: 50%;
   color: var(--text);
@@ -360,10 +351,53 @@
   width: 20px;
   height: 20px;
 }
-/* No celular a cliente volta deslizando; a seta de baixo mostra que há mais vídeos. */
-#gv-prev,
-#gv-next:disabled {
-  display: none;
+/* No celular a troca é deslizando. As setas ficam só para leitor de tela e teclado. */
+@media (max-width: 599px) and (orientation: portrait) {
+  .gv-nav:not(:focus-within) {
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+  .gv-nav:focus-within .gv-round {
+    background: var(--surface);
+  }
+}
+.gv-hint {
+  position: fixed;
+  z-index: 2;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 16px 20px;
+  border-radius: var(--r);
+  background: rgb(11 16 23 / 66%);
+  color: var(--on-dark);
+  font-size: 0.92rem;
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  transition: opacity 0.4s;
+}
+.gv-hint .ico {
+  width: 28px;
+  height: 28px;
+}
+.gv-hint.is-on {
+  opacity: 1;
+}
+.gv-hint.is-on .ico {
+  animation: gv-swipe 1.3s var(--ease) infinite;
+}
+/* Com mouse ou setas na tela, o aviso não é necessário. */
+@media (min-width: 600px), (orientation: landscape) {
+  .gv-hint {
+    display: none;
+  }
 }
 
 /* ---------- Fim, galeria vazia ou erro ---------- */
@@ -406,7 +440,19 @@
   outline-offset: -4px;
 }
 
-/* Tablet em pé: a mesma tela, com folga em volta do vídeo. */
+/* Celular em pé: o vídeo ocupa a tela inteira. */
+@media (max-width: 599px) and (orientation: portrait) {
+  .gv-page {
+    --gv-head: 52px;
+  }
+  .gv-screen {
+    width: 100cqw;
+    height: 100cqh;
+    aspect-ratio: auto;
+    border-radius: 0;
+  }
+}
+/* Tablet e computador: o vídeo inteiro no centro, com as setas ao lado. */
 @media (min-width: 600px) {
   .gv-page {
     --gv-head: 68px;
@@ -414,72 +460,60 @@
   .gv-head {
     padding: 0 clamp(20px, 3vw, 48px);
   }
-  .gv-info {
-    justify-self: center;
-    width: min(100%, 560px);
-  }
-}
-/* Computador ou celular deitado: vídeo de um lado, informações do outro. */
-@media (min-width: 860px), (orientation: landscape) and (max-height: 520px) {
   .gv-slide:not(.gv-end) {
-    grid-template: minmax(0, 1fr) / minmax(0, 1.15fr) minmax(0, 1fr);
     padding-bottom: clamp(8px, 3vh, 28px);
   }
   .gv-screen {
     border-radius: var(--r-lg);
   }
+}
+/* Computador: as setas ficam encostadas no vídeo (metade da largura dele a partir do centro). */
+@media (min-width: 860px) and (min-height: 521px) {
+  .gv-nav {
+    right: auto;
+    left: calc(50% + (100dvh - var(--gv-head) - clamp(8px, 3vh, 28px)) * 9 / 32 + 28px);
+  }
+}
+/* Celular deitado: o vídeo de um lado, as informações do outro. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .gv-page {
+    --gv-head: 52px;
+  }
   .gv-stage {
-    justify-items: end;
+    justify-items: start;
+    padding-left: 16vw;
   }
-  [data-kind='card'][data-state='playing'] .gv-media {
-    justify-items: end;
+  .gv-screen {
+    overflow: visible;
   }
-  .gv-insta {
-    transform-origin: right center;
+  .gv-cover,
+  .gv-media {
+    overflow: hidden;
+    border-radius: inherit;
   }
   .gv-info {
-    align-content: center;
-    align-self: center;
-    justify-self: start;
-    gap: 14px;
-    width: auto;
-    max-width: 560px;
-    padding: 0 108px 6vh clamp(24px, 4vw, 64px);
-  }
-  .gv-info > * {
-    grid-column: 1 / -1;
-  }
-  .gv-info h2 {
-    font-size: clamp(1.7rem, 3.6vw, 3.2rem);
-    font-weight: 500;
-    -webkit-line-clamp: 4;
-    line-clamp: 4;
-  }
-  .gv-price {
-    font-size: 1.05rem;
-  }
-  .gv-text {
-    font-size: 1rem;
-    line-height: 1.6;
-    -webkit-line-clamp: 10;
-    line-clamp: 10;
-  }
-  .gv-info .btn {
-    justify-self: start;
-    margin: 10px 0 0;
-  }
-  .gv-nav {
-    top: 50%;
-    right: clamp(16px, 3vw, 48px);
-    bottom: auto;
-    transform: translateY(-50%);
-  }
-  #gv-prev,
-  #gv-next:disabled {
-    display: grid;
+    right: auto;
+    left: calc(100% + 28px);
+    width: 42vw;
+    padding: 0;
+    background: none;
+    color: var(--text);
   }
 }
 
+@keyframes gv-swipe {
+  0% {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+}
 @keyframes gv-turn {
   to {
     transform: rotate(1turn);

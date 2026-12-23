@@ -1,8 +1,10 @@
-"""Lê o link colado no painel e descobre a publicação do TikTok ou do Instagram.
+"""Lê o link colado no painel e descobre o vídeo do TikTok.
+
+Só TikTok: o Instagram não deixa a maioria dos Reels tocar fora do aplicativo dele.
 
 O endereço completo é lido sem acessar a internet. Só os links curtos do botão
-"Compartilhar" (vm.tiktok.com, instagram.com/share/...) precisam de uma consulta,
-que segue apenas redirecionamentos dentro das próprias plataformas.
+"Compartilhar" (vm.tiktok.com, tiktok.com/t/...) precisam de uma consulta, que segue
+apenas redirecionamentos dentro do próprio TikTok.
 """
 import logging
 import re
@@ -23,9 +25,9 @@ USER_AGENT = "Mozilla/5.0 (compatible; MYLLER-Loja/1.0)"
 
 _TIKTOK_POST = re.compile(r"^/@([\w.-]{1,64})/video/(\d{8,25})(?:/|$)")
 _TIKTOK_ID = re.compile(r"^/(?:player/v1|embed(?:/v\d)?|v)/(\d{8,25})(?:\.html)?(?:/|$)")
-_INSTAGRAM_POST = re.compile(r"^(?:/[\w.]{1,30})?/(reels?|p|tv)/([A-Za-z0-9_-]{5,64})(?:/|$)")
 
-HELP = "Cole o link de um vídeo do TikTok ou de um Reel do Instagram."
+HELP = "Cole o link de um vídeo do TikTok."
+INSTAGRAM_HELP = "A galeria aceita só vídeos do TikTok, que tocam dentro da loja. Poste o vídeo lá e cole o link."
 SHORT_HELP = "Não consegui abrir este link curto. Abra o vídeo no navegador e cole o endereço completo que aparece lá."
 
 
@@ -47,34 +49,28 @@ def _split(link):
         host, port = (parts.hostname or "").lower(), parts.port
     except ValueError:
         raise LinkError(HELP) from None
-    if parts.username or parts.password or port not in (None, 80, 443) or host not in TIKTOK_HOSTS | INSTAGRAM_HOSTS:
+    if host in INSTAGRAM_HOSTS:
+        raise LinkError(INSTAGRAM_HELP)
+    if parts.username or parts.password or port not in (None, 80, 443) or host not in TIKTOK_HOSTS:
         raise LinkError(HELP)
     return host, parts.path or "/", parts.query
 
 
-def _match(host, path):
-    if host in TIKTOK_HOSTS:
-        post = _TIKTOK_POST.match(path)
-        if post:
-            user, number = post.groups()
-            return GalleryVideo.TIKTOK, number, f"https://www.tiktok.com/@{user}/video/{number}"
-        only_id = _TIKTOK_ID.match(path)
-        if only_id:
-            return GalleryVideo.TIKTOK, only_id.group(1), f"https://m.tiktok.com/v/{only_id.group(1)}.html"
-        return None
-    post = _INSTAGRAM_POST.match(path)
-    if post and post.group(2) != "audio":  # /reels/audio/ é uma música, não um vídeo
-        kind = "reel" if post.group(1).startswith("reel") else "p"
-        return GalleryVideo.INSTAGRAM, post.group(2), f"https://www.instagram.com/{kind}/{post.group(2)}/"
+def _match(path):
+    post = _TIKTOK_POST.match(path)
+    if post:
+        user, number = post.groups()
+        return GalleryVideo.TIKTOK, number, f"https://www.tiktok.com/@{user}/video/{number}"
+    only_id = _TIKTOK_ID.match(path)
+    if only_id:
+        return GalleryVideo.TIKTOK, only_id.group(1), f"https://m.tiktok.com/v/{only_id.group(1)}.html"
     return None
 
 
 def _is_short(host, path):
     if host in SHORT_TIKTOK_HOSTS:
         return path.strip("/") != ""
-    if host in TIKTOK_HOSTS:
-        return path.startswith("/t/")
-    return path.startswith("/share/")
+    return path.startswith("/t/")
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -98,8 +94,8 @@ def parse_link(link):
     """Devolve (plataforma, id da publicação, endereço oficial) ou levanta LinkError."""
     host, path, query = _split(link)
     for _hop in range(MAX_HOPS):
-        short = _is_short(host, path)  # conferido primeiro: /share/reel/x parece o Reel de uma conta "share"
-        found = None if short else _match(host, path)
+        short = _is_short(host, path)
+        found = None if short else _match(path)
         if found:
             return found
         if not short:
@@ -118,8 +114,6 @@ def parse_link(link):
             raise LinkError(SHORT_HELP) from None
     else:
         raise LinkError(SHORT_HELP)
-    if host in INSTAGRAM_HOSTS:
-        raise LinkError("Este link do Instagram não é de um Reel nem de uma publicação. Abra o vídeo e copie o link dele.")
     if "/photo/" in path:
         raise LinkError("Esta publicação do TikTok é de fotos. A galeria só aceita vídeos.")
     raise LinkError("Este link do TikTok não é de um vídeo. Abra o vídeo e copie o link dele.")

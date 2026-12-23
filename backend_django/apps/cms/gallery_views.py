@@ -15,7 +15,7 @@ from apps.catalog.models import Product, ProductImage
 
 from .content_registry import ContentField
 from .content_views import _can, _err, _guard, clean_text
-from .gallery_links import LinkError, parse_link
+from .gallery_links import INSTAGRAM_HELP, LinkError, parse_link
 from .models import GalleryVideo
 
 READ, WRITE = "content:read", "content:publish"  # como nos textos do site: só a proprietária publica
@@ -57,7 +57,7 @@ def _payload(video, photos, admin=False):
 @authentication_classes([])
 @permission_classes([AllowAny])
 def public_gallery(request):
-    videos = _videos(GalleryVideo.objects.filter(is_active=True))
+    videos = _videos(GalleryVideo.objects.filter(is_active=True, platform=GalleryVideo.TIKTOK))
     photos = _covers(videos)
     items = [_payload(v, photos) for v in videos]
     etag = '"' + hashlib.sha256(repr(items).encode()).hexdigest()[:32] + '"'
@@ -104,6 +104,10 @@ def _clean(data, video=None):
     if "isActive" in data:
         if not isinstance(data["isActive"], bool):
             raise ValueError("Situação inválida.")
+        # Link antigo do Instagram: pode ficar guardado, mas não volta para a página.
+        platform = fields.get("platform") or video.platform
+        if data["isActive"] and platform != GalleryVideo.TIKTOK:
+            raise ValueError(INSTAGRAM_HELP)
         fields["is_active"] = data["isActive"]
     return fields
 
