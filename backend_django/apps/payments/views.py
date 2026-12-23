@@ -4,7 +4,7 @@ import uuid
 from datetime import timedelta
 
 from django.db import IntegrityError, transaction
-from django.db.models import F, Q
+from django.db.models import Count, F, Q, Sum
 from django.utils import timezone
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import AllowAny
@@ -15,7 +15,8 @@ from apps.accounts.permissions import IsAdminAuthenticated
 from apps.core.pagination import parse_page
 from apps.core.security import is_trusted_origin
 from apps.customers.auth import CustomerSessionAuthentication
-from apps.inventory.models import Inventory, InventoryMovement
+from apps.inventory.models import Inventory, InventoryMovement, ManualSale
+from apps.inventory.sales import page_with_sales, sale_as_payment
 from apps.orders.models import Order
 
 from . import flow
@@ -149,10 +150,23 @@ def admin_payments(request):
                        | Q(metadata__review__isnull=False) | Q(metadata__lateApproval=True) | Q(metadata__hold=True))
     if q:
         qs = qs.filter(Q(external_id__icontains=q) | Q(order__code__icontains=q))
+    # Baixas pagas da loja entram como pagamento recebido fora do site.
+    sales = ManualSale.objects.all()
+    if q:
+        sales = sales.filter(Q(movement__reason__icontains=q) | Q(movement__variant__product__name__icontains=q))
+    if status not in (None, '', 'PAID') or method not in (None, '', 'STORE') or provider not in (None, '', 'STORE') \
+            or request.query_params.get('attention') == '1':
+        sales = sales.none()
     page, page_size = parse_page(request, default_size=20, max_size=100)
-    total = qs.count()
+    rows, total = page_with_sales(qs, sales, page, page_size)
+    paid = qs.filter(status='PAID').aggregate(n=Count('id'), s=Sum('amount_cents'))
+    store = sales.aggregate(n=Count('id'), s=Sum('revenue_cents'))
+    received = {"count": paid['n'] + store['n'], "amountCents": int(paid['s'] or 0) + int(store['s'] or 0), "writeOffs": store['n']}
     items = []
-    for p in qs[(page - 1) * page_size:page * page_size]:
+    for p in rows:
+        if isinstance(p, ManualSale):
+            items.append(sale_as_payment(p))
+            continue
         items.append({
             "id": str(p.id), "orderId": str(p.order_id), "provider": p.provider, "method": p.method,
             "status": p.status, "amountCents": p.amount_cents, "externalIdMasked": _mask_external(p.external_id),
@@ -164,7 +178,7 @@ def admin_payments(request):
             "order": {"code": p.order.code, "paymentStatus": p.order.payment_status, "status": p.order.status, "totalCents": p.order.total_cents,
                       "customer": {"fullName": p.order.customer.full_name, "email": p.order.customer.email} if p.order.customer_id else None}
         })
-    return Response({"success": True, "data": {"items": items, "pagination": {"page": page, "pageSize": page_size, "total": total, "totalPages": max(1, (total + page_size - 1) // page_size)}}})
+    return Response({"success": True, "data": {"items": items, "received": received, "pagination": {"page": page, "pageSize": page_size, "total": total, "totalPages": max(1, (total + page_size - 1) // page_size)}}})
 
 
 @api_view(["GET"])

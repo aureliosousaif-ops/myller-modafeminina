@@ -9,6 +9,7 @@ from apps.catalog.models import Product
 from apps.customers.models import Customer
 from apps.orders.models import Order
 from apps.inventory.models import Inventory, ManualSale
+from apps.inventory.sales import page_with_sales, sale_as_order
 
 
 def _check(request, key):
@@ -46,10 +47,11 @@ def _orders_by_day(days):
             buckets[day]["orders"] += 1
             if payment_status == 'PAID' and total_cents:
                 buckets[day]["paidRevenueCents"] += int(total_cents)
-    # Baixas pagas da loja entram no dia em que a peça saiu.
+    # Cada baixa paga da loja é uma venda, no dia em que a peça saiu.
     for sold_at, revenue in ManualSale.objects.filter(sold_at__gte=start).values_list('sold_at', 'revenue_cents').iterator():
         day = timezone.localtime(sold_at, tz).date()
         if day in buckets:
+            buckets[day]["orders"] += 1
             buckets[day]["paidRevenueCents"] += int(revenue)
     return [{"date": d.isoformat(), **v} for d, v in sorted(buckets.items())]
 
@@ -69,21 +71,24 @@ def summary(request):
     if days not in (7, 30, 90):
         days = 30
     paid_revenue = Order.objects.filter(payment_status='PAID', total_cents__isnull=False).aggregate(s=Sum('total_cents'))['s'] or 0
-    manual = ManualSale.objects.aggregate(revenue=Sum('revenue_cents'), pieces=Sum('quantity'))
+    manual = ManualSale.objects.aggregate(
+        revenue=Sum('revenue_cents'), pieces=Sum('quantity'), sales=Count('id'),
+        recent=Count('id', filter=Q(sold_at__gte=seven_days_ago)))
     series = _orders_by_day(days)
     data = {
         "totalProducts": Product.objects.count(),
         "activeProducts": Product.objects.filter(is_active=True).count(),
-        "totalOrders": Order.objects.count(),
+        "totalOrders": Order.objects.count() + manual["sales"],
         "pendingPaymentOrders": Order.objects.filter(payment_status='PENDING').exclude(status__in=['CANCELED', 'AWAITING_SHIPPING']).count(),
         "awaitingShippingOrders": Order.objects.filter(status='AWAITING_SHIPPING').count(),
-        "paidOrders": Order.objects.filter(payment_status='PAID').count(),
+        "paidOrders": Order.objects.filter(payment_status='PAID').count() + manual["sales"],
         "shippedOrders": Order.objects.filter(status='SHIPPED').count(),
         "canceledOrders": Order.objects.filter(status='CANCELED').count(),
         "paidRevenueCents": int(paid_revenue) + int(manual["revenue"] or 0),
         "manualSalesCents": int(manual["revenue"] or 0),
         "manualSoldItems": int(manual["pieces"] or 0),
-        "recentOrdersCount": Order.objects.filter(created_at__gte=seven_days_ago).count(),
+        "manualSales": manual["sales"],
+        "recentOrdersCount": Order.objects.filter(created_at__gte=seven_days_ago).count() + manual["recent"],
         "totalCustomers": Customer.objects.count(),
         "lowStockCount": _low_stock_count(),
         "periodDays": days,
@@ -105,10 +110,12 @@ def recent_orders(request):
         page_size = min(50, max(1, int(request.query_params.get("pageSize", "10"))))
     except ValueError:
         page, page_size = 1, 10
-    qs = Order.objects.all().order_by('-created_at')
-    total = qs.count()
+    rows, total = page_with_sales(Order.objects.annotate(items_count=Count('items')), ManualSale.objects.all(), page, page_size)
     items = []
-    for o in qs[(page-1)*page_size: page*page_size].annotate(items_count=Count('items')):
+    for o in rows:
+        if isinstance(o, ManualSale):
+            items.append(sale_as_order(o))
+            continue
         items.append({
             "id": str(o.id), "code": o.code, "status": o.status, "paymentStatus": o.payment_status,
             "channel": o.channel, "currency": o.currency, "totalCents": o.total_cents,

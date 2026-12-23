@@ -153,7 +153,12 @@ const PAY_STATUS = {
   CANCELED: ['Cancelado', 'danger'],
   EXPIRED: ['Expirado', ''],
 };
-const PAY_METHOD = { PIX: 'PIX', CARD: 'Cartão (histórico)', OTHER: 'Outro' };
+const PAY_METHOD = {
+  PIX: 'PIX',
+  STORE: 'Recebido na loja',
+  CARD: 'Cartão (histórico)',
+  OTHER: 'Outro',
+};
 const MOVE_TYPE = {
   IN: ['Entrada', 'in'],
   OUT: ['Saída', 'out'],
@@ -163,7 +168,7 @@ const MOVE_TYPE = {
   ADJUSTMENT_OUT: ['Ajuste (−)', 'out'],
 };
 const ROLE_LABEL = { ADMIN: 'Administrador', MANAGER: 'Gerente', OPERATOR: 'Operador' };
-const CHANNEL = { WEB: 'Site', WHATSAPP: 'WhatsApp' };
+const CHANNEL = { WEB: 'Site', WHATSAPP: 'WhatsApp', STORE: 'Baixa no painel' };
 // Onde a peça aparece na loja. Todas entram em "Todas as peças"; as duas primeiras ganham destaque.
 const SECTION = { DROP: 'Novidades', COLECAO: 'Nova coleção', ESTOQUE: 'Só em Todas as peças' };
 const sectionOptions = (current) =>
@@ -352,6 +357,19 @@ function table(columns, rows, { rowAttrs } = {}) {
     })
     .join('');
   return `<div class="table-wrap"><table class="data stack"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+/** Linha de pedido ou pagamento abre o detalhe; linha de baixa paga leva para “Baixas no financeiro”. */
+const orderRowAttrs = (o) => {
+  if (o.kind !== 'WRITE_OFF') return `class="is-clickable" tabindex="0" data-id="${esc(o.id)}"`;
+  return can('finance:regularize')
+    ? 'class="is-clickable" tabindex="0" data-writeoff="1"'
+    : '';
+};
+
+function openWriteOffs() {
+  invFilters.tab = 'finance';
+  location.hash = '#/inventory';
 }
 
 function onRowOpen(root, selector, handler) {
@@ -727,7 +745,7 @@ async function renderOverview(root, alive) {
       'Pedidos',
       'bag',
       num(s.totalOrders),
-      `${num(s.periodOrders)} nos últimos ${s.periodDays} dias`,
+      `${num(s.periodOrders)} nos últimos ${s.periodDays} dias${s.manualSales ? ` · ${num(s.manualSales)} do total por baixa` : ''}`,
       { link: link('orders') },
     ),
     kpi('Aguardando pagamento', 'pix', num(s.pendingPaymentOrders), 'PIX ainda não confirmado', {
@@ -787,7 +805,7 @@ async function renderOverview(root, alive) {
             label: 'Pedido',
             primary: true,
             render: (o) =>
-              `<div class="cell-main mono">${esc(o.code)}</div><div class="cell-sub">${esc(relTime(o.createdAt))}</div>`,
+              `<div class="cell-main ${o.kind ? '' : 'mono'}">${esc(o.code)}</div><div class="cell-sub">${esc(relTime(o.createdAt))}${o.kind ? ' · Baixa no painel' : ''}</div>`,
           },
           { label: 'Status', render: (o) => badge(ORDER_STATUS, o.status) },
           { label: 'Pagamento', render: (o) => badge(PAY_STATUS, o.paymentStatus) },
@@ -796,8 +814,7 @@ async function renderOverview(root, alive) {
         ],
         recent.data.items,
         {
-          rowAttrs: (o) =>
-            can('orders:read') ? `class="is-clickable" tabindex="0" data-id="${esc(o.id)}"` : '',
+          rowAttrs: (o) => (can('orders:read') ? orderRowAttrs(o) : ''),
         },
       );
   }
@@ -822,7 +839,7 @@ async function renderOverview(root, alive) {
     <div class="grid-2">
       <section class="panel">
         <div class="panel-head">
-          <div><h2>Pedidos por dia</h2><p>Barras: pedidos recebidos · pontos dourados: receita confirmada no dia</p></div>
+          <div><h2>Pedidos por dia</h2><p>Barras: pedidos do site e baixas da loja · pontos dourados: receita confirmada no dia</p></div>
           <div class="period-tabs" role="group" aria-label="Período">${[7, 30, 90]
             .map(
               (d) =>
@@ -853,6 +870,7 @@ async function renderOverview(root, alive) {
     b.addEventListener('click', () => (location.hash = `#/${b.dataset.go}`)),
   );
   onRowOpen(root, 'tr[data-id]', (id) => openOrder(id));
+  onRowOpen(root, 'tr[data-writeoff]', openWriteOffs);
 }
 
 function ordersChart(series) {
@@ -1096,7 +1114,7 @@ async function renderReports(root, alive) {
     </section>
     <div class="kpis">${kpis}</div>
     <section class="panel">
-      <div class="panel-head"><div><h2>Vendas por dia</h2><p>Barras: pedidos feitos · pontos dourados: faturamento pago no dia</p></div></div>
+      <div class="panel-head"><div><h2>Vendas por dia</h2><p>Barras: pedidos do site e baixas da loja · pontos dourados: faturamento pago no dia</p></div></div>
       <div class="panel-body">${hasOrders ? `<div id="rp-chart"></div>` : stateBox('empty', 'Nenhuma venda no período')}</div>
     </section>
     <div class="grid-2">
@@ -2215,7 +2233,7 @@ async function renderOrders(root, alive) {
           label: 'Pedido',
           primary: true,
           render: (o) =>
-            `<div class="cell-main mono">${esc(o.code)}</div><div class="cell-sub">${esc(fmtDate(o.createdAt))} · ${esc(CHANNEL[o.channel] || o.channel || '')}</div>`,
+            `<div class="cell-main ${o.kind ? '' : 'mono'}">${esc(o.code)}</div><div class="cell-sub">${esc(fmtDate(o.createdAt))} · ${esc(CHANNEL[o.channel] || o.channel || '')}</div>`,
         },
         {
           label: 'Cliente',
@@ -2235,9 +2253,10 @@ async function renderOrders(root, alive) {
         },
       ],
       items,
-      { rowAttrs: (o) => `class="is-clickable" tabindex="0" data-id="${esc(o.id)}"` },
+      { rowAttrs: orderRowAttrs },
     );
     onRowOpen(list, 'tr[data-id]', (id) => openOrder(id, load));
+    onRowOpen(list, 'tr[data-writeoff]', openWriteOffs);
     pager.innerHTML = pagerHtml(pagination);
     pager.hidden = false;
     bindPager(pager, (p) => {
@@ -2527,7 +2546,7 @@ const payFilters = { q: '', status: '', method: '', attention: false, page: 1 };
 async function renderPayments(root, alive) {
   root.innerHTML = `<div id="pay-env"></div><section class="panel">
     <div class="toolbar">
-      <label class="search"><span class="sr-only">Buscar pagamentos</span>${icon('search')}<input class="input" id="p-q" type="search" placeholder="Código do pedido ou ID externo" value="${esc(payFilters.q)}" /></label>
+      <label class="search"><span class="sr-only">Buscar pagamentos</span>${icon('search')}<input class="input" id="p-q" type="search" placeholder="Pedido, peça ou ID externo" value="${esc(payFilters.q)}" /></label>
       <select class="select" id="p-status" aria-label="Status"><option value="">Status: todos</option>${Object.entries(
         PAY_STATUS,
       )
@@ -2548,6 +2567,7 @@ async function renderPayments(root, alive) {
       <span class="spacer"></span>
       <button class="btn btn-ghost" type="button" id="p-refresh">${icon('refresh')}Atualizar</button>
     </div>
+    <div class="panel-body muted small" id="p-received" hidden></div>
     <div id="p-list">${skeleton(6)}</div>
     <div class="panel-foot" id="p-pager" hidden></div>
   </section>`;
@@ -2571,6 +2591,11 @@ async function renderPayments(root, alive) {
     const r = await api(`/api/v1/admin/payments?${params}`);
     if (!alive()) return;
     const pager = $('#p-pager');
+    const received = r.ok ? r.data.received : null;
+    $('#p-received').hidden = !received?.count;
+    if (received?.count)
+      $('#p-received').innerHTML =
+        `<strong>${esc(money(received.amountCents))} recebidos</strong> em ${num(received.count)} ${received.count === 1 ? 'pagamento' : 'pagamentos'}${received.writeOffs ? `, ${num(received.writeOffs)} por baixa na loja` : ''}`;
     if (!r.ok) {
       list.innerHTML = errorState(r.error);
       pager.hidden = true;
@@ -2588,14 +2613,16 @@ async function renderPayments(root, alive) {
           label: 'Pedido',
           primary: true,
           render: (p) =>
-            `<div class="cell-main mono">${esc(p.order?.code || '—')}</div><div class="cell-sub">${esc(fmtDate(p.createdAt))}</div>`,
+            `<div class="cell-main ${p.kind ? '' : 'mono'}">${esc(p.order?.code || '—')}</div><div class="cell-sub">${esc(fmtDate(p.createdAt))}</div>`,
         },
         { label: 'Cliente', render: (p) => esc(p.order?.customer?.fullName || '—') },
         { label: 'Método', render: (p) => esc(PAY_METHOD[p.method] || p.method) },
         {
           label: 'Provedor',
           render: (p) =>
-            `${esc(PAY_PROVIDER[p.provider] || p.provider)}<div class="cell-sub mono">${esc(p.externalIdMasked || 'sem ID')}</div>`,
+            p.kind === 'WRITE_OFF'
+              ? 'Baixa no painel'
+              : `${esc(PAY_PROVIDER[p.provider] || p.provider)}<div class="cell-sub mono">${esc(p.externalIdMasked || 'sem ID')}</div>`,
         },
         { label: 'Status', render: (p) => badge(PAY_STATUS, p.status) },
         {
@@ -2606,9 +2633,10 @@ async function renderPayments(root, alive) {
         { label: 'Valor', cls: 'num', render: (p) => esc(money(p.amountCents)) },
       ],
       items,
-      { rowAttrs: (p) => `class="is-clickable" tabindex="0" data-id="${esc(p.id)}"` },
+      { rowAttrs: orderRowAttrs },
     );
     onRowOpen(list, 'tr[data-id]', openPayment);
+    onRowOpen(list, 'tr[data-writeoff]', openWriteOffs);
     pager.innerHTML = pagerHtml(pagination);
     pager.hidden = false;
     bindPager(pager, (pg) => {
@@ -3814,7 +3842,8 @@ async function renderSalesAudit(tab, alive, loaded = null) {
 }
 
 const WHATSAPP_SALE_REASON = 'Venda pelo WhatsApp';
-const SALE_FINANCE_HINT = 'Baixa feita pelo perfil MYLLER entra no financeiro pelo preço Pix.';
+const SALE_FINANCE_HINT =
+  'Baixa feita pelo perfil MYLLER entra no financeiro pelo preço Pix e conta como 1 pedido pago.';
 const OUTGOING_TYPES = new Set(['WHATSAPP_SALE', 'OUT', 'ADJUSTMENT_OUT']);
 
 function newIdempotencyKey() {

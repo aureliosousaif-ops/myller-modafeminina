@@ -13,6 +13,7 @@ from apps.accounts.models import AdminUser
 from .models import InventoryMovement, ManualSale, WriteOffDismissal
 
 STORE_PROFILE_NAME = "MYLLER"
+SALE_REASON = "Venda pelo WhatsApp"  # mesmo texto que o painel grava na baixa
 
 PENDING, RECORDED, REVIEW, DISMISSED = "PENDING", "RECORDED", "REVIEW", "DISMISSED"
 
@@ -82,6 +83,52 @@ def record_sale_for(movement, admin):
     if movement.variant.product.price_pix_cents <= 0 or _paid_orders_without_stock_out([movement]):
         return None  # Fica em "conferir" na auditoria.
     return _create_sale(movement, ManualSale.AUTO)
+
+
+def _sale_name(sale):
+    variant = sale.movement.variant
+    return f"{variant.product.name} ({variant.size.label})"
+
+
+def _sale_note(sale):
+    """O que foi anotado na baixa além do motivo padrão (em geral, o nome da cliente)."""
+    note = (sale.movement.reason or "").strip()
+    if note.startswith(SALE_REASON):
+        note = note[len(SALE_REASON):].lstrip(" :")
+    return note or None
+
+
+def sale_as_order(sale):
+    """A baixa paga no formato da lista de pedidos: já nasce paga e entregue."""
+    return {
+        "id": str(sale.id), "kind": "WRITE_OFF", "code": _sale_name(sale),
+        "deliveryMethod": "PICKUP", "status": "DELIVERED", "paymentStatus": "PAID", "channel": "STORE", "currency": "BRL",
+        "totalCents": sale.revenue_cents, "subtotalCents": sale.revenue_cents, "shippingCents": None,
+        "createdAt": _iso(sale.sold_at), "recipientName": _sale_note(sale), "shippingCity": None, "shippingState": None,
+        "customer": None, "itemsCount": sale.quantity, "_count": {"items": sale.quantity, "payments": 0},
+    }
+
+
+def sale_as_payment(sale):
+    """A baixa paga no formato da lista de pagamentos. A forma de pagamento não é registrada na baixa."""
+    sold_at, note = _iso(sale.sold_at), _sale_note(sale)
+    return {
+        "id": str(sale.id), "kind": "WRITE_OFF", "orderId": None, "provider": "STORE", "method": "STORE", "status": "PAID",
+        "amountCents": sale.revenue_cents, "externalIdMasked": None, "generatedAt": sold_at, "expiresAt": None,
+        "paidAt": sold_at, "createdAt": sold_at, "updatedAt": sold_at,
+        "order": {"code": _sale_name(sale), "paymentStatus": "PAID", "status": "DELIVERED", "totalCents": sale.revenue_cents,
+                  "customer": {"fullName": note, "email": None} if note else None},
+    }
+
+
+def page_with_sales(others, sales, page, page_size):
+    """Uma página de pedidos (ou pagamentos) e baixas pagas, do mais novo ao mais antigo, e o total dos dois."""
+    top = page * page_size
+    sales = sales.select_related("movement__variant__product", "movement__variant__size")
+    rows = [(o.created_at, str(o.id), o) for o in others.order_by("-created_at", "-id")[:top]]
+    rows += [(s.sold_at, str(s.id), s) for s in sales.order_by("-sold_at", "-id")[:top]]
+    rows.sort(key=lambda row: row[:2], reverse=True)
+    return [row[2] for row in rows[top - page_size:top]], others.count() + sales.count()
 
 
 def fill_missing_costs(product_id, cost_cents):

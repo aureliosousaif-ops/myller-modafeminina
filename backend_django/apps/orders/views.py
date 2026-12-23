@@ -13,6 +13,8 @@ from apps.accounts.authentication import AdminSessionAuthentication
 from apps.accounts.permissions import IsAdminAuthenticated
 from apps.core.security import is_trusted_origin
 from apps.catalog.models import Product, ProductVariant
+from apps.inventory.models import ManualSale
+from apps.inventory.sales import page_with_sales, sale_as_order
 from .models import Order, OrderItem, PaymentStatus, CouponRedemption
 from . import coupons
 from . import events as order_events
@@ -97,8 +99,14 @@ def admin_orders(request):
     if q: qs=qs.filter(Q(code__icontains=q)|Q(customer__full_name__icontains=q)|Q(customer__email__icontains=q)|Q(shipping_recipient_name__icontains=q))
     if status: qs=qs.filter(status=status)
     if payment_status: qs=qs.filter(payment_status=payment_status)
-    total=qs.count(); items=[]
-    for o in qs.order_by('-created_at')[(page-1)*page_size:page*page_size]:
+    # Baixas pagas da loja aparecem junto, como venda paga e entregue.
+    sales=ManualSale.objects.all()
+    if q: sales=sales.filter(Q(movement__reason__icontains=q)|Q(movement__variant__product__name__icontains=q))
+    if status not in (None,'','DELIVERED') or payment_status not in (None,'','PAID'): sales=sales.none()
+    rows,total=page_with_sales(qs,sales,page,page_size); items=[]
+    for o in rows:
+        if isinstance(o,ManualSale):
+            items.append(sale_as_order(o)); continue
         items.append({"id":str(o.id),"code":o.code,"deliveryMethod":("PICKUP" if o.carrier=="PICKUP" else "SHIPPING"),"status":o.status,"paymentStatus":o.payment_status,"channel":o.channel,"currency":o.currency,"totalCents":o.total_cents,"subtotalCents":o.subtotal_cents,"shippingCents":o.shipping_cents,"createdAt":o.created_at.isoformat() if o.created_at else None,"recipientName":o.shipping_recipient_name,"shippingCity":o.shipping_city,"shippingState":o.shipping_state,"customer": ({"id":str(o.customer.id),"fullName":o.customer.full_name,"email":o.customer.email} if o.customer_id else None), "_count":{"items":o.items_total,"payments":o.payments_total}})
     return Response({"success":True,"data":{"items":items,"pagination":pagination_payload(page,page_size,total)}})
 

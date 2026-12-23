@@ -1,7 +1,8 @@
 """Relatórios de vendas do painel (somente leitura).
 
 Período por data do pedido, no fuso da loja. Vendas = pedidos com pagamento PAID mais as baixas
-pagas da loja (ManualSale), estas pela data original da baixa.
+pagas da loja (ManualSale), estas pela data original da baixa. Cada baixa conta como um pedido
+feito, pago e entregue.
 Agregação em Python para não depender das tabelas de fuso do MySQL.
 """
 import csv
@@ -82,18 +83,19 @@ def _totals(orders, sales):
     paid = [o for o in orders if o.payment_status == "PAID"]
     revenue = sum(int(o.total_cents or 0) for o in paid)
     manual = sum(s.revenue_cents for s in sales)
-    created = len(orders)
+    created, paid_count = len(orders) + len(sales), len(paid) + len(sales)
     return {
         "ordersCreated": created,
-        "paidOrders": len(paid),
+        "paidOrders": paid_count,
         "revenueCents": revenue + manual,
         "manualSalesCents": manual,
+        "manualSales": len(sales),
         "manualSoldItems": sum(s.quantity for s in sales),
-        "avgTicketCents": round(revenue / len(paid)) if paid else 0,
+        "avgTicketCents": round((revenue + manual) / paid_count) if paid_count else 0,
         "discountCents": sum(int(o.discount_cents or 0) for o in paid),
         "shippingCents": sum(int(o.shipping_cents or 0) for o in paid),
         "canceledOrders": sum(1 for o in orders if o.status == "CANCELED"),
-        "conversionPct": round(len(paid) * 100 / created, 1) if created else 0.0,
+        "conversionPct": round(paid_count * 100 / created, 1) if created else 0.0,
     }
 
 
@@ -136,7 +138,10 @@ def build_report(start, end):
     for s in sales:
         bucket = series.get(timezone.localtime(s.sold_at, tz).date())
         if bucket is not None:
+            bucket["orders"] += 1
+            bucket["paidOrders"] += 1
             bucket["revenueCents"] += s.revenue_cents
+        statuses["DELIVERED"] += 1
         channels["STORE"]["paidOrders"] += 1
         channels["STORE"]["revenueCents"] += s.revenue_cents
 

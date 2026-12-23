@@ -17,6 +17,11 @@ AUDIT = '/api/v1/admin/inventory/sales-audit'
 SAME = {'HTTP_SEC_FETCH_SITE': 'same-origin'}
 
 
+def rows_paid(client, url):
+    data = client.get(url).json()['data']
+    return [i['amountCents'] for i in data['items']], data['pagination']['total'], data['received']
+
+
 class ManualSalesTests(TestCase):
     def setUp(self):
         self.now = timezone.now()
@@ -64,7 +69,7 @@ class ManualSalesTests(TestCase):
         self.assertEqual(sale.sold_at, sale.movement.created_at)
         report = self._report()
         t = report['totals']
-        self.assertEqual((t['revenueCents'], t['profitCents'], t['itemsSold'], t['paidOrders']), (20000, 12000, 2, 0))
+        self.assertEqual((t['revenueCents'], t['profitCents'], t['itemsSold'], t['paidOrders']), (20000, 12000, 2, 1))
         self.assertEqual(sum(d['revenueCents'] for d in report['byDay']), 20000)
         self.assertEqual(report['byChannel'][0]['label'], 'Baixa no painel')
         self.assertEqual(report['topProducts'][0]['quantity'], 2)
@@ -124,6 +129,49 @@ class ManualSalesTests(TestCase):
         # Com a baixa automática do pedido registrada, a baixa manual é outra venda.
         self._old(None, order=order)
         self.assertEqual(self.c.get(AUDIT).json()['data']['audit']['items'][0]['status'], 'PENDING')
+
+    def test_each_paid_write_off_counts_as_an_order_everywhere(self):
+        self._order()  # pedido do site: R$ 95,00 pago, há 12 dias
+        self._old(self.store, days=3)  # sem lançamento: não conta em lugar nenhum
+        sales = [self._old(self.store, days=2), self._old(self.store, qty=2, days=1)]
+        InventoryMovement.objects.filter(id=sales[0].id).update(reason='Venda pelo WhatsApp: rafaela')
+        self._apply(*sales)
+
+        summary = self.c.get('/api/v1/admin/dashboard/summary').json()['data']
+        self.assertEqual([summary[k] for k in ('totalOrders', 'paidOrders', 'periodOrders', 'recentOrdersCount', 'manualSales', 'paidRevenueCents')], [3, 3, 3, 2, 2, 39500])
+        self.assertEqual(sum(d['orders'] for d in summary['ordersByDay']), 3)
+
+        report = self._report()
+        t = report['totals']
+        self.assertEqual([t[k] for k in ('ordersCreated', 'paidOrders', 'manualSales', 'revenueCents', 'avgTicketCents', 'conversionPct')], [3, 3, 2, 39500, 13167, 100.0])
+        for key in ('orders', 'paidOrders'):
+            self.assertEqual(sum(d[key] for d in report['byDay']), 3)
+        self.assertEqual(sum(s['count'] for s in report['byStatus']), 3)
+        self.assertEqual(sum(c['paidOrders'] for c in report['byChannel']), 3)
+
+        def rows(url):
+            data = self.c.get(url).json()['data']
+            return [i['totalCents'] for i in data['items']], data['pagination']['total']
+        self.assertEqual(rows('/api/v1/admin/orders'), ([20000, 10000, 9500], 3))
+        self.assertEqual(rows('/api/v1/admin/dashboard/recent-orders'), ([20000, 10000, 9500], 3))
+        self.assertEqual(rows('/api/v1/admin/orders?pageSize=2&page=1'), ([20000, 10000], 3))
+        self.assertEqual(rows('/api/v1/admin/orders?pageSize=2&page=2'), ([9500], 3))
+        self.assertEqual(rows('/api/v1/admin/orders?q=rafaela'), ([10000], 1))
+        self.assertEqual(rows('/api/v1/admin/orders?status=DELIVERED&paymentStatus=PAID'), ([20000, 10000], 2))
+        self.assertEqual(rows('/api/v1/admin/orders?status=CANCELED'), ([], 0))
+        self.assertEqual(rows('/api/v1/admin/orders?paymentStatus=PENDING'), ([], 0))
+        row = self.c.get('/api/v1/admin/orders?q=rafaela').json()['data']['items'][0]
+        self.assertEqual((row['kind'], row['recipientName'], row['channel']), ('WRITE_OFF', 'rafaela', 'STORE'))
+
+        payments = '/api/v1/admin/payments'
+        self.assertEqual(rows_paid(self.c, payments), ([20000, 10000], 2, {'count': 2, 'amountCents': 30000, 'writeOffs': 2}))
+        self.assertEqual(rows_paid(self.c, payments + '?status=PAID&method=STORE&q=rafaela'), ([10000], 1, {'count': 1, 'amountCents': 10000, 'writeOffs': 1}))
+        for query in ('?status=PENDING', '?method=PIX', '?attention=1'):
+            self.assertEqual(rows_paid(self.c, payments + query)[1], 0)
+
+        self._apply(sales[1], action='dismiss')
+        self.assertEqual(rows_paid(self.c, payments)[2]['amountCents'], 10000)
+        self.assertEqual((self._report()['totals']['paidOrders'], rows('/api/v1/admin/orders')[1]), (2, 2))
 
     def test_not_a_sale_leaves_finance_and_can_be_restored(self):
         mv = self._old(self.store)
