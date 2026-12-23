@@ -4658,7 +4658,7 @@ async function renderGallery(root, alive) {
       </div></li>`;
   };
   root.innerHTML = `
-    <div class="notice info">${icon('info')}<div><strong>Como funciona</strong>Cole o link do vídeo, escreva o nome do vestido e salve. As clientes rolam a tela e assistem um por um em <a href="/galeria/" target="_blank" rel="noopener">${esc(location.host)}/galeria/</a>. A página não aparece no menu da loja.${canWrite ? '' : ' Só a proprietária pode alterar a galeria.'}</div></div>
+    <div class="notice info">${icon('info')}<div><strong>Como funciona</strong>Cole o link do vídeo, escreva o nome do vestido e salve. As clientes rolam a tela e assistem um por um em <a href="/galeria/" target="_blank" rel="noopener">${esc(location.host)}/galeria/</a>. Elas chegam lá pelo link Galeria, no menu da loja.${canWrite ? '' : ' Só a proprietária pode alterar a galeria.'}</div></div>
     <section class="panel">
       <div class="panel-head"><div><h2>Vídeos</h2><p>${items.length ? `${num(items.length)} na ordem em que aparecem na galeria.` : 'Nenhum vídeo cadastrado.'}</p></div>
         ${canWrite ? `<button class="btn btn-primary" type="button" id="gv-new">${icon('plus')}Adicionar vídeo</button>` : ''}</div>

@@ -27,6 +27,7 @@
 }
 .logo {
   display: inline-flex;
+  flex: none;
   width: 56px;
   height: 56px;
   align-items: center;
@@ -120,6 +121,20 @@
 }
 .burger {
   display: none;
+}
+/* Janela estreita: os sete itens cabem sem apertar o logo. */
+@media (max-width: 1080px) {
+  .nav ul {
+    gap: 0;
+  }
+  .nav a {
+    padding: 0 9px;
+    letter-spacing: 0.06em;
+  }
+  .nav a::after {
+    left: 9px;
+    right: 9px;
+  }
 }
 @media (max-width: 900px) {
   .nav {

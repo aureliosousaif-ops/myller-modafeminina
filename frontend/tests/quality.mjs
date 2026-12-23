@@ -452,13 +452,13 @@ assert.equal(model.count(), 0, 'remoção deve limpar o estado da sacola');
   assert.match(dash, /type="password" autocomplete="new-password"/, 'credenciais de frete em campo de senha, sem valor preenchido');
 }
 
-// Vídeos (/galeria/): página à parte, sem link na loja e sem citar a rede de origem.
+// Vídeos (/galeria/): página à parte, aberta pelo menu da loja, sem citar a rede de origem.
 {
   const page = await readFile('galeria/index.html', 'utf8');
   const script = await readFile('js/pages/gallery.js', 'utf8');
   const home = await readFile('index.html', 'utf8');
-  assert.match(page, /name="robots" content="noindex"/, 'galeria só pelo endereço direto');
-  assert.doesNotMatch(home, /\/galeria/, 'a galeria não aparece na página inicial, no menu nem no rodapé');
+  assert.match(page, /name="robots" content="noindex"/, 'a galeria não entra na busca do Google');
+  assert.equal(home.match(/<a href="\/galeria\/"/g)?.length, 2, 'link da galeria no menu do computador e no do celular');
   assert.doesNotMatch(script, /_blank|video\.url\)\}"/, 'a cliente assiste sem sair da MYLLER: nenhum botão leva para a outra rede');
   assert.doesNotMatch(page.replace(/<!--[\s\S]*?-->/g, ''), /TikTok|Instagram|<iframe|embed\.js/i, 'nada das redes antes de o vídeo aparecer');
   assert.doesNotMatch(script, /(?:fail|noticeHtml)\([^)]*(?:TikTok|Instagram)/, 'mensagens para a cliente não citam a rede');
