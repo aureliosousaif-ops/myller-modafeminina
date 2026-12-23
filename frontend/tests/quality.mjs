@@ -349,6 +349,7 @@ assert.equal(model.count(), 0, 'remoção deve limpar o estado da sacola');
   const { hasSingleSize } = await import('../js/modules/product-view.js');
   assert.equal(hasSingleSize(both), true);
   assert.equal(hasSingleSize(items[0]), false, 'com grade de tamanhos a cliente escolhe');
+  assert.doesNotMatch(html, /yampi\.io|vercel\.app/, 'a loja não aponta para os endereços antigos');
   assert.match(html, /id="catalogSearch"[^>]*type="search"|type="search"[^>]*id="catalogSearch"/, 'campo de busca na vitrine');
   assert.match(html, /<span class="sr-only">Buscar peças<\/span>/, 'busca com rótulo acessível');
   assert.match(main, /PAGE_SIZE = 12/, 'vitrine mostra 12 peças por vez');
