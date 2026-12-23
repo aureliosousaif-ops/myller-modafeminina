@@ -397,31 +397,28 @@ def checkout_orders(request):
         return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"Itens inválidos."}}, status=400)
     existing=Order.objects.filter(idempotency_key=idempotency_key).prefetch_related('items').first()
     if existing:
-        # simplified compatibility check
-        if existing.customer_id != account.id or existing.items.count() != len(items):
-            return Response({"success":False,"error":{"code":"IDEMPOTENCY_CONFLICT","message":"Idempotency key reused with different payload."}}, status=409)
-        return Response({"success":True,"data":{"order":_public_order(existing),"idempotent":True,"nextStep":"AWAITING_SHIPPING_QUOTE","message":"Pedido já existia para esta idempotencyKey."}}, status=200)
+        if existing.customer_id != account.id or existing.status == 'CANCELED':
+            return _key_conflict()
+        if not _same_checkout(existing, delivery_method, customer, shipping, items, coupon_code, quote_id, option_key):
+            # A cliente voltou e mudou algo (ex.: entrega -> retirada): vale a última escolha.
+            blocked=_close_previous_pix(existing)
+            if blocked: return blocked
+        else:
+            return Response({"success":True,"data":{"order":_public_order(existing),"idempotent":True,"nextStep":"AWAITING_SHIPPING_QUOTE","message":"Pedido já existia para esta idempotencyKey."}}, status=200)
     # resolve products/variants
     from django.db import transaction
     now=timezone.now()
     try:
+        # Qualquer recusa sai daqui como exceção: o pedido anterior só é trocado se o novo for criado.
         with transaction.atomic():
-            try:
-                subtotal, order_items = _resolve_items(items)
-            except _ItemError as e:
-                return e.response
+            if existing: _cancel_replaced(existing, now)
+            subtotal, order_items = _resolve_items(items)
             coupon=None; discount=0
             if coupon_code:
-                try:
-                    coupon, discount = coupons.evaluate(coupon_code, subtotal, account, lock=True)
-                except coupons.CouponError as e:
-                    return Response({"success":False,"error":{"code":e.code,"message":e.message}}, status=e.status)
+                coupon, discount = coupons.evaluate(coupon_code, subtotal, account, lock=True)
             chosen=None
             if quote_id or option_key:
-                try:
-                    quote, chosen = shipping_quotes.resolve_choice(account, quote_id, option_key, cep_digits, order_items)
-                except shipping_quotes.QuoteError as e:
-                    return Response({"success":False,"error":{"code":e.code,"message":e.message}}, status=e.status)
+                quote, chosen = shipping_quotes.resolve_choice(account, quote_id, option_key, cep_digits, order_items)
             code = _new_order_code()
             order=Order.objects.create(code=code, customer=account, status='AWAITING_SHIPPING', channel='WEB', currency='BRL', subtotal_cents=subtotal, discount_cents=discount, shipping_cents=None, total_cents=None, payment_method='PIX', payment_status='PENDING', customer_note=None, admin_note=None, idempotency_key=idempotency_key,
                                        shipping_recipient_name=customer.get('fullName'), shipping_phone=customer.get('phone'), shipping_cep=shipping.get('cep'), shipping_street=shipping.get('street'), shipping_number=shipping.get('number'), shipping_complement=shipping.get('complement'), shipping_district=shipping.get('district'), shipping_city=shipping.get('city'), shipping_state=(str(shipping.get('state')).upper() if shipping.get('state') else None), shipping_country='BR', created_at=now, updated_at=now)
@@ -433,6 +430,10 @@ def checkout_orders(request):
                 _attach_pickup(order, now)
             elif chosen is not None:
                 _attach_shipping(order, quote, chosen, now)
+    except _ItemError as e:
+        return e.response
+    except (coupons.CouponError, shipping_quotes.QuoteError) as e:
+        return Response({"success":False,"error":{"code":e.code,"message":e.message}}, status=e.status)
     except IntegrityError:
         # Corrida na mesma idempotencyKey (MySQL: "Duplicate entry"; SQLite: "UNIQUE constraint").
         existing=Order.objects.filter(idempotency_key=idempotency_key).first()
@@ -442,6 +443,65 @@ def checkout_orders(request):
     if order.status == 'PENDING':
         return Response({"success":True,"data":{"order":_public_order(order),"nextStep":"PAYMENT","message":"Pedido criado com o frete escolhido."}}, status=201)
     return Response({"success":True,"data":{"order":_public_order(order),"nextStep":"AWAITING_SHIPPING_QUOTE","message":"Pedido criado. Aguardando cotação de frete pelo administrador."}}, status=201)
+
+
+def _key_conflict():
+    return Response({"success":False,"error":{"code":"IDEMPOTENCY_CONFLICT","message":"Este pedido já foi encerrado. Tente de novo para criar outro."}}, status=409)
+
+
+def _same_checkout(order, method, customer, shipping, items, coupon_code, quote_id, option_key):
+    """O envio repetido é o mesmo pedido? Compara o que a cliente escolheu com o que está gravado."""
+    if (method == 'PICKUP') != (order.carrier == 'PICKUP'):
+        return False
+    try:
+        asked=sorted((str(i['externalKey']).strip(), str(i['size']).strip(), int(i['quantity'])) for i in items)
+    except (KeyError, TypeError, ValueError):
+        return False
+    saved=sorted((i.product.external_key if i.product_id else '', i.size_snapshot or '', i.quantity) for i in order.items.select_related('product'))
+    used=CouponRedemption.objects.filter(order=order).values_list('code_snapshot', flat=True).first()
+    if asked != saved or coupon_code != (used or ''):
+        return False
+    fields={'fullName':order.shipping_recipient_name, 'phone':order.shipping_phone}
+    if any((customer.get(k) or '') != (v or '') for k, v in fields.items()):
+        return False
+    if method == 'PICKUP':
+        return True
+    if any((shipping.get(k) or '') != (getattr(order, f'shipping_{k}') or '') for k in ('cep','street','number','complement','district','city','state')):
+        return False
+    if not (quote_id or option_key):
+        return True  # sem frete escolhido agora: mantém o que o pedido já tem
+    from apps.shipping.models import Shipment
+    sent=Shipment.objects.filter(order=order).first()
+    chosen=shipping_quotes.saved_option(order.customer_id, quote_id, option_key)
+    return bool(sent and chosen and (sent.provider, sent.service_id, sent.price_cents)
+                == (chosen['provider'], str(chosen['service_id'])[:32], int(chosen['price_cents'])))
+
+
+def _close_previous_pix(order):
+    """Encerra o Pix aberto do pedido que vai ser trocado. Devolve a recusa se ele não puder ser trocado."""
+    from apps.payments import flow
+    if order.status not in ('AWAITING_SHIPPING','PENDING') or order.payment_status == 'PAID' or order.payments.filter(status='PAID').exists():
+        return _key_conflict()
+    for p in order.payments.filter(status='PENDING'):
+        state=flow.shut_at_provider(p)
+        if state != 'closed':
+            message=("O Pix do pedido anterior acabou de ser pago. Veja em Meus pedidos." if state == 'paid'
+                     else "O Pix do pedido anterior ainda está aberto. Aguarde alguns minutos e tente de novo.")
+            return Response({"success":False,"error":{"code":"PREVIOUS_ORDER_OPEN","message":message}}, status=409)
+        flow.close_locally(p.id, 'CANCELED', 'checkout_changed')
+    return None
+
+
+def _cancel_replaced(previous, now):
+    """Cancela o pedido não pago que a cliente trocou e libera a chave dele. Chamar dentro da transação."""
+    order=Order.objects.select_for_update().get(id=previous.id)
+    if order.status not in ('AWAITING_SHIPPING','PENDING') or order.payments.filter(status__in=['PENDING','PAID']).exists():
+        raise _ItemError(_key_conflict())
+    order.status='CANCELED'
+    order.idempotency_key=None
+    order.admin_note=order.admin_note or 'Trocado pela cliente no checkout por um novo pedido.'
+    order.updated_at=now
+    order.save()
 
 
 def _attach_pickup(order, now):

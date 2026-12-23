@@ -641,6 +641,15 @@ async function pollOrderUntilPayable(orderId) {
   if (!currentOrder?.canPay) orderPollTimer = setInterval(tick, 5000);
 }
 
+const ORDER_KEY = 'myller_checkout_order_idem';
+
+/* A mesma chave evita pedido em dobro; se a cliente mudou a escolha, o servidor troca o pedido não pago. */
+function sendOrder(body) {
+  const idempotencyKey = globalThis.sessionStorage.getItem(ORDER_KEY) || makeIdempotencyKey('order');
+  globalThis.sessionStorage.setItem(ORDER_KEY, idempotencyKey);
+  return api('/api/v1/checkout/orders', { method: 'POST', body: JSON.stringify({ ...body, idempotencyKey }) });
+}
+
 async function createOrder() {
   const cart = readCart();
   if (!cart.length) { showNotice('Sua sacola está vazia.', 'error'); return; }
@@ -651,8 +660,6 @@ async function createOrder() {
     return;
   }
   const payload = getFormData();
-  const idempotencyKey = globalThis.sessionStorage.getItem('myller_checkout_order_idem') || makeIdempotencyKey('order');
-  globalThis.sessionStorage.setItem('myller_checkout_order_idem', idempotencyKey);
 
   showNotice('');
   $('create-order-btn').disabled = true;
@@ -663,7 +670,7 @@ async function createOrder() {
     return;
   }
   $('create-order-btn').textContent = 'Criando pedido…';
-  const body = { ...payload, items: cartToOrderItems(cart), idempotencyKey };
+  const body = { ...payload, items: cartToOrderItems(cart) };
   if (appliedCoupon) body.couponCode = appliedCoupon.code;
   if (isPickup()) {
     body.deliveryMethod = 'PICKUP';
@@ -672,10 +679,12 @@ async function createOrder() {
     body.shippingQuoteId = shippingQuote.quoteId;
     body.shippingOptionKey = shippingChoice;
   }
-  const { res, data } = await api('/api/v1/checkout/orders', {
-    method: 'POST',
-    body: JSON.stringify(body),
-  });
+  let { res, data } = await sendOrder(body);
+  if (data?.error?.code === 'IDEMPOTENCY_CONFLICT') {
+    // A chave guardada nesta aba é de um pedido já encerrado: começa outro.
+    globalThis.sessionStorage.removeItem(ORDER_KEY);
+    ({ res, data } = await sendOrder(body));
+  }
   $('create-order-btn').disabled = false;
   $('create-order-btn').textContent = 'Ir para o pagamento';
   if (res.status === 401) { goToLogin(); return; }
@@ -821,7 +830,7 @@ function showPayment(payment) {
     showDone(payment);
     // O carrinho só é limpo depois da confirmação do servidor.
     clearCart();
-    globalThis.sessionStorage.removeItem('myller_checkout_order_idem');
+    globalThis.sessionStorage.removeItem(ORDER_KEY);
   }
 }
 

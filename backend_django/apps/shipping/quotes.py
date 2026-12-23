@@ -175,6 +175,17 @@ def public_payload(quote):
     }
 
 
+def saved_option(customer_id, quote_id, option_key):
+    """Opção guardada na cotação, mesmo já vencida: serve só para comparar com um pedido existente."""
+    from .models import ShippingQuote
+
+    try:
+        quote = ShippingQuote.objects.filter(id=quote_id, customer_id=customer_id).first()
+    except Exception:  # id malformado
+        quote = None
+    return next((o for o in quote.options if o.get("key") == option_key), None) if quote else None
+
+
 def resolve_choice(customer, quote_id, option_key, to_cep, order_items):
     """Confere a escolha da cliente com a cotação guardada. Devolve (quote, option)."""
     from .models import ShippingQuote

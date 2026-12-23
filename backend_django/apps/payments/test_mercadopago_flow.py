@@ -18,6 +18,7 @@ from apps.accounts.security import create_admin_session_token
 from apps.customers.auth import create_customer_session
 from apps.customers.models import Customer
 from apps.inventory.models import InventoryMovement
+from apps.orders.models import Order
 from apps.payments import flow
 from apps.payments.documents import document_type
 from apps.payments.mercadopago import MercadoPagoApiError, MercadoPagoConfigError, verify_webhook_signature
@@ -235,6 +236,40 @@ class DuplicateAttemptTests(MercadoPagoBase):
         res = self.pay()
         self.assertEqual((res.status_code, res.json()["error"]["code"]), (409, "IDEMPOTENCY_CONFLICT"))
         self.assertNotIn("qrCode", res.content.decode())
+
+
+class ChangedCheckoutTests(MercadoPagoBase):
+    """Cliente gerou o Pix da entrega, voltou e escolheu retirar na loja."""
+
+    def setUp(self):
+        super().setUp()
+        info = {"enabled": True, "address": "Rua A, 1", "hours": "", "notes": ""}
+        p = mock.patch("apps.shipping.config.pickup", return_value=info)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def to_pickup(self):
+        body = {"customer": {"phone": "11999999999"}, "deliveryMethod": "PICKUP", "idempotencyKey": "order-idem-1",
+                "items": [{"externalKey": "p1", "size": "M", "quantity": 1}]}
+        return self.client.post("/api/v1/checkout/orders", json.dumps(body), content_type="application/json", **SAME)
+
+    def test_open_pix_is_closed_before_the_change(self):
+        self.assertEqual(self.pay().status_code, 201)
+        res = self.to_pickup()
+        self.assertEqual(res.status_code, 201, res.content)
+        self.assertEqual(res.json()["data"]["order"]["shippingCents"], 0)
+        self.assertEqual(self.reload().status, "CANCELED")
+        self.assertEqual(self.order.payments.get().status, "CANCELED")
+        self.assertEqual(self.inv.quantity_reserved, 0)
+        self.assertEqual(self.mp.get("mp1")["status"], "cancelled")
+
+    def test_change_is_refused_when_the_pix_cannot_be_closed(self):
+        self.assertEqual(self.pay().status_code, 201)
+        with mock.patch("apps.payments.flow.shut_at_provider", return_value="uncertain"):
+            res = self.to_pickup()
+        self.assertEqual((res.status_code, res.json()["error"]["code"]), (409, "PREVIOUS_ORDER_OPEN"))
+        self.assertEqual((self.reload().status, self.order.payments.get().status), ("PENDING", "PENDING"))
+        self.assertEqual(Order.objects.count(), 1)
 
 
 class WebhookTests(MercadoPagoBase):

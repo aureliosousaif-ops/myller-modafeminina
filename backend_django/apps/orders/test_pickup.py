@@ -122,3 +122,62 @@ class PickupReadyTests(PickupBase):
             type(order.customer).objects.filter(id=order.customer_id).update(phone=None)
             order.refresh_from_db()
         self.assertIsNone(dlv.pickup_whatsapp_url(order))
+
+
+class ChangeOfMindTests(PickupBase):
+    """A cliente volta e muda a escolha: vale a última, sem reaproveitar o pedido antigo."""
+
+    def test_delivery_changed_to_pickup_has_no_shipping(self):
+        self._enable()
+        first = self._order(key='idem-change-0001').json()['data']['order']
+        self.assertEqual((first['deliveryMethod'], first['status']), ('SHIPPING', 'AWAITING_SHIPPING'))
+        res = self._pickup_order(key='idem-change-0001')
+        self.assertEqual(res.status_code, 201, res.content)
+        order = res.json()['data']['order']
+        self.assertEqual((order['deliveryMethod'], order['shippingCents'], order['totalCents']), ('PICKUP', 0, self.price))
+        old = Order.objects.get(id=first['id'])
+        self.assertEqual((old.status, old.idempotency_key), ('CANCELED', None))
+        # Repetir o envio não cria outro pedido.
+        again = self._pickup_order(key='idem-change-0001')
+        self.assertEqual((again.status_code, again.json()['data']['order']['id']), (200, order['id']))
+        self.assertEqual(Order.objects.count(), 2)
+
+    def test_pickup_changed_to_delivery(self):
+        self._enable()
+        self._pickup_order(key='idem-change-0002')
+        order = self._order(key='idem-change-0002').json()['data']['order']
+        self.assertEqual((order['deliveryMethod'], order['status'], order['totalCents']), ('SHIPPING', 'AWAITING_SHIPPING', None))
+
+    def test_same_delivery_order_is_not_duplicated(self):
+        first = self._order(key='idem-change-0003').json()['data']['order']
+        again = self._order(key='idem-change-0003')
+        self.assertEqual((again.status_code, again.json()['data']['order']['id']), (200, first['id']))
+        self.assertEqual(Order.objects.count(), 1)
+
+    def test_changed_quantity_and_single_use_coupon(self):
+        self._enable()
+        self._coupon(max_uses_per_customer=1)
+        self._pickup_order(key='idem-change-0004', couponCode='BEMVINDA10')
+        res = self._pickup_order(key='idem-change-0004', couponCode='BEMVINDA10', items=self._items(2))
+        self.assertEqual(res.status_code, 201, res.content)
+        order = res.json()['data']['order']
+        self.assertEqual((order['subtotalCents'], order['discountCents']), (self.price * 2, self.price * 2 // 10))
+
+    def test_refused_change_keeps_the_previous_order(self):
+        self._enable()
+        first = self._pickup_order(key='idem-change-0005').json()['data']['order']
+        self.assertEqual(self._pickup_order(key='idem-change-0005', items=self._items(20)).status_code, 409)
+        self.assertEqual(self._pickup_order(key='idem-change-0005', couponCode='NAOEXISTE').json()['error']['code'][:7], 'COUPON_')
+        old = Order.objects.get()
+        self.assertEqual((str(old.id), old.status, old.idempotency_key), (first['id'], 'PENDING', 'idem-change-0005'))
+
+    def test_paid_or_canceled_order_is_never_replaced(self):
+        self._enable()
+        first = self._pickup_order(key='idem-change-0006').json()['data']['order']
+        Order.objects.filter(id=first['id']).update(status='PAID', payment_status='PAID')
+        res = self._order(key='idem-change-0006')
+        self.assertEqual((res.status_code, res.json()['error']['code']), (409, 'IDEMPOTENCY_CONFLICT'))
+        self.assertEqual(Order.objects.get().status, 'PAID')
+        Order.objects.filter(id=first['id']).update(status='CANCELED', payment_status='PENDING')
+        self.assertEqual(self._pickup_order(key='idem-change-0006').status_code, 409)
+        self.assertEqual(self._pickup_order(key='idem-change-0007').status_code, 201)
