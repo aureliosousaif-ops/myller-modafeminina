@@ -5,184 +5,261 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Finalizar pedido | MYLLER</title>
     <meta name="robots" content="noindex,nofollow" />
+    <!-- Mesmo tema (claro ou escuro) escolhido na loja, antes da primeira pintura. -->
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('myller_theme_v1');
+          var dark =
+            saved === 'dark' ||
+            (saved !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          if (dark) document.documentElement.dataset.theme = 'dark';
+        } catch (err) {}
+      })();
+    </script>
     <link rel="icon" href="/assets/brand/myller-favicon-32.png" sizes="32x32" type="image/png" />
     <link rel="icon" href="/assets/brand/myller-favicon-192.png" sizes="192x192" type="image/png" />
+    <link rel="preload" href="/assets/fonts/cormorant-garamond-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/assets/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/css/fonts.css?v=2751d41a7e" />
     <link rel="stylesheet" href="/css/main.css?v=c630419c6c" />
-    <link rel="stylesheet" href="/css/checkout.css?v=79154d24e0" />
+    <link rel="stylesheet" href="/css/checkout-flow.css?v=c9728af3ff" />
   </head>
-  <body class="checkout-page">
-    <header class="checkout-header">
-      <a class="checkout-brand" href="/" aria-label="MYLLER, voltar para a loja"></a>
-      <p class="checkout-badge">Compra segura</p>
+  <body class="checkout-page" data-step="form">
+    <svg class="svg-sprite" width="0" height="0" aria-hidden="true" focusable="false">
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M4.5 12.5l5 5 10-11" /></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 9h10v11H9zM15 9V4H5v11h4" /></symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24"><path d="M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3" /></symbol>
+      <symbol id="i-left" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></symbol>
+    </svg>
+
+    <header class="ck-header">
+      <div class="ck-header__in">
+        <a class="ck-back" href="/"><svg class="ico" aria-hidden="true"><use href="#i-left" /></svg>Loja</a>
+        <a class="ck-brand" href="/" aria-label="MYLLER, voltar para a loja"></a>
+        <p class="ck-safe"><svg class="ico" aria-hidden="true"><use href="#i-lock" /></svg>Compra segura</p>
+      </div>
     </header>
 
-    <main class="checkout-main">
-      <div class="checkout-grid">
-        <section class="checkout-card">
-          <h1>Finalizar pedido</h1>
-          <p class="checkout-muted">Revise seus itens, informe seus dados e finalize com Pix. A confirmação do pagamento é feita pelo servidor.</p>
+    <main class="ck-main">
+      <ol class="ck-steps" id="ck-steps" aria-label="Etapas da compra">
+        <li data-step="form" aria-current="step"><span class="ck-steps__dot" aria-hidden="true"></span>Dados</li>
+        <li data-step="pay"><span class="ck-steps__dot" aria-hidden="true"></span>Pagamento</li>
+        <li data-step="done"><span class="ck-steps__dot" aria-hidden="true"></span>Confirmado</li>
+      </ol>
 
-          <div id="checkout-notice" class="checkout-notice" style="display:none;"></div>
-          <p class="checkout-account" id="checkout-account" hidden>
-            Comprando como <strong id="checkout-account-name"></strong>.
-            <button type="button" class="checkout-link" id="checkout-logout">Não é você? Sair</button>
-          </p>
+      <div id="checkout-notice" class="checkout-notice" role="status" style="display:none;"></div>
 
-          <h2 class="checkout-section-title">1. Seus itens</h2>
+      <div class="ck-grid">
+        <aside class="ck-card ck-summary" id="ck-summary" aria-labelledby="summary-title">
+          <div class="ck-summary__head">
+            <h2 id="summary-title">Resumo do pedido</h2>
+            <button type="button" class="checkout-link" id="summary-toggle" aria-expanded="false" aria-controls="cart-summary aside-totals">Ver tudo</button>
+          </div>
           <div id="cart-summary" class="cart-summary"></div>
+          <div id="aside-totals" class="checkout-totals"></div>
+        </aside>
 
-          <h2 class="checkout-section-title">2. Seus dados</h2>
-          <form id="checkout-form" class="checkout-form" novalidate>
-            <label>Nome completo
-              <input name="fullName" required autocomplete="name" />
-            </label>
-            <label>E-mail da conta
-              <input name="email" type="email" required autocomplete="email" readonly aria-describedby="email-hint" />
-              <small class="checkout-muted" id="email-hint">Os avisos do pedido vão para o e-mail da sua conta.</small>
-            </label>
-            <label>Telefone / WhatsApp
-              <input name="phone" required autocomplete="tel" />
-            </label>
+        <div class="ck-flow">
+          <!-- Etapa 1: dados, entrega e cupom -->
+          <form id="checkout-form" class="ck-form" novalidate>
+            <div>
+              <h1 class="ck-title" id="form-title" tabindex="-1">Finalizar pedido</h1>
+            </div>
 
-            <div class="checkout-delivery" id="delivery-choice" hidden>
-              <h2 class="checkout-section-title" id="delivery-title">Como você quer receber?</h2>
-              <div class="checkout-delivery__options" role="radiogroup" aria-labelledby="delivery-title">
-                <label class="checkout-delivery__option">
-                  <input type="radio" name="deliveryMethod" value="SHIPPING" checked />
-                  <span><strong>Receber em casa</strong><small class="checkout-muted">Frete calculado pelo CEP</small></span>
+            <section class="ck-sec" aria-labelledby="data-title">
+              <h2 id="data-title">Seus dados</h2>
+              <div class="ck-contact" id="contact-view" hidden>
+                <p class="ck-contact__text"><strong id="contact-name"></strong><span id="contact-phone"></span><span id="contact-email"></span></p>
+                <button type="button" class="checkout-link" id="contact-edit">Alterar</button>
+              </div>
+              <div class="ck-more" id="contact-fields" hidden>
+                <label>Nome completo
+                  <input name="fullName" required autocomplete="name" />
                 </label>
-                <label class="checkout-delivery__option">
+                <div class="checkout-row checkout-row--contact">
+                  <label>Telefone / WhatsApp
+                    <input name="phone" type="tel" required autocomplete="tel" />
+                  </label>
+                  <label>E-mail da conta
+                    <input name="email" type="email" required autocomplete="email" readonly aria-describedby="email-hint" />
+                  </label>
+                </div>
+                <small class="checkout-muted" id="email-hint">Os avisos do pedido vão para o e-mail da sua conta.</small>
+              </div>
+              <p class="checkout-muted" id="checkout-account" hidden>Não é você? <button type="button" class="checkout-link" id="checkout-logout">Sair da conta</button></p>
+            </section>
+
+            <section class="ck-sec" id="delivery-choice" aria-labelledby="delivery-title" hidden>
+              <h2 id="delivery-title">Como você quer receber?</h2>
+              <div class="ck-options" role="radiogroup" aria-labelledby="delivery-title">
+                <label class="ck-option">
+                  <input type="radio" name="deliveryMethod" value="SHIPPING" checked />
+                  <span class="ck-option__text"><strong>Receber em casa</strong><small>Frete calculado pelo CEP</small></span>
+                </label>
+                <label class="ck-option">
                   <input type="radio" name="deliveryMethod" value="PICKUP" />
-                  <span><strong>Retirar na loja</strong><small class="checkout-delivery__free">Sem frete</small></span>
+                  <span class="ck-option__text"><strong>Retirar na loja</strong><small>Sem frete</small></span>
                 </label>
               </div>
               <div class="checkout-pickup" id="pickup-info" hidden role="status" aria-live="polite"></div>
-            </div>
+            </section>
 
             <div id="ship-block">
-            <h2 class="checkout-section-title">3. Endereço de entrega</h2>
-            <label id="saved-address-wrap" hidden>Usar um endereço salvo
-              <select id="saved-address" aria-describedby="saved-address-hint">
-                <option value="">Digitar outro endereço</option>
-              </select>
-              <small class="checkout-muted" id="saved-address-hint">Seus endereços ficam em Minha conta › Meus endereços.</small>
-            </label>
-            <label>CEP
-              <input name="cep" required autocomplete="postal-code" inputmode="numeric" maxlength="9" placeholder="00000-000" pattern="[0-9]{5}-?[0-9]{3}" aria-describedby="cep-status" />
-              <small class="checkout-muted" id="cep-status" role="status" aria-live="polite">Digite o CEP para preencher o endereço.</small>
-            </label>
-            <label>Rua
-              <input name="street" required autocomplete="address-line1" />
-            </label>
-            <div class="checkout-row">
-              <label>Número
-                <input name="number" required />
-              </label>
-              <label>Complemento (opcional)
-                <input name="complement" autocomplete="address-line2" />
-              </label>
-            </div>
-            <label>Bairro
-              <input name="district" required />
-            </label>
-            <div class="checkout-row">
-              <label>Cidade
-                <input name="city" required autocomplete="address-level2" />
-              </label>
-              <label>UF
-                <input name="state" required maxlength="2" autocomplete="address-level1" pattern="[A-Za-z]{2}" />
-              </label>
+              <section class="ck-sec" aria-labelledby="address-title">
+                <h2 id="address-title">Endereço de entrega</h2>
+                <label id="saved-address-wrap" hidden>Usar um endereço salvo
+                  <select id="saved-address" aria-describedby="saved-address-hint">
+                    <option value="">Digitar outro endereço</option>
+                  </select>
+                  <small class="checkout-muted" id="saved-address-hint">Seus endereços ficam em Minha conta › Meus endereços.</small>
+                </label>
+                <label class="ck-cep">CEP
+                  <input name="cep" required autocomplete="postal-code" inputmode="numeric" maxlength="9" placeholder="00000-000" pattern="[0-9]{5}-?[0-9]{3}" aria-describedby="cep-status" />
+                  <small class="checkout-muted" id="cep-status" role="status" aria-live="polite">Digite o CEP para preencher o endereço.</small>
+                </label>
+                <div class="ck-more" id="address-fields" hidden>
+                  <label>Rua
+                    <input name="street" required autocomplete="address-line1" />
+                  </label>
+                  <div class="checkout-row checkout-row--pair">
+                    <label>Número
+                      <input name="number" required />
+                    </label>
+                    <label>Complemento
+                      <input name="complement" autocomplete="address-line2" placeholder="Opcional" />
+                    </label>
+                  </div>
+                  <label>Bairro
+                    <input name="district" required />
+                  </label>
+                  <div class="checkout-row checkout-row--city">
+                    <label>Cidade
+                      <input name="city" required autocomplete="address-level2" />
+                    </label>
+                    <label>UF
+                      <input name="state" required maxlength="2" autocomplete="address-level1" pattern="[A-Za-z]{2}" />
+                    </label>
+                  </div>
+                </div>
+              </section>
+
+              <section class="ck-sec" id="shipping-sec" aria-labelledby="shipping-title" hidden>
+                <h2 id="shipping-title">Frete</h2>
+                <p class="checkout-muted" id="shipping-status" role="status" aria-live="polite">Informe o CEP para ver as opções de entrega.</p>
+                <div class="checkout-shipping__sort" id="shipping-sort" role="group" aria-label="Ordenar opções de frete" hidden>
+                  <button type="button" class="checkout-chip" data-sort="price" aria-pressed="true">Menor preço</button>
+                  <button type="button" class="checkout-chip" data-sort="days" aria-pressed="false">Menor prazo</button>
+                  <button type="button" class="checkout-chip" data-sort="balance" aria-pressed="false">Equilíbrio</button>
+                </div>
+                <fieldset class="ck-fieldset" id="shipping-options" hidden>
+                  <legend class="sr-only">Opções de frete</legend>
+                  <div class="ck-options ck-options--list" id="shipping-options-list"></div>
+                </fieldset>
+                <button type="button" class="checkout-link" id="shipping-refresh" hidden>Calcular de novo</button>
+              </section>
             </div>
 
-            <h2 class="checkout-section-title" id="shipping-title">4. Frete</h2>
-            <div class="checkout-shipping" aria-labelledby="shipping-title">
-              <p class="checkout-muted" id="shipping-status" role="status" aria-live="polite">Informe o CEP para ver as opções de entrega.</p>
-              <div class="checkout-shipping__sort" id="shipping-sort" role="group" aria-label="Ordenar opções de frete" hidden>
-                <button type="button" class="checkout-chip" data-sort="price" aria-pressed="true">Menor preço</button>
-                <button type="button" class="checkout-chip" data-sort="days" aria-pressed="false">Menor prazo</button>
-                <button type="button" class="checkout-chip" data-sort="balance" aria-pressed="false">Equilíbrio</button>
+            <details class="ck-coupon" id="coupon-box">
+              <summary>Tenho um cupom de desconto</summary>
+              <div class="checkout-coupon">
+                <label class="checkout-coupon__field">Código do cupom
+                  <input name="couponCode" id="coupon-code" autocomplete="off" autocapitalize="characters" maxlength="32" />
+                </label>
+                <button type="button" class="btn btn--ghost" id="coupon-apply">Aplicar</button>
+                <button type="button" class="btn btn--ghost" id="coupon-remove" hidden>Remover</button>
               </div>
-              <fieldset class="checkout-shipping__options" id="shipping-options" hidden>
-                <legend class="sr-only">Opções de frete</legend>
-                <div id="shipping-options-list"></div>
-              </fieldset>
-              <button type="button" class="btn btn--ghost" id="shipping-refresh" hidden>Calcular de novo</button>
-            </div>
-            </div>
+              <p class="checkout-coupon__status" id="coupon-status" role="status" aria-live="polite"></p>
+            </details>
 
-            <h2 class="checkout-section-title">5. Método de pagamento</h2>
-            <div class="checkout-methods">
-              <label class="checkout-method"><input type="radio" name="paymentMethodPreference" value="PIX" checked />
-                <span><strong>Pix</strong><small>Você paga pelo QR Code ou copia e cola, e a confirmação é automática.</small></span>
-              </label>
-            </div>
+            <p class="checkout-muted ck-reserve">O pagamento é por Pix, na próxima etapa. Depois de gerar o Pix, você tem 30 minutos para pagar, e as peças ficam reservadas.</p>
 
-            <h2 class="checkout-section-title">6. Cupom de desconto</h2>
-            <div class="checkout-coupon">
-              <label class="checkout-coupon__field">Código do cupom (opcional)
-                <input name="couponCode" id="coupon-code" autocomplete="off" autocapitalize="characters" maxlength="32" />
-              </label>
-              <button type="button" class="btn btn--ghost" id="coupon-apply">Aplicar</button>
-              <button type="button" class="btn btn--ghost" id="coupon-remove" hidden>Remover</button>
+            <div class="ck-submit">
+              <p class="ck-submit__total"><span id="submit-total-label">Total</span><strong id="submit-total">…</strong></p>
+              <button type="submit" class="btn btn--primary" id="create-order-btn" disabled>Ir para o pagamento</button>
             </div>
-            <p class="checkout-coupon__status" id="coupon-status" role="status" aria-live="polite"></p>
-
-            <button type="submit" class="btn btn--primary checkout-submit" id="create-order-btn" disabled>Continuar para pagamento</button>
           </form>
 
-          <div id="order-status-panel" class="order-status-panel" style="display:none;">
-            <h2 class="checkout-section-title">7. Status do pedido</h2>
-            <div id="order-status-content"></div>
-          </div>
+          <!-- Etapa 2: pagamento -->
+          <section id="pay-step" class="ck-stack" aria-labelledby="pay-title" hidden>
+            <h1 class="sr-only" id="pay-title" tabindex="-1">Pagamento</h1>
 
-          <div id="payment-panel" class="payment-panel" style="display:none;">
-            <h2 class="checkout-section-title">8. Pagamento</h2>
-            <p class="checkout-muted" id="payment-amount-label"></p>
-            <fieldset class="pay-choice">
-              <legend>Como você quer pagar?</legend>
-              <div id="pay-providers" class="pay-providers"></div>
-            </fieldset>
-            <form id="pay-form" class="pay-form" hidden>
-              <label for="pay-document">CPF ou CNPJ de quem vai pagar</label>
-              <input id="pay-document" autocomplete="off" maxlength="18" placeholder="000.000.000-00" aria-describedby="pay-document-help" required />
-              <p class="checkout-muted" id="pay-document-help">Exigido para gerar o PIX. Vai direto para a instituição escolhida; a MYLLER não guarda.</p>
-              <button type="submit" class="btn btn--primary" id="pay-btn" disabled>Escolha uma opção de PIX</button>
-              <p class="pay-error" id="pay-error" role="alert"></p>
-            </form>
-            <div id="pix-result" style="display:none;" class="pix-result">
-              <p class="pix-provider" id="pix-provider"></p>
-              <p id="pix-status" class="checkout-status" role="status" aria-live="polite"></p>
-              <div id="pix-code">
-                <div id="pix-qr-wrap" class="pix-qr-wrap"></div>
-                <label>Copia e cola
-                  <textarea id="pix-copy" readonly rows="4"></textarea>
-                </label>
-                <button type="button" class="btn btn--ghost" id="copy-pix-btn">Copiar código PIX</button>
-                <p class="checkout-muted">A confirmação é automática: esta página atualiza sozinha depois do pagamento.</p>
-              </div>
-              <p id="pix-timer" class="checkout-timer"></p>
+            <div id="order-status-panel" class="ck-card" role="status" aria-live="polite" hidden>
+              <div id="order-status-content"></div>
             </div>
-          </div>
-        </section>
 
-        <aside class="checkout-card checkout-aside">
-          <h2>Resumo</h2>
-          <div id="aside-summary"></div>
-          <div class="checkout-note">
-            <p><strong>Importante</strong></p>
-            <ul>
-              <li>O carrinho não reserva estoque.</li>
-              <li>A reserva das peças começa quando o PIX é gerado e vale 30 minutos, o mesmo prazo do PIX.</li>
-              <li>O frete é calculado pelo CEP com as transportadoras disponíveis para o seu endereço. Se não houver cotação automática, a loja informa o valor antes do pagamento.</li>
-              <li>Não feche esta página após gerar o Pix; você pode acompanhar o status aqui.</li>
-            </ul>
-          </div>
-          <a class="btn btn--ghost btn--block" href="/">Voltar para a loja</a>
-        </aside>
+            <div id="payment-panel" class="ck-stack" hidden>
+              <!-- Etiqueta de roupa com o valor, pendurada na etapa "Pagamento" -->
+              <div class="tag">
+              <svg class="tag__cord" viewBox="0 0 60 96" aria-hidden="true" focusable="false"><path d="M30 0C16 30 20 66 28 92M30 0C46 28 42 66 32 92" /></svg>
+              <div class="ticket">
+                <div class="ticket__head">
+                  <p>Total a pagar</p>
+                  <strong class="ticket__amount" id="payment-amount"></strong>
+                  <p id="payment-amount-label"></p>
+                </div>
+                <div id="pix-result" class="ticket__body" hidden>
+                  <div class="ticket__state">
+                    <p id="pix-status" class="pix-status" role="status" aria-live="polite"></p>
+                    <p id="pix-timer" class="pix-timer"></p>
+                  </div>
+                  <div class="pix-bar" id="pix-bar" aria-hidden="true"><span></span></div>
+                  <p id="pix-ended" class="ticket__note" hidden></p>
+                  <div id="pix-code" class="pix-code">
+                    <div class="pix-code__copy">
+                      <h2>Pague com o código Pix</h2>
+                      <ol class="pix-how">
+                        <li>Copie o código.</li>
+                        <li>No app do seu banco, abra Pix e escolha “Pix copia e cola”.</li>
+                        <li>Cole, confira o valor e confirme.</li>
+                      </ol>
+                      <input id="pix-copy" class="pix-copy" type="text" readonly aria-label="Código Pix copia e cola" />
+                      <button type="button" class="btn ticket__btn" id="copy-pix-btn"><svg class="ico" aria-hidden="true"><use href="#i-copy" /></svg><span id="copy-pix-text" aria-live="polite">Copiar código Pix</span></button>
+                    </div>
+                    <div class="pix-code__qr">
+                      <div id="pix-qr-wrap" class="pix-qr-wrap"></div>
+                      <p>Ou escaneie com a câmera de outro celular.</p>
+                    </div>
+                  </div>
+                  <p class="ticket__note" id="pix-provider"></p>
+                </div>
+              </div>
+              </div>
+
+              <p class="checkout-muted" id="pay-off" hidden>O pagamento por Pix está indisponível no momento. Seu pedido foi salvo: fale com a loja para concluir.</p>
+              <form id="pay-form" class="pay-form" hidden>
+                <label for="pay-document">CPF ou CNPJ de quem vai pagar</label>
+                <input id="pay-document" autocomplete="off" maxlength="18" placeholder="000.000.000-00" aria-describedby="pay-document-help pay-error" required />
+                <p class="checkout-muted" id="pay-document-help">Exigido para gerar o Pix. Vai direto para o Mercado Pago; a MYLLER não guarda.</p>
+                <p class="pay-test" id="pay-test" hidden>Teste: não pague de verdade</p>
+                <p class="pay-error" id="pay-error" role="alert"></p>
+                <button type="submit" class="btn btn--primary btn--block" id="pay-btn">Gerar Pix</button>
+              </form>
+            </div>
+          </section>
+
+          <!-- Etapa 3: confirmação -->
+          <section id="done-step" class="ck-done" aria-labelledby="done-title" hidden>
+            <svg class="ck-done__mark" viewBox="12 12 378 310" aria-hidden="true" focusable="false">
+              <path fill-rule="evenodd" d="M33 18.5C32.3 18.7 31.7 19.3 31 19.5C29.7 19.8 28.3 19.4 27 19.6C25.6 19.8 24.3 20.3 23 20.9C21.6 21.5 20.1 22 18.9 23C18.6 23.3 18.4 23.7 18.1 24L19 24.9C20.7 24.7 22.3 24.3 24 24.2C28 24 32 23.9 36 24.4C39.1 24.8 42.1 25.5 45 26.6C49.9 28.3 54.7 30.5 59 33.3C63 36 66.6 39.4 70 42.8C73.7 46.6 77 50.7 80.1 55C82.4 58.2 84.4 61.5 86.2 65C88.3 69.2 91 73.4 91.8 78C92.2 80.6 91.8 83.4 91.3 86C90.9 87.4 90 88.6 89.7 90C89.3 92 89.9 94 89.5 96C89.3 97 88.7 98 88.5 99C88 101.3 88.3 103.7 87.8 106C87.6 107 87 108 86.8 109C86.4 111 86.8 113 86.5 115C86.2 117.4 85.1 119.6 84.7 122C83.9 126.3 84.3 130.7 83.3 135C83 136.4 82.3 137.6 81.9 139C80.1 146.9 80.9 155.3 78.7 163C78.5 163.7 77.9 164.3 77.7 165C77.2 167.3 77.9 169.7 77.5 172C77.3 173 76.6 174 76.4 175C76 177 76.4 179 76.2 181C75.7 185.4 75 189.8 73.6 194C73.4 194.7 72.9 195.3 72.7 196C71.4 200.9 72.2 206.1 71.2 211C71 212 70.4 213 70.2 214C69.8 216 70.3 218.1 69.8 220C69.5 220.7 68.8 221.3 68.6 222C68 224.2 68.7 226.7 68.3 229C68 230.4 67.3 231.6 67 233C66 237.3 66.2 241.8 65.1 246C64.6 248 63.9 250 63 251.9C62.2 253.4 61.3 254.7 60.2 256C59.3 257.2 58.2 258.3 57 259.2C55.8 260.1 54.4 260.8 53 261.5C51.1 262.4 49.1 263.3 47 263.7C44.7 264.2 42.3 264 40 264.1L39.6 265C39.7 265.2 39.8 265.3 40 265.5C40.9 266.2 41.9 266.9 43 267.3C44.3 267.6 45.7 267.4 47 267.4C64.7 267.6 82.6 270.4 100 267.2C101.1 267 102.2 266.4 103.3 266L103 264.5C100.7 263.8 98.2 263.3 96 262.4C94.2 261.6 92.5 260.6 91 259.4C89.9 258.6 88.8 257.7 88 256.6C86.5 254.6 85.2 252.4 84.6 250C84.1 247.7 84.3 245.3 84.6 243C84.8 242 85.5 241 85.6 240C86.1 237.4 85.4 234.6 85.8 232C85.9 231 86.4 230 86.5 229C86.9 226.7 86.4 224.3 86.8 222C86.9 221.3 87.4 220.7 87.5 220C88.2 216.4 87.2 212.6 87.8 209C88 207.6 88.9 206.4 89.1 205C89.7 201.7 88.8 198.3 89.4 195C89.6 194 90.2 193 90.4 192C90.9 188.7 90.1 185.3 90.6 182C90.8 180.6 91.5 179.4 91.7 178C92.1 175 91.6 172 91.8 169C92.2 165 93.2 161 93.6 157C93.7 155 93.4 153 93.7 151C93.9 149.3 94.6 147.7 94.8 146C95.2 143 94.5 139.9 95.1 137C95.4 135.9 96.1 135.1 96.4 134C97 130.7 95.9 127.3 96.5 124C96.7 123 97.3 122 97.5 121C98.1 117.7 97.4 114.3 97.9 111C98.1 109.6 98.7 108.4 99 107C99.4 104.4 98.9 101.6 99.5 99C99.8 97.5 100.5 96.1 101 94.6C101.4 95.1 101.9 95.5 102.3 96C104.3 99 105.3 102.6 106.8 106C113.4 121.3 119.9 136.6 126.2 152C130.5 162.6 134.3 173.4 138.8 184C140.6 188 142.6 192 144.3 196C150.2 209.7 154.7 224.1 161 237.6C161.7 239.1 162.7 240.5 163.3 242C167.5 251.1 170 260.9 174.1 270C174.5 271 175.1 272 175.6 273L177 273.5C177.5 273 178.2 272.6 178.6 272C179 271.4 179.2 270.7 179.5 270C184.6 258.1 189 245.9 194 234C203.4 211.5 213.9 189.5 223.2 167C225.1 162.4 226.7 157.6 228.7 153C231.6 146.2 235.3 139.8 238 133C238.6 131.4 239 129.6 239.6 128C241.3 123.9 243.5 120.1 245.3 116C247.2 111.7 248.4 107.2 250.5 103C251.2 101.6 252.2 100.3 253 99C253.7 100.7 254.8 102.2 255.1 104C255.7 106.6 254.8 109.4 255.3 112C255.5 113.1 256.2 113.9 256.4 115C257.1 117.9 256.2 121.1 256.8 124C257.1 125.1 257.8 125.9 258 127C258.7 130.3 257.7 133.8 258.5 137C258.7 137.7 259.3 138.3 259.5 139C260.2 141.6 259.3 144.4 259.8 147C260.1 148.4 261 149.6 261.3 151C261.9 153.9 261 157.1 261.8 160C262 161.1 262.9 161.9 263.1 163C263.8 165.9 262.7 169.1 263.5 172C263.7 172.7 264.4 173.3 264.6 174C265.5 176.9 264.6 180.1 265.2 183C265.4 184 266.1 185 266.3 186C266.8 188.6 266.1 191.4 266.6 194C266.8 195 267.4 196 267.7 197C269.1 203.2 268.1 209.9 269.8 216C270.1 217.1 270.9 217.9 271.2 219C271.8 221.6 271 224.4 271.5 227C271.7 228 272.3 229 272.6 230C274.6 237.5 274.7 245.4 276.6 253C277.4 256.4 278.6 259.7 279.8 263C280.9 265.7 282.1 268.4 283.4 271C284.5 273.1 285.7 275.1 286.9 277C288.7 279.7 290.6 282.4 292.6 285C294.5 287.4 296.6 289.8 298.8 292C301.1 294.2 303.5 296.3 306 298.3C308.6 300.4 311.2 302.5 314 304.3C316.9 306.2 319.9 307.8 323 309.3C325.6 310.5 328.3 311.6 331 312.4C335.2 313.7 339.8 313.8 344 315.2C344.7 315.4 345.3 316 346 316.1C351.5 317.3 357.4 316.9 363 316.1C366.4 315.6 369.8 314.5 373 313.2C374.6 312.6 376 311.7 377.5 311L377 309.9C374.7 310.2 372.3 310.7 370 310.8C366.3 311 362.6 311.5 359 310.6C358.3 310.5 357.7 309.9 357 309.7C354.7 309 352.3 309.1 350 308.4C346.7 307.4 343.5 305.7 340.5 304C337.1 302.1 334 299.8 331 297.4C328.2 295.1 325.5 292.6 323 290C319.6 286.5 316.5 282.9 313.7 279C311 275.2 308.7 271.2 306.7 267C304.7 262.8 303.1 258.4 301.5 254C300.6 251.4 299.7 248.7 299 246C297.6 240.1 297.6 233.8 295.6 228C295.3 227.3 294.7 226.7 294.6 226C294.1 224.4 294.7 222.6 294.4 221C294.1 219.3 293.2 217.7 292.9 216C292.6 214.4 293 212.6 292.6 211C292.4 210 291.7 209 291.5 208C291.1 205.7 291.7 203.3 291.3 201C291 199.6 290 198.4 289.8 197C289.4 195 289.9 193 289.5 191C289.3 190 288.7 189 288.5 188C287.9 185 288.7 181.9 287.8 179C287.5 178.3 286.9 177.7 286.6 177C285.7 174.1 286.5 170.9 285.8 168C285.5 167 284.8 166.1 284.5 165C284 162.4 284.8 159.6 284.3 157C284.1 155.9 283.3 155.1 283.1 154C282.7 152.4 282.9 150.7 282.8 149C283.2 148.7 283.5 148.4 284 148.2C286.2 147.5 288.7 148.2 291 147.7C291.7 147.5 292.3 147 293 146.8C294.3 146.5 295.7 146.7 297 146.3C301.2 145.2 305.3 143.3 309 141C312.5 138.8 315.7 136.1 318.4 133C320.7 130.3 322.6 127.2 324 124C325.3 121.1 326.2 118.1 326.6 115C327.2 111.4 327.4 107.6 326.5 104C326.4 103.3 325.8 102.7 325.6 102C325.3 101 325.6 100 325.4 99C324.5 95.5 322.9 92.1 321 89.1C318.8 85.7 316 82.7 313 80C310.3 77.6 307.2 75.6 304 73.9C303.1 73.5 302 73.1 301 72.8C299 72.4 297 72.1 295 72.2C293.3 72.3 291.7 72.8 290 73.1L290 74.9C291.7 75.5 293.4 76 295 76.8C297.8 78.2 300.5 79.9 303 81.9C304.9 83.4 306.6 85.2 308.1 87C309.7 88.9 311.1 90.9 312.2 93C314.1 96.5 315.8 100.1 316.5 104C317.2 108.3 317.3 112.8 316.3 117C315.7 120.2 314.2 123.3 312.4 126C310.4 128.9 307.8 131.4 305 133.6C303.5 134.8 301.7 135.6 300 136.5C298.1 137.4 296 138.2 294 138.9C292.4 139.4 290.7 140 289 140.2C286.4 140.5 283.7 140.2 281 140.1C280.7 138.4 280.3 136.7 280.2 135C280.2 134 280.3 133 280.4 132C283.3 131.3 286.2 131 289 129.9C291.5 129 293.9 127.9 296 126.3C298.4 124.6 300.7 122.5 302.4 120C303.8 117.9 304.9 115.5 305.5 113C306.1 110.1 306.1 107 305.6 104C305.1 101.2 304 98.4 302.4 96C300.2 92.7 297.2 90.1 294 87.8C292.2 86.5 290.1 85.5 288 84.6C287 84.3 286 84 285 83.8C282.7 83.1 280.4 82.4 278 82C276 81.7 273.9 82.5 272 81.8C271.6 81.6 271.3 81.3 271 81C270.6 78.3 270.4 75.6 269.8 73C269.5 72 268.9 71 268.7 70C268.4 68.7 268.7 67.3 268.5 66C268.2 63.3 267.2 60.7 266.7 58C266.4 55.7 266.8 53.2 266 51C265.8 50.4 265.3 50 265 49.5C264.8 49.7 264.6 49.8 264.5 50C262.4 52.7 261.2 56 259.8 59C254.8 69.2 251.2 80 245.8 90C245.3 91 244.5 91.9 243.9 93C242.5 95.9 241.7 99 240.4 102C236.5 111.2 231.6 119.9 227.6 129C226 132.6 224.7 136.4 223.2 140C216.6 155.2 209 169.9 202.4 185C200.5 189.3 199.1 193.8 197 198C196.3 199.4 195.4 200.6 194.7 202C191.6 208.5 189.6 215.5 186.4 222C185.4 224.2 184.1 226.2 183 228.3C182.1 226.5 181 224.8 180.2 223C177.9 217.8 176.2 212.3 174.1 207C169.1 194.3 163.9 181.6 158.4 169C156.6 165 154.5 161.1 152.9 157C152.1 155 151.6 153 150.8 151C147.3 142.1 142.7 133.8 138.9 125C136.9 120.4 135.3 115.6 133.2 111C131.8 107.9 129.9 105.1 128.7 102C128.2 100.7 128 99.3 127.5 98C124.3 89.4 120.3 81.2 116.2 73C115.1 71 113.7 69.1 112.8 67C112.2 65.7 112.1 64.3 111.5 63C109 57.4 106 52 102.5 47C100.5 44.1 98 41.5 95.6 39C94.2 37.4 92.6 35.9 91 34.6C88.5 32.4 85.8 30.4 83 28.7C80.4 27 77.8 25.5 75 24.3C71.5 22.7 67.7 21.7 64 20.8C62 20.3 60 19.8 58 19.6C56 19.4 53.9 19.9 52 19.4C51.3 19.3 50.7 18.7 50 18.5C44.5 17.3 38.5 17.2 33 18.5ZM273.6 90C275.4 89.9 277.2 89.6 279 89.7C280.4 89.8 281.7 90.2 283 90.7C284.7 91.3 286.4 92 288 93C289.8 94.1 291.5 95.5 293 97C293.8 97.9 294.6 98.9 295.2 100C296.1 101.6 297 103.2 297.4 105C297.9 107 297.9 109.1 297.5 111C296.8 113.6 295.4 116 293.7 118C292.1 119.8 290.1 121.2 288 122.4C287.1 123 286 123.3 285 123.6C283 124.2 281 124.2 279 124.5L277.7 123L277.4 117C279 116.5 280.6 116.3 282 115.6C282.8 115.2 283.6 114.7 284.3 114C285.1 113.1 285.8 112.1 286.1 111C286.6 109.4 286.5 107.6 286.1 106C285.9 105.1 285.5 104.3 285 103.6C284.5 102.9 283.7 102.4 283 101.8L279 101.7L278.6 103L280.5 105L280.4 108L279 109.4L277 109.6C276.7 109.4 276.4 109.2 276.2 109C275.7 108.4 275.2 107.7 275 107C274.3 104.8 275.1 102.3 274.6 100C274.4 98.9 273.6 98.1 273.4 97C273 94.7 273.5 92.3 273.6 90Z" />
+              <path class="ck-done__ray" style="--i: 0" d="M274 18.5C273.3 19 272.5 19.3 272 20C270.8 21.4 270 23.2 269.6 25C269.1 27.3 269.1 29.7 269.4 32C269.8 34.1 270.7 36.1 271.7 38C273.5 41.6 276.5 44.5 278.5 48C279.3 49.6 280.2 51.2 280.6 53C281.2 55.9 281.3 59 280.8 62C280.6 63 279.9 64 279.8 65C279.6 66 279.7 67 279.7 68L282 68.3C282.3 68 282.7 67.8 283 67.5C284.2 66.4 285.4 65.3 286.4 64C287.1 63.1 287.8 62.1 288.3 61C288.8 59.7 289.2 58.4 289.4 57C289.8 54.4 290.1 51.6 289.6 49C289.1 46.5 287.9 44.2 286.5 42C285.6 40.5 284.2 39.4 283.2 38C281.1 35.1 279 32.2 277.4 29C277 28 276.5 27 276.3 26C275.8 23.7 275.9 21.3 275.7 19L274 18.5Z" />
+              <path class="ck-done__ray" style="--i: 1" d="M348 24.6C345.5 25.1 343.1 26.3 341 27.9C339.2 29.3 337.7 31.1 336.4 33C335.4 34.5 334.6 36.3 333.9 38C332 42.9 332 48.5 329.3 53C328.2 55 326.3 56.5 324.5 58C322.2 59.9 319.1 60.8 317 62.9C316.4 63.5 316.1 64.3 315.6 65L317 67.4C318 67.4 319 67.5 320 67.4C321.3 67.4 322.7 67.5 324 67.2C325.4 66.9 326.7 66.4 328 65.8C329.4 65.1 330.8 64.2 332 63.3C333.6 62 335.2 60.6 336.4 59C338 56.9 339.2 54.5 340.2 52C340.9 50.1 340.6 47.8 341.5 46C341.7 45.6 342.2 45.4 342.3 45C342.9 43.8 342.5 42.3 342.9 41C343.5 38.6 344.5 36.2 345.6 34C346.1 32.9 346.8 31.9 347.5 31C348.9 29.2 350.6 27.7 352.2 26L352 24.7C350.7 24.7 349.3 24.3 348 24.6Z" />
+              <path class="ck-done__ray" style="--i: 2" d="M375 84.8C372.2 85.2 369.6 86.4 367 87.4C362.2 89.2 358 92.5 353 93.5C350.7 93.9 348.3 93.7 346 93.4C343.9 93.1 342.1 91.8 340 91.7C339.4 91.6 338.7 91.7 338.1 92C337.6 92.2 337.2 92.7 336.8 93C336.8 93.7 336.6 94.4 336.8 95C337.1 96.1 338 97.1 338.7 98C339.4 98.8 340.1 99.5 341 100.1C342.4 101 344 101.6 345.7 102C348.4 102.6 351.3 102.8 354 102.4C356.1 102 358.1 101 360 100C365.5 97.4 370.3 93.1 376 90.9C377.6 90.3 379.3 90 381 89.9C382 89.8 383 90 384 90L384.6 89C384.1 88.5 383.6 87.8 383 87.4C381.2 86.2 379.1 85.3 377 84.9C376.3 84.7 375.7 84.7 375 84.8Z" />
+              <path class="ck-done__ray" style="--i: 3" d="M334 131.3C333.6 132.2 332.9 133 332.7 134C332.5 135.7 333 137.4 333.5 139C333.8 139.9 334.4 140.8 335 141.6C336.1 143.1 337.5 144.4 339 145.4C340.8 146.6 342.9 147.4 345 147.9C350.5 149.2 356.5 147.7 362 148.9C363.4 149.3 364.8 149.8 366 150.6C367.4 151.5 368.3 152.9 369.5 154C369.6 154.2 369.8 154.3 370 154.4L370.6 154C370.6 152.7 370.9 151.3 370.6 150C370.3 148.9 369.8 147.9 369.1 147C368.5 146.1 367.9 145.3 367 144.7C364.9 143.3 362.4 142.4 360 141.7C355.9 140.6 351.3 141.3 347.2 140C345.3 139.4 343.6 138.5 342 137.3C340.1 136 338.8 133.9 337 132.5C336.4 132 335.8 131.5 335 131.3C334.7 131.2 334.3 131.3 334 131.3Z" />
+              <path class="ck-done__ray" style="--i: 4" d="M307 154.7C305.9 155.5 304.5 156 303.7 157C302.7 158.1 302.3 159.6 302 161C301.6 162.6 301.4 164.4 301.8 166C302.2 168.5 303.4 170.8 304.8 173C306.8 176.3 310.2 178.7 312.3 182C313.1 183.2 313.9 184.6 314.3 186C315.1 188.9 314.8 192.1 315 195.1L316 195.1C316.4 194.7 316.8 194.4 317.1 194C318.3 192.5 319.5 190.9 320 189C320.5 187.1 320.5 185 320.1 183C319.8 181.2 318.9 179.6 318.1 178C316 174.1 312.1 171.2 310.7 167C309.6 163.8 311.1 160.2 310 157C309.8 156.4 309.3 156 309 155.4L307 154.7Z" />
+            </svg>
+            <h1 class="ck-title" id="done-title" tabindex="-1">Pagamento confirmado</h1>
+            <p id="done-order"></p>
+            <p class="checkout-muted" id="done-next"></p>
+            <div class="ck-done__actions">
+              <a class="btn btn--primary" href="/conta/pedidos/">Acompanhar pedido</a>
+              <a class="btn btn--ghost" href="/">Continuar comprando</a>
+            </div>
+          </section>
+        </div>
       </div>
     </main>
 
-    <script type="module" src="/js/pages/checkout.js?v=2b6b346909"></script>
+    <script type="module" src="/js/pages/checkout.js?v=e4f5900246"></script>
   </body>
 </html>

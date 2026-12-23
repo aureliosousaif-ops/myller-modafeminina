@@ -1,4 +1,4 @@
-"""Central de credenciais dos provedores de PIX (Mercado Pago e Asaas).
+"""Central de credenciais do PIX (Mercado Pago).
 
 - Cifra com Fernet (AES-128-CBC + HMAC-SHA256). A chave vem só da variável
   de ambiente ``MYLLER_SETTINGS_ENCRYPTION_KEY``: nunca do código nem do banco.
@@ -18,13 +18,10 @@ from django.conf import settings
 logger = logging.getLogger("myller.payments.settings")
 
 PROVIDER = "mercadopago"
-ASAAS = "asaas"
-PROVIDERS = (PROVIDER, ASAAS)
-PROVIDER_NAMES = {PROVIDER: "Mercado Pago", ASAAS: "Asaas"}
+PROVIDER_NAMES = {PROVIDER: "Mercado Pago"}
 FIELDS = ("access_token", "public_key", "webhook_secret")
 FIELD_LABELS = {"access_token": "Access Token", "public_key": "Public Key", "webhook_secret": "Webhook Secret"}
-ASAAS_FIELD_LABELS = {"access_token": "API Key", "webhook_secret": "Token do webhook"}
-REQUIRED_FIELDS = {PROVIDER: ("access_token", "public_key"), ASAAS: ("access_token",)}
+REQUIRED_FIELDS = ("access_token", "public_key")
 ALLOWED_ENVIRONMENTS = ("sandbox", "production")
 
 
@@ -79,10 +76,6 @@ def hint_for(field: str, value: str) -> str:
     return f"{prefix}••••{value[-4:]}" if len(value) >= 8 else "••••"
 
 
-def fields_for(provider: str) -> dict:
-    return ASAAS_FIELD_LABELS if provider == ASAAS else FIELD_LABELS
-
-
 def get_setting_row(provider: str = PROVIDER):
     from .models import PaymentProviderSetting
 
@@ -90,12 +83,12 @@ def get_setting_row(provider: str = PROVIDER):
 
 
 def is_enabled(provider: str) -> bool:
-    """O Mercado Pago já estava em uso: vale ligado sem registro. O Asaas precisa ser ligado no painel."""
+    """Sem registro no painel, vale ligado."""
     try:
         row = get_setting_row(provider)
     except Exception:
         row = None
-    return row.enabled if row else provider == PROVIDER
+    return row.enabled if row else True
 
 
 @dataclass
@@ -116,10 +109,7 @@ def _env_environment(*names: str) -> str:
     return env if env in ALLOWED_ENVIRONMENTS else "sandbox"
 
 
-def env_config(provider: str = PROVIDER) -> EffectiveConfig:
-    if provider == ASAAS:
-        key = _env("ASAAS_API_KEY")
-        return EffectiveConfig(_env_environment("ASAAS_ENVIRONMENT"), key, "", _env("ASAAS_WEBHOOK_TOKEN"), "env" if key else "none")
+def env_config() -> EffectiveConfig:
     env = _env_environment("MP_ENVIRONMENT", "MERCADOPAGO_ENVIRONMENT")
     token = _first_env("MERCADO_PAGO_ACCESS_TOKEN", "MP_ACCESS_TOKEN", "MERCADOPAGO_ACCESS_TOKEN")
     pk = _first_env("MERCADO_PAGO_PUBLIC_KEY", "MP_PUBLIC_KEY", "MERCADOPAGO_PUBLIC_KEY")
@@ -158,10 +148,10 @@ def get_effective_config(provider: str = PROVIDER) -> EffectiveConfig:
         row = get_setting_row(provider)
     except Exception:
         row = None  # tabela ainda não migrada: segue com as variáveis
-    if row and row.validated_at and all(getattr(row, f"{f}_enc") for f in REQUIRED_FIELDS[provider]):
+    if row and row.validated_at and all(getattr(row, f"{f}_enc") for f in REQUIRED_FIELDS):
         try:
             vals = panel_values(row)
-            fallback = env_config(provider)
+            fallback = env_config()
             environment = row.environment or "sandbox"
             # O segredo das variáveis só completa o painel se for do mesmo ambiente.
             env_secret = fallback.webhook_secret if fallback.environment == environment else ""
@@ -174,7 +164,7 @@ def get_effective_config(provider: str = PROVIDER) -> EffectiveConfig:
             )
         except SettingsEncryptionUnavailable:
             logger.error("Credenciais validadas do painel não puderam ser decifradas (MYLLER_SETTINGS_ENCRYPTION_KEY ausente ou trocada); usando variáveis de ambiente.")
-    return env_config(provider)
+    return env_config()
 
 
 # ------------------------------------------------------------------ teste
@@ -187,25 +177,6 @@ TEST_RESULTS = {
     "TEMPORARY_FAILURE": "Falha temporária",
     "COMMUNICATION_ERROR": "Erro de comunicação",
 }
-
-
-def test_asaas_connection(api_key: str, environment: str) -> str:
-    """Lista uma cobrança (GET /payments?limit=1). Não cria nada e ignora o conteúdo da resposta."""
-    from . import asaas
-
-    if not api_key:
-        return "INCOMPLETE"
-    try:
-        asaas.request("GET", "/payments", params={"limit": 1}, config={"environment": environment, "api_key": api_key})
-        return "OK"
-    except asaas.AsaasConfigError:
-        return "ENVIRONMENT_MISMATCH"
-    except asaas.AsaasApiError as e:
-        if e.code == "invalid_environment":
-            return "ENVIRONMENT_MISMATCH"
-        if e.http_status in (400, 401, 403):
-            return "INVALID_CREDENTIAL"
-        return "TEMPORARY_FAILURE" if e.http_status else "COMMUNICATION_ERROR"
 
 
 def test_connection(access_token: str, public_key: str, environment: str = "sandbox") -> str:

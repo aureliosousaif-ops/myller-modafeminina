@@ -37,6 +37,7 @@ const ICONS = {
     '<path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0"/>',
   check: '<path d="m5 12 5 5L20 7"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-5M12 8h.01"/>',
+  bell: '<path d="M6 9a6 6 0 0 1 12 0c0 6 2 7 2 8H4c0-1 2-2 2-8M10 21h4"/>',
   inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2M5.5 5h13L22 12v7a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-7z"/>',
   image: '<path d="M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6M15.5 9.5h.01"/>',
   upload: '<path d="M12 16V4M7 9l5-5 5 5M4 20h16"/>',
@@ -578,7 +579,7 @@ const VIEWS = [
     perm: 'integrations:manage',
     group: 'Configurações',
     subtitle:
-      'Mercado Pago e Asaas: ativar, credenciais, teste de conexão e registro de alterações.',
+      'Mercado Pago: ativar, credenciais, teste de conexão e registro de alterações.',
     render: renderMercadoPago,
   },
   {
@@ -715,7 +716,7 @@ async function renderOverview(root, alive) {
       'Receita confirmada',
       'money',
       esc(money(s.paidRevenueCents)),
-      `${esc(money(s.periodPaidRevenueCents))} nos últimos ${s.periodDays} dias`,
+      `${esc(money(s.periodPaidRevenueCents))} nos últimos ${s.periodDays} dias${s.manualSalesCents ? ` · ${esc(money(s.manualSalesCents))} do total em baixas da loja` : ''}`,
       { cls: 'accent' },
     ),
     kpi(
@@ -825,7 +826,7 @@ async function renderOverview(root, alive) {
             )
             .join('')}</div>
         </div>
-        <div class="panel-body">${s.periodOrders ? `<div id="ov-chart"></div>` : stateBox('empty', `Nenhum pedido nos últimos ${s.periodDays} dias`)}</div>
+        <div class="panel-body">${s.periodOrders || s.periodPaidRevenueCents ? `<div id="ov-chart"></div>` : stateBox('empty', `Nenhum pedido nos últimos ${s.periodDays} dias`)}</div>
       </section>
       <section class="panel">
         <div class="panel-head"><div><h2>Situação dos pedidos</h2><p>Total atual por etapa</p></div></div>
@@ -837,7 +838,7 @@ async function renderOverview(root, alive) {
       ${moves ? `<section class="panel"><div class="panel-head"><div><h2>Atividade recente</h2><p>Movimentações de estoque</p></div>${can('inventory:read') ? '<a class="btn btn-ghost btn-sm" href="#/inventory">Estoque</a>' : ''}</div>${movesHtml}</section>` : ''}
     </div>`;
 
-  if (s.periodOrders) $('#ov-chart').innerHTML = ordersChart(s.ordersByDay);
+  if (s.periodOrders || s.periodPaidRevenueCents) $('#ov-chart').innerHTML = ordersChart(s.ordersByDay);
   $$('[data-days]', root).forEach((b) =>
     b.addEventListener('click', () => {
       overviewDays = Number(b.dataset.days);
@@ -1011,13 +1012,22 @@ async function renderReports(root, alive) {
     `<article class="kpi ${cls}"><div class="kpi-label">${icon(ic)}${esc(label)}</div><div class="kpi-value">${value}</div><div class="kpi-meta">${esc(meta)}</div></article>`;
   const kpis = [
     kpi('Faturamento', 'money', esc(money(t.revenueCents)), deltaText(c.revenueCents), 'accent'),
-    kpi('Vendas pagas', 'check', num(t.paidOrders), deltaText(c.paidOrders)),
+    kpi(
+      'Lucro',
+      'chart',
+      esc(money(t.profitCents)),
+      t.itemsWithoutCost
+        ? `Falta o custo de ${num(t.itemsWithoutCost)} ${t.itemsWithoutCost === 1 ? 'peça' : 'peças'}`
+        : `Custo das peças: ${money(t.costCents)}`,
+      t.itemsWithoutCost ? 'alert' : '',
+    ),
+    kpi('Pedidos pagos', 'check', num(t.paidOrders), deltaText(c.paidOrders)),
     kpi('Ticket médio', 'tag', esc(money(t.avgTicketCents)), deltaText(c.avgTicketCents)),
     kpi(
       'Peças vendidas',
       'bag',
       num(t.itemsSold),
-      `${num(r.whatsappSoldItems)} baixadas como venda no WhatsApp`,
+      `${num(t.manualSoldItems)} por baixa no painel · ${money(t.manualSalesCents)}`,
     ),
     kpi(
       'Pedidos feitos',
@@ -1046,7 +1056,7 @@ async function renderReports(root, alive) {
     orders: d.orders,
     paidRevenueCents: d.revenueCents,
   }));
-  const hasOrders = t.ordersCreated > 0;
+  const hasOrders = t.ordersCreated > 0 || t.revenueCents > 0;
   const top = r.topProducts.length
     ? table(
         [
@@ -1078,12 +1088,12 @@ async function renderReports(root, alive) {
 
   root.innerHTML = `
     <section class="panel">${toolbar}
-      <div class="panel-body report-period muted small">De ${esc(fmtDay(r.period.from))} a ${esc(fmtDay(r.period.to))} (${num(r.period.days)} dia${r.period.days === 1 ? '' : 's'}) · comparado com ${esc(fmtDay(r.period.previousFrom))} a ${esc(fmtDay(r.period.previousTo))} · vendas contam pela data do pedido</div>
+      <div class="panel-body report-period muted small">De ${esc(fmtDay(r.period.from))} a ${esc(fmtDay(r.period.to))} (${num(r.period.days)} dia${r.period.days === 1 ? '' : 's'}) · comparado com ${esc(fmtDay(r.period.previousFrom))} a ${esc(fmtDay(r.period.previousTo))} · pedidos contam pela data do pedido e baixas pela data da baixa</div>
     </section>
     <div class="kpis">${kpis}</div>
     <section class="panel">
       <div class="panel-head"><div><h2>Vendas por dia</h2><p>Barras: pedidos feitos · pontos dourados: faturamento pago no dia</p></div></div>
-      <div class="panel-body">${hasOrders ? `<div id="rp-chart"></div>` : stateBox('empty', 'Nenhum pedido no período')}</div>
+      <div class="panel-body">${hasOrders ? `<div id="rp-chart"></div>` : stateBox('empty', 'Nenhuma venda no período')}</div>
     </section>
     <div class="grid-2">
       <section class="panel"><div class="panel-head"><div><h2>Peças mais vendidas</h2><p>Top 10 por quantidade</p></div></div>${top}</section>
@@ -2494,7 +2504,7 @@ async function renderShipping(root, alive) {
 // ---------------------------------------------------------------------------
 // Pagamentos
 // ---------------------------------------------------------------------------
-const PAY_PROVIDER = { MERCADOPAGO: 'Mercado Pago', ASAAS: 'Asaas' };
+const PAY_PROVIDER = { MERCADOPAGO: 'Mercado Pago' };
 const PAY_REVIEW = {
   duplicate_payment: 'Pedido pago duas vezes: devolver um dos PIX',
   amount_or_currency_mismatch: 'Valor recebido diferente do cobrado',
@@ -2508,7 +2518,7 @@ const PAY_CREATE = {
   uncertain: 'Sem resposta do provedor',
   rejected: 'Recusada pelo provedor',
 };
-const payFilters = { q: '', status: '', method: '', provider: '', attention: false, page: 1 };
+const payFilters = { q: '', status: '', method: '', attention: false, page: 1 };
 
 async function renderPayments(root, alive) {
   root.innerHTML = `<div id="pay-env"></div><section class="panel">
@@ -2530,14 +2540,6 @@ async function renderPayments(root, alive) {
             `<option value="${k}" ${payFilters.method === k ? 'selected' : ''}>${esc(l)}</option>`,
         )
         .join('')}</select>
-      <select class="select" id="p-provider" aria-label="Provedor"><option value="">Provedor: todos</option>${Object.entries(
-        PAY_PROVIDER,
-      )
-        .map(
-          ([k, l]) =>
-            `<option value="${k}" ${payFilters.provider === k ? 'selected' : ''}>${esc(l)}</option>`,
-        )
-        .join('')}</select>
       <label class="check"><input type="checkbox" id="p-attention" ${payFilters.attention ? 'checked' : ''} /> Com falha ou em revisão</label>
       <span class="spacer"></span>
       <button class="btn btn-ghost" type="button" id="p-refresh">${icon('refresh')}Atualizar</button>
@@ -2552,7 +2554,7 @@ async function renderPayments(root, alive) {
       `${esc(x.name)}: ${x.available ? (x.environment === 'production' ? 'Produção, cobranças reais' : 'Sandbox, não movimenta dinheiro') : 'ligado, mas sem configuração completa'}`;
     const ok = list.some((x) => x.available);
     $('#pay-env').innerHTML =
-      `<div class="notice ${ok ? 'info' : 'warn'}">${icon(ok ? 'check' : 'alert')}<div><strong>${ok ? 'PIX disponível no checkout' : 'Nenhum PIX disponível no checkout'}</strong>${list.length ? list.map(line).join(' · ') : 'Ative um provedor em Integrações PIX.'}</div></div>`;
+      `<div class="notice ${ok ? 'info' : 'warn'}">${icon(ok ? 'check' : 'alert')}<div><strong>${ok ? 'PIX disponível no checkout' : 'Nenhum PIX disponível no checkout'}</strong>${list.length ? list.map(line).join(' · ') : 'Ative o Mercado Pago em Integrações PIX.'}</div></div>`;
   });
   const load = async () => {
     const list = $('#p-list');
@@ -2561,7 +2563,6 @@ async function renderPayments(root, alive) {
     if (payFilters.q) params.set('q', payFilters.q);
     if (payFilters.status) params.set('status', payFilters.status);
     if (payFilters.method) params.set('method', payFilters.method);
-    if (payFilters.provider) params.set('provider', payFilters.provider);
     if (payFilters.attention) params.set('attention', '1');
     const r = await api(`/api/v1/admin/payments?${params}`);
     if (!alive()) return;
@@ -2628,10 +2629,6 @@ async function renderPayments(root, alive) {
   });
   $('#p-method').addEventListener('change', (e) => {
     payFilters.method = e.target.value;
-    refilter();
-  });
-  $('#p-provider').addEventListener('change', (e) => {
-    payFilters.provider = e.target.value;
     refilter();
   });
   $('#p-attention').addEventListener('change', (e) => {
@@ -3216,6 +3213,7 @@ async function openProductForm(id, onSaved) {
       <label class="field"><span>Onde aparece na loja</span><select class="select" name="section" ${dis}>${sectionOptions(p.section)}</select></label>
       <label class="field"><span>Preço PIX *</span><span class="input-prefix"><b>R$</b><input class="input" name="pricePix" inputmode="decimal" placeholder="149,90" required value="${esc(centsToInput(p.pricePixCents))}" ${dis} /></span></label>
       <label class="field"><span>Preço normal <span class="hint">(referência, opcional)</span></span><span class="input-prefix"><b>R$</b><input class="input" name="priceNormal" inputmode="decimal" placeholder="159,90" value="${esc(centsToInput(p.priceNormalCents))}" ${dis} /></span></label>
+      ${editable ? `<label class="field"><span>Custo de aquisição <span class="hint">(só no painel, para o lucro)</span></span><span class="input-prefix"><b>R$</b><input class="input" name="cost" inputmode="decimal" placeholder="60,00" value="${esc(centsToInput(p.costCents))}" /></span></label>` : ''}
       <fieldset class="field span-2 measures"><legend>Peça embalada, para o frete <span class="hint">(sem esses dados o frete é cotado à mão)</span></legend>
         <div class="measures-grid">
           <label class="field"><span>Peso (g)</span><input class="input" name="weightGrams" inputmode="numeric" placeholder="350" value="${esc(p.weightGrams ?? '')}" ${dis} /></label>
@@ -3382,6 +3380,10 @@ async function openProductForm(id, onSaved) {
       return fieldError(form.pricePix, 'Preço PIX inválido. Exemplo: 149,90.');
     if (normalRaw && priceNormalCents === null)
       return fieldError(form.priceNormal, 'Preço normal inválido.');
+    const costRaw = form.cost.value.trim();
+    const costCents = costRaw ? parseMoney(costRaw) : null;
+    if (costRaw && costCents === null)
+      return fieldError(form.cost, 'Custo inválido. Exemplo: 60,00.');
     const measures = {};
     for (const [name, max, label] of [
       ['weightGrams', 30000, 'Peso'],
@@ -3416,6 +3418,7 @@ async function openProductForm(id, onSaved) {
       description: form.description.value.trim() || null,
       pricePixCents,
       priceNormalCents,
+      costCents,
       ...measures,
     };
     if (variants.length) body.variants = variants;
@@ -3483,6 +3486,7 @@ async function renderInventory(root, alive) {
     <div class="tabs" role="tablist">
       <button type="button" role="tab" data-tab="balance" aria-selected="${invFilters.tab === 'balance'}">Saldo por tamanho</button>
       <button type="button" role="tab" data-tab="moves" aria-selected="${invFilters.tab === 'moves'}">Movimentações</button>
+      ${can('finance:regularize') ? `<button type="button" role="tab" data-tab="finance" aria-selected="${invFilters.tab === 'finance'}">Baixas no financeiro</button>` : ''}
     </div>
     <div id="inv-tab"></div>
   </section>`;
@@ -3495,6 +3499,10 @@ async function renderInventory(root, alive) {
   const tab = $('#inv-tab');
   if (invFilters.tab === 'moves') {
     await renderMovements(tab, alive);
+    return;
+  }
+  if (invFilters.tab === 'finance' && can('finance:regularize')) {
+    await renderSalesAudit(tab, alive);
     return;
   }
   tab.innerHTML = `<div class="toolbar">
@@ -3512,7 +3520,7 @@ async function renderInventory(root, alive) {
     if (invFilters.q) params.set('q', invFilters.q);
     if (invFilters.low) params.set('lowStock', 'true');
     const r = await api(`/api/v1/admin/inventory?${params}`);
-    if (!alive()) return;
+    if (!alive() || !list.isConnected) return; // trocou de aba antes de carregar
     const pager = $('#i-pager');
     if (!r.ok) {
       list.innerHTML = errorState(r.error);
@@ -3653,7 +3661,123 @@ async function renderMovements(tab, alive) {
   });
 }
 
+const SALE_STATUS = {
+  RECORDED: ['No financeiro', 'ok'],
+  PENDING: ['Falta lançar', 'warn'],
+  REVIEW: ['Conferir', 'danger'],
+};
+
+async function renderSalesAudit(tab, alive, loaded = null) {
+  if (!loaded) tab.innerHTML = skeleton(6);
+  const r = loaded || (await api('/api/v1/admin/inventory/sales-audit'));
+  if (!alive() || !tab.isConnected) return;
+  if (!r.ok) {
+    tab.innerHTML = errorState(r.error);
+    return;
+  }
+  const a = r.data.audit;
+  const t = a.totals;
+  if (!a.profileFound) {
+    tab.innerHTML = stateBox(
+      'empty',
+      'Perfil MYLLER não encontrado',
+      `Nenhum acesso do painel tem o nome “${a.profileName}”. Só as baixas desse perfil entram no financeiro.`,
+    );
+    return;
+  }
+  const row = (label, value, note = '') =>
+    `<div><dt>${esc(label)}</dt><dd class="tnum">${esc(value)}${note ? `<div class="cell-sub">${esc(note)}</div>` : ''}</dd></div>`;
+  const others = a.ignored.byAdmin.map((o) => `${o.name}: ${num(o.pieces)} ${o.pieces === 1 ? 'peça' : 'peças'}`).join(' · ');
+  const open = a.items.filter((i) => i.status !== 'RECORDED');
+  tab.innerHTML = `<div class="panel-body">
+      <dl class="dl">
+        ${row('Peças baixadas pelo perfil MYLLER', num(t.pieces), `${num(t.movements)} baixas`)}
+        ${row('Já no financeiro', num(t.recordedPieces))}
+        ${row('Falta lançar', num(t.pendingPieces), money(t.pendingRevenueCents))}
+        ${row('Para conferir', num(t.reviewPieces))}
+        ${row('Valor recebido', money(t.revenueCents))}
+        ${row('Custo das peças', money(t.costCents), t.piecesWithoutCost ? `${num(t.piecesWithoutCost)} sem custo cadastrado` : '')}
+        ${row('Lucro', money(t.profitCents), t.piecesWithoutCost ? 'Só das peças com custo' : '')}
+        ${row('Baixas de outros perfis (fora)', num(a.ignored.movements), others)}
+      </dl>
+      <p class="hint">Pedidos do site (${num(a.ignored.siteMovements)} saídas) já contam pelo pagamento. Ajustes de inventário (${num(a.ignored.storeAdjustments)}) não são venda e ficam fora.</p>
+    </div>
+    ${open.length ? `<div class="toolbar"><span id="sa-sum" class="muted small"></span><span class="spacer"></span><button class="btn btn-primary" type="button" id="sa-apply">Lançar no financeiro</button></div>` : ''}
+    <div id="sa-list"></div>`;
+  $('#sa-list').innerHTML = a.items.length
+    ? table(
+        [
+          {
+            label: 'Peça',
+            primary: true,
+            render: (i) =>
+              `<label class="check">${i.status === 'RECORDED' ? '' : `<input type="checkbox" data-sale="${esc(i.movementId)}" ${i.status === 'PENDING' ? 'checked' : ''} />`}<span><span class="cell-main">${esc(i.productName)}</span><span class="cell-sub">Tamanho ${esc(i.sizeLabel)}${i.reason ? ` · ${esc(i.reason)}` : ''}</span></span></label>`,
+          },
+          { label: 'Data da baixa', render: (i) => esc(fmtDate(i.soldAt)) },
+          { label: 'Qtd.', cls: 'num', render: (i) => num(i.quantity) },
+          { label: 'Valor', cls: 'num', render: (i) => esc(money(i.revenueCents)) },
+          {
+            label: 'Custo',
+            cls: 'num',
+            render: (i) => (i.costCents === null ? 'Sem custo' : esc(money(i.costCents))),
+          },
+          {
+            label: 'Lucro',
+            cls: 'num',
+            render: (i) => (i.profitCents === null ? '—' : esc(money(i.profitCents))),
+          },
+          {
+            label: 'Situação',
+            render: (i) =>
+              `${badge(SALE_STATUS, i.status)}${i.note ? `<div class="cell-sub">${esc(i.note)}</div>` : ''}`,
+          },
+        ],
+        a.items,
+      )
+    : stateBox('empty', 'Nenhuma baixa do perfil MYLLER');
+  if (!open.length) return;
+
+  const chosen = () => {
+    const ids = new Set($$('[data-sale]:checked', tab).map((c) => c.dataset.sale));
+    return open.filter((i) => ids.has(i.movementId));
+  };
+  const sum = (list, key) => list.reduce((acc, i) => acc + (i[key] || 0), 0);
+  const apply = $('#sa-apply');
+  const sync = () => {
+    const list = chosen();
+    $('#sa-sum').textContent =
+      `${num(sum(list, 'quantity'))} peças selecionadas · ${money(sum(list, 'revenueCents'))}`;
+    apply.disabled = !list.length;
+  };
+  $('#sa-list').addEventListener('change', sync);
+  sync();
+  apply.addEventListener('click', async () => {
+    const list = chosen();
+    const ok = await confirmDialog({
+      title: 'Lançar no financeiro?',
+      text: `${num(sum(list, 'quantity'))} peças, ${money(sum(list, 'revenueCents'))} recebidos, cada uma na data original da baixa e pelo preço Pix cadastrado hoje. Estoque, pedidos e histórico não mudam.`,
+      okLabel: 'Lançar',
+    });
+    if (!ok) return;
+    setBusy(apply, true);
+    const res = await api('/api/v1/admin/inventory/sales-audit', {
+      method: 'POST',
+      body: { movementIds: list.map((i) => i.movementId) },
+    });
+    setBusy(apply, false);
+    if (!res.ok) {
+      toast(res.error, 'err');
+      return;
+    }
+    toast(
+      `${num(res.data.result.createdPieces)} peças lançadas: ${money(res.data.result.revenueCents)}.`,
+    );
+    if (alive()) renderSalesAudit(tab, alive, res);
+  });
+}
+
 const WHATSAPP_SALE_REASON = 'Venda pelo WhatsApp';
+const SALE_FINANCE_HINT = 'Baixa feita pelo perfil MYLLER entra no financeiro pelo preço Pix.';
 const OUTGOING_TYPES = new Set(['WHATSAPP_SALE', 'OUT', 'ADJUSTMENT_OUT']);
 
 function newIdempotencyKey() {
@@ -3672,7 +3796,7 @@ function openMovementForm(item, onSaved, initialType = 'IN') {
       <form id="move-form" class="form-grid" novalidate>
         <label class="field"><span>Tipo</span><select class="select" name="type">
           <option value="WHATSAPP_SALE">Venda pelo WhatsApp (baixa)</option>
-          <option value="IN">Entrada (recebimento)</option><option value="OUT">Saída (outro motivo)</option>
+          <option value="IN">Entrada (recebimento)</option><option value="OUT">Venda por outro canal (baixa)</option>
           <option value="ADJUSTMENT_IN">Ajuste de inventário (+)</option><option value="ADJUSTMENT_OUT">Ajuste de inventário (−)</option>
         </select></label>
         <label class="field"><span>Quantidade</span><input class="input" name="quantity" type="number" min="1" step="1" value="1" required /></label>
@@ -3697,8 +3821,12 @@ function openMovementForm(item, onSaved, initialType = 'IN') {
     if (OUTGOING_TYPES.has(type)) form.quantity.max = String(item.quantityAvailable);
     else form.quantity.removeAttribute('max');
     $('#mv-help').textContent = isSale
-      ? `Registra a saída da peça vendida fora do site. Fica no histórico como “${WHATSAPP_SALE_REASON}”.`
-      : '';
+      ? `Registra a saída da peça vendida fora do site. Fica no histórico como “${WHATSAPP_SALE_REASON}”. ${SALE_FINANCE_HINT}`
+      : type === 'OUT'
+        ? SALE_FINANCE_HINT
+        : type === 'ADJUSTMENT_OUT'
+          ? 'Para perda, defeito ou contagem. Não entra no financeiro.'
+          : '';
     $('#mv-save').textContent = isSale ? 'Dar baixa da venda' : 'Registrar movimentação';
   };
   form.type.addEventListener('change', syncType);
@@ -3746,7 +3874,7 @@ function openMovementForm(item, onSaved, initialType = 'IN') {
     }
     toast(
       isSale
-        ? `Venda registrada. Restam ${num(res.data.inventory.quantityAvailable)} disponíveis.`
+        ? `Venda registrada${res.data.sale ? ` e ${money(res.data.sale.revenueCents)} no financeiro` : ''}. Restam ${num(res.data.inventory.quantityAvailable)} disponíveis.`
         : `Estoque atualizado: ${num(res.data.inventory.quantityAvailable)} disponível.`,
     );
     drawer.close();
@@ -4401,7 +4529,8 @@ async function openTextEditor(item, { canWrite, canPublish }, onChanged) {
   );
 }
 
-/* ---------- Integrações PIX: Mercado Pago e Asaas ---------- */
+/* ---------- Integrações PIX: Mercado Pago ---------- */
+const MP_SETTINGS = '/api/v1/admin/settings/mercadopago';
 const MP_FIELDS = [
   [
     'accessToken',
@@ -4417,21 +4546,6 @@ const MP_FIELDS = [
     'Assinatura secreta das notificações (painel do Mercado Pago › Webhooks).',
   ],
 ];
-const ASAAS_FIELDS = [
-  [
-    'accessToken',
-    'access-token',
-    'API Key',
-    'Chave da API (Asaas › Integrações). Sandbox começa com $aact_hmlg_ e Produção com $aact_prod_.',
-  ],
-  [
-    'webhookSecret',
-    'webhook-secret',
-    'Token do webhook',
-    'De 32 a 255 caracteres, criado por você. O mesmo valor vai no cadastro do webhook no Asaas.',
-  ],
-];
-let pixTab = 'mercadopago';
 // ---------------------------------------------------------------------------
 // Cupons de desconto
 // ---------------------------------------------------------------------------
@@ -4629,23 +4743,16 @@ function openCouponForm(coupon, onSaved) {
 }
 
 async function renderMercadoPago(root, alive) {
-  const other = pixTab === 'asaas' ? 'mercadopago' : 'asaas';
-  const [res, otherRes] = await Promise.all([
-    api(`/api/v1/admin/settings/${pixTab}`),
-    api(`/api/v1/admin/settings/${other}`),
-  ]);
+  const res = await api(MP_SETTINGS);
   if (!alive()) return;
   if (!res.ok) {
     root.innerHTML = errorState(res.error, 'mp-retry');
     $('#mp-retry')?.addEventListener('click', () => renderMercadoPago(root, alive));
     return;
   }
-  pixSummary[pixTab] = res.data;
-  if (otherRes.ok) pixSummary[other] = otherRes.data;
   drawMercadoPago(root, res.data, alive);
 }
 
-const pixSummary = {};
 const PIX_ENV = { sandbox: 'Sandbox (teste)', production: 'Produção' };
 
 // Passos para o PIX funcionar, na ordem em que a loja resolve cada um.
@@ -4691,15 +4798,12 @@ function pixSteps(d) {
       done: !!hook,
       title: 'Webhook',
       ok: 'Confirmação automática configurada',
-      todo:
-        d.provider === 'asaas'
-          ? 'Crie um token (32 a 255 caracteres), salve no campo “Token do webhook” e cadastre o webhook no Asaas com a URL abaixo.'
-          : 'Cadastre o webhook no Mercado Pago (Suas integrações › Webhooks, evento Pagamentos) com a URL abaixo e salve a assinatura secreta.',
+      todo: 'Cadastre o webhook no Mercado Pago (Suas integrações › Webhooks, evento Pagamentos) com a URL abaixo e salve a assinatura secreta.',
     },
     {
       done: d.enabled && d.ready,
       title: 'No checkout',
-      ok: `Clientes veem “PIX — ${name}”`,
+      ok: 'As clientes já podem pagar com Pix',
       todo: d.enabled
         ? d.problem || 'Indisponível até os passos acima ficarem prontos.'
         : 'Desativado. Ative quando os passos acima estiverem prontos.',
@@ -4707,37 +4811,14 @@ function pixSteps(d) {
   ];
 }
 
-function pixCardHtml(slug, d) {
-  const label = slug === 'asaas' ? 'Asaas' : 'Mercado Pago';
-  let state = ['Carregando', ''];
-  if (d) {
-    if (!d.enabled) state = ['Desativado', ''];
-    else if (d.ready)
-      state = [
-        d.effectiveEnvironment === 'production' ? 'Ativo · cobranças reais' : 'Ativo · teste',
-        'ok',
-      ];
-    else state = ['Precisa de configuração', 'warn'];
-  }
-  const done = d ? pixSteps(d).filter((x) => x.done).length : 0;
-  return `<button type="button" class="pix-card" role="tab" data-pix-tab="${slug}" aria-selected="${slug === pixTab}">
-    <span class="pix-card__name">PIX — ${label}</span>
-    <span class="badge ${state[1]}">${esc(state[0])}</span>
-    <span class="pix-card__meta">${d ? `${done} de 4 passos prontos` : ''}</span>
-  </button>`;
-}
-
 function drawMercadoPago(root, d, alive, lastTest) {
   const p = d.panel;
-  const base = `/api/v1/admin/settings/${d.provider}`;
   const name = d.providerName;
-  const fields = d.provider === 'asaas' ? ASAAS_FIELDS : MP_FIELDS;
   const ready = d.encryptionReady;
   const hasPanel = p.accessToken.configured || p.publicKey.configured;
   const testTone = (r) =>
     r === 'OK' ? 'ok' : r === 'INCOMPLETE' || r === 'TEMPORARY_FAILURE' ? 'warn' : 'danger';
-  const envList = fields
-    .map(([k, , label]) => [label, d.env[k]])
+  const envList = MP_FIELDS.map(([k, , label]) => [label, d.env[k]])
     .map(
       ([l, ok]) =>
         `<li><div class="grow"><div class="title">${esc(l)}</div></div><span class="badge ${ok ? 'ok' : ''}">${ok ? 'Configurada' : 'Não configurada'}</span></li>`,
@@ -4747,9 +4828,6 @@ function drawMercadoPago(root, d, alive, lastTest) {
   const steps = pixSteps(d);
   const next = steps.find((x) => !x.done);
   root.innerHTML = `
-    <div class="pix-cards" role="tablist" aria-label="Provedor de PIX">${['mercadopago', 'asaas']
-      .map((k) => pixCardHtml(k, k === d.provider ? d : pixSummary[k]))
-      .join('')}</div>
     ${lastTest ? `<div class="notice ${testTone(lastTest.result) === 'ok' ? 'info' : testTone(lastTest.result) === 'warn' ? 'warn' : 'danger'}" role="status">${icon(lastTest.result === 'OK' ? 'check' : 'alert')}<div><strong>${esc(lastTest.message)}</strong>${lastTest.source === 'panel' ? (lastTest.result === 'OK' ? 'As credenciais do painel passaram a valer para os pagamentos.' : 'Os pagamentos continuam usando a configuração anterior.') : 'Teste feito com as variáveis da hospedagem.'}</div></div>` : ''}
     ${d.panelUndecryptable ? `<div class="notice danger">${icon('alert')}<div><strong>Credenciais do painel ilegíveis</strong>A chave de criptografia do servidor está ausente ou foi trocada. Os pagamentos estão usando as variáveis da hospedagem. Restaure a chave ou salve e teste as credenciais de novo.</div></div>` : ''}
     ${ready ? '' : `<div class="notice warn">${icon('alert')}<div><strong>Criptografia não configurada</strong>Para salvar credenciais aqui, crie a variável MYLLER_SETTINGS_ENCRYPTION_KEY na hospedagem. Enquanto isso, a central é só leitura e os pagamentos usam as variáveis da hospedagem.</div></div>`}
@@ -4778,8 +4856,7 @@ function drawMercadoPago(root, d, alive, lastTest) {
           <option value="sandbox" ${d.environment === 'sandbox' ? 'selected' : ''}>Sandbox (teste)</option>
           <option value="production" ${d.environment === 'production' ? 'selected' : ''}>Produção (cobranças reais)</option>
         </select><span class="hint muted small">Trocar de ambiente apaga as credenciais do ambiente anterior guardadas aqui.</span></label>
-        ${fields
-          .map(([k, slug, label, help]) => {
+        ${MP_FIELDS.map(([k, slug, label, help]) => {
             const st = p[k];
             return `<div class="field span-2">
             <span>${esc(label)} ${st.configured ? `<span class="badge ok">Configurada</span> <span class="mono small">${esc(st.hint)}</span>` : '<span class="badge">Não configurada</span>'}</span>
@@ -4809,7 +4886,6 @@ function drawMercadoPago(root, d, alive, lastTest) {
     </details>`;
 
   const redraw = (data, test) => {
-    pixSummary[data.provider] = data;
     if (alive()) drawMercadoPago(root, data, alive, test);
   };
   $('#pix-copy-hook').addEventListener('click', async () => {
@@ -4820,25 +4896,19 @@ function drawMercadoPago(root, d, alive, lastTest) {
       toast('Não foi possível copiar. Selecione o endereço e copie.', 'err');
     }
   });
-  $$('[data-pix-tab]', root).forEach((b) =>
-    b.addEventListener('click', () => {
-      pixTab = b.dataset.pixTab;
-      renderMercadoPago(root, alive);
-    }),
-  );
   $('#mp-toggle').addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     if (d.enabled) {
       const ok = await confirmDialog({
         title: `Desativar o ${name} no checkout?`,
-        text: 'As clientes deixam de ver esta opção. Cobranças já geradas continuam valendo e sendo confirmadas.',
+        text: 'O site fica sem pagamento por Pix até você ativar de novo. Cobranças já geradas continuam valendo e sendo confirmadas.',
         okLabel: 'Desativar',
         danger: true,
       });
       if (!ok) return;
     }
     setBusy(btn, true);
-    const r = await api(base, { method: 'PUT', body: { enabled: !d.enabled } });
+    const r = await api(MP_SETTINGS, { method: 'PUT', body: { enabled: !d.enabled } });
     setBusy(btn, false);
     if (!r.ok) return toast(r.error, 'err');
     toast(r.data.enabled ? `${name} ativado no checkout.` : `${name} desativado no checkout.`);
@@ -4846,7 +4916,7 @@ function drawMercadoPago(root, d, alive, lastTest) {
   });
   $('#mp-test').addEventListener('click', async (e) => {
     setBusy(e.currentTarget, true);
-    const r = await api(`${base}/test`, { method: 'POST' });
+    const r = await api(`${MP_SETTINGS}/test`, { method: 'POST' });
     setBusy(e.currentTarget, false);
     if (!r.ok) return toast(r.error, 'err');
     redraw(r.data, r.data.test);
@@ -4854,7 +4924,7 @@ function drawMercadoPago(root, d, alive, lastTest) {
   $('#mp-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const body = { environment: $('#mp-env').value };
-    fields.forEach(([k, slug]) => {
+    MP_FIELDS.forEach(([k, slug]) => {
       const v = $(`#mp-${slug}`).value.trim();
       if (v) body[k] = v;
     });
@@ -4870,9 +4940,9 @@ function drawMercadoPago(root, d, alive, lastTest) {
     }
     const btn = $('#mp-save');
     setBusy(btn, true);
-    const r = await api(base, { method: 'PUT', body });
+    const r = await api(MP_SETTINGS, { method: 'PUT', body });
     setBusy(btn, false);
-    fields.forEach(([, slug]) => ($(`#mp-${slug}`).value = ''));
+    MP_FIELDS.forEach(([, slug]) => ($(`#mp-${slug}`).value = ''));
     if (!r.ok) return toast(r.error, 'err');
     toast('Credenciais salvas. Teste a conexão para elas passarem a valer.');
     redraw(r.data);
@@ -4889,7 +4959,7 @@ function drawMercadoPago(root, d, alive, lastTest) {
         danger: true,
       });
       if (!ok) return;
-      const r = await api(`${base}/credentials/${b.dataset.mpRemove}`, {
+      const r = await api(`${MP_SETTINGS}/credentials/${b.dataset.mpRemove}`, {
         method: 'DELETE',
       });
       if (!r.ok) return toast(r.error, 'err');
@@ -5223,40 +5293,96 @@ async function checkPaidOrders() {
       : `${items.length} novos pedidos pagos. O último: ${o.code} · ${money(o.totalCents)}`;
   toast(msg, 'ok', 20000);
   paidBeep();
-  if ('Notification' in window && window.Notification.permission === 'granted') {
-    const n = new window.Notification('MYLLER · novo pedido pago', {
-      body: msg,
-      tag: 'myller-paid',
-    });
+  await systemNotify('MYLLER · novo pedido pago', msg);
+  if (currentViewId() === 'orders' || currentViewId() === 'overview') navigate();
+}
+
+let alertsWorker = null;
+
+// No Android a notificação só pode sair pelo service worker (new Notification dá erro).
+async function systemNotify(title, body) {
+  if (!('Notification' in window) || window.Notification.permission !== 'granted') return false;
+  try {
+    if ('serviceWorker' in window.navigator) {
+      alertsWorker = alertsWorker || window.navigator.serviceWorker.register('/admin/alerts-sw.js');
+      await alertsWorker;
+      const reg = await window.navigator.serviceWorker.ready;
+      await reg.showNotification(title, { body, tag: 'myller-paid', renotify: true });
+      return true;
+    }
+    const n = new window.Notification(title, { body, tag: 'myller-paid' });
     n.onclick = () => {
       window.focus();
       location.hash = '#/orders';
       n.close();
     };
+    return true;
+  } catch {
+    alertsWorker = null;
+    return false; // O aviso na tela e o som continuam.
   }
-  if (currentViewId() === 'orders' || currentViewId() === 'overview') navigate();
+}
+
+const ALERT_LABELS = {
+  default: 'Ativar alertas de pedido',
+  granted: 'Alertas ligados',
+  denied: 'Alertas bloqueados',
+  unsupported: 'Alertas só nesta tela',
+};
+
+function alertState() {
+  return 'Notification' in window ? window.Notification.permission : 'unsupported';
+}
+
+function drawNotifyButton() {
+  const btn = $('#notify-btn');
+  if (!btn) return;
+  const state = alertState();
+  btn.dataset.state = state;
+  btn.innerHTML = `${icon('bell')}<span>${esc(ALERT_LABELS[state])}</span>`;
+}
+
+async function onNotifyClick() {
+  const before = alertState();
+  if (before === 'default') await window.Notification.requestPermission();
+  drawNotifyButton();
+  const state = alertState();
+  if (state === 'granted') {
+    paidBeep();
+    const shown = await systemNotify('MYLLER', 'Alertas ligados. Avisamos quando um pedido for pago.');
+    toast(
+      shown
+        ? 'Alertas ligados. Enviamos um aviso de teste: deixe o painel aberto para receber.'
+        : 'Este navegador não mostrou o aviso do sistema. O alerta continua aparecendo no painel.',
+      shown ? 'ok' : 'warn',
+    );
+  } else if (state === 'denied') {
+    toast(
+      'O navegador bloqueou os alertas. Toque no cadeado ao lado do endereço e permita Notificações.',
+      'warn',
+      10000,
+    );
+  } else if (state === 'unsupported') {
+    toast(
+      'Este navegador não envia notificações. Com o painel aberto, o aviso e o som aparecem aqui.',
+      'info',
+      10000,
+    );
+  } else {
+    toast('Alertas ainda desligados. Toque de novo e escolha Permitir.', 'info');
+  }
 }
 
 function notifyButton() {
-  if (!('Notification' in window) || window.Notification.permission !== 'default') return;
   const logout = $('#logout-btn');
   if (!logout || $('#notify-btn')) return;
   const btn = document.createElement('button');
   btn.className = 'nav-item';
   btn.id = 'notify-btn';
   btn.type = 'button';
-  btn.innerHTML = `${icon('info')}<span>Ativar alertas de pedido</span>`;
-  btn.addEventListener('click', async () => {
-    const res = await window.Notification.requestPermission();
-    btn.remove();
-    toast(
-      res === 'granted'
-        ? 'Alertas ativados: avisamos quando entrar um pedido pago.'
-        : 'Sem permissão do navegador: o aviso continua aparecendo aqui no painel.',
-      res === 'granted' ? 'ok' : 'info',
-    );
-  });
+  btn.addEventListener('click', onNotifyClick);
   logout.before(btn);
+  drawNotifyButton();
 }
 
 function startPaidAlerts() {

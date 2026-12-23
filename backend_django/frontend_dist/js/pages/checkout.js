@@ -1,6 +1,7 @@
 import { fetchCatalog } from '../modules/catalog-api.js?v=bf6b707267';
 
 const CART_KEY = 'myller_cart_v1';
+let currentOrder = null;
 // Nome, foto e preço de referência vêm do catálogo da API; o total final é sempre do servidor.
 let catalogById = new Map();
 const API = '';
@@ -42,6 +43,26 @@ function showNotice(msg, type='') {
   el.className = 'checkout-notice ' + (type || '');
   el.textContent = msg;
   el.style.display = msg ? 'block' : 'none';
+  if (msg && type === 'error') el.scrollIntoView({ block: 'center' }); // o botão fica longe do aviso
+}
+
+/* ---------- Etapas: dados, pagamento, confirmado (uma tela por vez) ---------- */
+const STEPS = { form: 'checkout-form', pay: 'pay-step', done: 'done-step' };
+const STEP_TITLE = { form: 'form-title', pay: 'pay-title', done: 'done-title' };
+
+function setStep(step) {
+  if (document.body.dataset.step === step) return;
+  document.body.dataset.step = step;
+  const order = Object.keys(STEPS);
+  order.forEach((k) => { $(STEPS[k]).hidden = k !== step; });
+  $('ck-steps').querySelectorAll('li').forEach((li) => {
+    const current = li.dataset.step === step;
+    li.classList.toggle('is-done', order.indexOf(li.dataset.step) < order.indexOf(step) || (current && step === 'done'));
+    if (current) li.setAttribute('aria-current', 'step');
+    else li.removeAttribute('aria-current');
+  });
+  $(STEP_TITLE[step]).focus({ preventScroll: true });
+  globalThis.scrollTo(0, 0);
 }
 
 function getFormData() {
@@ -110,23 +131,21 @@ async function setupDelivery() {
 function renderCart() {
   const cart = readCart();
   const summary = $('cart-summary');
-  const aside = $('aside-summary');
   if (!cart.length) {
     summary.innerHTML = '<p class="checkout-muted">Sua sacola está vazia. <a href="/">Voltar para a loja</a>.</p>';
-    aside.innerHTML = '<p class="checkout-muted">Nenhum item.</p>';
+    renderAsideTotals();
     return cart;
   }
   summary.innerHTML = cart.map((i) => {
     const p = catalogById.get(i.id);
-    const thumb = p?.image ? `<img src="${esc(p.image)}" alt="" width="48" height="64" loading="lazy" decoding="async" class="cart-line__img">` : '';
+    const thumb = p?.image ? `<img src="${esc(p.image)}" alt="" width="48" height="64" loading="lazy" decoding="async" class="cart-line__img">` : '<span class="cart-line__img"></span>';
     const price = p ? money(Math.round(p.pricePix * 100) * i.qty) : '';
     return `
-    <div class="cart-line">
-      <div class="cart-line__info">${thumb}<div><strong>${esc(p?.name || i.id)}</strong><small>Tamanho: ${esc(i.size)} • Qtd: ${i.qty}</small></div></div>
+    <div class="cart-line">${thumb}
+      <div><strong>${esc(p?.name || i.id)}</strong><small>Tamanho ${esc(i.size)}, ${i.qty} ${i.qty === 1 ? 'peça' : 'peças'}</small></div>
       <div class="cart-line__price">${price}</div>
     </div>`;
   }).join('');
-  aside.innerHTML = `<p class="checkout-muted">${cart.length} item(ns) na sacola. Os valores finais são calculados pelo servidor no momento do pedido/pagamento.</p><div id="aside-totals" class="checkout-totals"></div>`;
   renderAsideTotals();
   return cart;
 }
@@ -150,8 +169,86 @@ function fillFromAccount(customer) {
   set('phone', customer.phone);
   const email = form.elements.namedItem('email');
   if (email) email.value = customer.email || '';
-  $('checkout-account-name').textContent = customer.fullName || customer.email || '';
   $('checkout-account').hidden = false;
+  // A loja já conhece a cliente: mostra os dados prontos e só abre os campos se faltar algo ou ela quiser mudar.
+  const value = (name) => form.elements.namedItem(name)?.value.trim() || '';
+  const known = !!value('fullName') && !!value('phone');
+  $('contact-view').hidden = !known;
+  $('contact-fields').hidden = known;
+  $('contact-name').textContent = value('fullName');
+  $('contact-phone').textContent = formatPhone(value('phone'));
+  $('contact-email').textContent = value('email');
+}
+
+function formatPhone(value) {
+  const d = value.replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '');
+  return /^\d{10,11}$/.test(d) ? `(${d.slice(0, 2)}) ${d.slice(2, -4)}-${d.slice(-4)}` : value;
+}
+
+function openContactFields() {
+  $('contact-view').hidden = true;
+  $('contact-fields').hidden = false;
+}
+
+/* ---------- Erros embaixo de cada campo ---------- */
+const FIELD_ERRORS = {
+  fullName: 'Digite o seu nome completo.',
+  phone: 'Digite o telefone com DDD.',
+  cep: 'Digite o CEP com 8 números.',
+  street: 'Digite o nome da rua.',
+  number: 'Digite o número.',
+  district: 'Digite o bairro.',
+  city: 'Digite a cidade.',
+  state: 'Use a sigla do estado, como TO.',
+};
+
+function setFieldError(el, message) {
+  const label = el.closest('label');
+  let note = label.querySelector('.ck-err');
+  if (!message) {
+    el.removeAttribute('aria-invalid');
+    note?.remove();
+    return;
+  }
+  el.setAttribute('aria-invalid', 'true');
+  if (!note) {
+    note = document.createElement('small');
+    note.className = 'ck-err';
+    el.after(note);
+  }
+  note.textContent = message;
+}
+
+function validateForm() {
+  let first = null;
+  // CEP preenchido pelo navegador pode não avisar a página: garante o endereço à vista.
+  if ($('checkout-form').elements.namedItem('cep').value.replace(/\D/g, '').length === 8) showAddressFields();
+  Object.entries(FIELD_ERRORS).forEach(([name, message]) => {
+    const el = $('checkout-form').elements.namedItem(name);
+    // Campo de endereço ainda escondido: o que falta é o CEP.
+    const waiting = !!el.closest('#address-fields[hidden]');
+    const bad = el.willValidate && !waiting && (!el.checkValidity() || !el.value.trim());
+    setFieldError(el, bad ? message : '');
+    if (bad && !first) first = el;
+  });
+  if (!first) return true;
+  if (first.closest('#contact-fields')) openContactFields();
+  first.focus({ preventScroll: true });
+  first.closest('label').scrollIntoView({ block: 'center' });
+  return false;
+}
+
+function setupForm() {
+  $('contact-edit').addEventListener('click', () => {
+    openContactFields();
+    $('checkout-form').elements.namedItem('fullName').focus();
+  });
+  $('checkout-form').addEventListener('input', (e) => { if (e.target.matches('[aria-invalid]')) setFieldError(e.target, ''); });
+  $('summary-toggle').addEventListener('click', () => {
+    const open = $('ck-summary').classList.toggle('is-open');
+    $('summary-toggle').setAttribute('aria-expanded', String(open));
+    $('summary-toggle').textContent = open ? 'Fechar' : 'Ver tudo';
+  });
 }
 
 /* ---------- Endereço: CEP automático e endereços salvos ---------- */
@@ -187,9 +284,11 @@ async function lookupCep(digits) {
     const a = data.data.address;
     ['street', 'district', 'city', 'state'].forEach((name) => {
       const el = form.elements.namedItem(name);
-      if (el && a[name]) el.value = a[name];
+      if (!el || !a[name]) return;
+      el.value = a[name];
+      setFieldError(el, '');
     });
-    setCepStatus(`Endereço encontrado: ${a.city}/${a.state}. Confira e informe o número.`, 'ok');
+    setCepStatus(`${a.city}/${a.state}. ${a.street ? 'Confira a rua e digite o número.' : 'Digite a rua e o número.'}`, 'ok');
     const number = form.elements.namedItem(a.street ? 'number' : 'street');
     if (number && !number.value) number.focus();
   } else if (res.status === 404 || res.status === 400) {
@@ -199,13 +298,18 @@ async function lookupCep(digits) {
   }
 }
 
+function showAddressFields() { $('address-fields').hidden = false; }
+
 function setupCep() {
   const input = $('checkout-form').elements.namedItem('cep');
   if (!input) return;
+  // O navegador pode devolver o formulário já preenchido ao recarregar a página.
+  if (input.value.replace(/\D/g, '').length === 8) { showAddressFields(); fetchShippingQuote(); }
   input.addEventListener('input', () => {
     input.value = formatCep(input.value);
     const digits = input.value.replace(/\D/g, '');
     if (digits.length === 8) {
+      showAddressFields();
       lookupCep(digits);
       fetchShippingQuote();
     } else {
@@ -221,8 +325,11 @@ function fillAddress(a) {
   const form = $('checkout-form');
   ADDRESS_FIELDS.forEach((name) => {
     const el = form.elements.namedItem(name);
-    if (el) el.value = name === 'cep' ? formatCep(a[name]) : a[name] || '';
+    if (!el) return;
+    el.value = name === 'cep' ? formatCep(a[name]) : a[name] || '';
+    setFieldError(el, '');
   });
+  showAddressFields();
   lastCepLookup = String(a.cep || '').replace(/\D/g, '');
   setCepStatus('Endereço salvo preenchido. Confira antes de finalizar.', 'ok');
   fetchShippingQuote();
@@ -237,7 +344,7 @@ async function loadSavedAddresses() {
   items.forEach((a) => {
     const opt = document.createElement('option');
     opt.value = a.id;
-    opt.textContent = `${a.label || 'Endereço'} · ${a.street}, ${a.number || 's/n'} · ${a.city || ''}/${a.state || ''}`;
+    opt.textContent = `${a.label || 'Endereço'}: ${a.street}, ${a.number || 's/n'}, ${a.city || ''}/${a.state || ''}`;
     select.appendChild(opt);
   });
   $('saved-address-wrap').hidden = false;
@@ -259,7 +366,17 @@ let shippingQuote = null; // { quoteId, options, partial, manualFallback }
 let shippingChoice = null; // chave da opção escolhida
 let shippingSort = 'price';
 let quoteSeq = 0;
-const SHIPPING_TAGS = { cheapest: 'Mais barato', fastest: 'Mais rápido', best_value: 'Equilíbrio preço e prazo' };
+let quoting = false; // cotação em andamento: ainda não dá para fechar o pedido
+
+/* Um destaque por opção: preço e prazo valem mais que o equilíbrio. */
+function tagText(tags = []) {
+  const cheap = tags.includes('cheapest');
+  const fast = tags.includes('fastest');
+  if (cheap && fast) return 'Mais barato e mais rápido';
+  if (cheap) return 'Mais barato';
+  if (fast) return 'Mais rápido';
+  return tags.includes('best_value') ? 'Bom preço e bom prazo' : '';
+}
 
 function setShippingStatus(text, type = '') {
   const el = $('shipping-status');
@@ -306,23 +423,21 @@ function renderShippingOptions() {
     return;
   }
   list.innerHTML = opts.map((o) => {
-    const tags = (o.tags || []).map((t) => `<span class="checkout-shipping__tag">${esc(SHIPPING_TAGS[t] || t)}</span>`).join('');
+    const tag = opts.length > 1 ? tagText(o.tags) : '';
     const notes = (o.notes || []).map((n) => `<small class="checkout-muted">${esc(n)}</small>`).join('');
-    return `<label class="checkout-shipping__option">
+    return `<label class="ck-option">
       <input type="radio" name="shippingOption" value="${esc(o.key)}" ${o.key === shippingChoice ? 'checked' : ''} />
-      <span class="checkout-shipping__main">
-        <strong>${esc(o.carrier)} · ${esc(o.service)}</strong>
-        <span>${esc(deadlineText(o.deliveryDays))}</span>
-        <small class="checkout-muted">Cotação: ${esc(o.providerLabel)}</small>${notes}
-        ${tags ? `<span class="checkout-shipping__tags">${tags}</span>` : ''}
+      <span class="ck-option__text">
+        <strong>${esc(o.carrier)} ${esc(o.service)}</strong>
+        <span>${esc(deadlineText(o.deliveryDays))}</span>${notes}
       </span>
-      <span class="checkout-shipping__price">${esc(money(o.priceCents))}</span>
+      <span class="ck-option__price">${esc(money(o.priceCents))}${tag ? `<small>${esc(tag)}</small>` : ''}</span>
     </label>`;
   }).join('');
   box.hidden = false;
-  $('shipping-sort').hidden = opts.length < 2;
+  $('shipping-sort').hidden = opts.length < 4; // com poucas opções, ordenar só atrapalha
   const partial = shippingQuote.partial ? ' Uma das cotações não respondeu agora; mostramos as opções disponíveis.' : '';
-  setShippingStatus(`${opts.length} ${opts.length === 1 ? 'opção disponível' : 'opções disponíveis'} para este CEP. Escolha uma.${partial}`, 'ok');
+  setShippingStatus(`${opts.length === 1 ? 'Uma opção de entrega para o seu CEP.' : 'A mais barata já vem marcada. Você pode trocar.'}${partial}`);
   list.querySelectorAll('input[name="shippingOption"]').forEach((r) => r.addEventListener('change', () => {
     shippingChoice = r.value;
     renderAsideTotals();
@@ -332,11 +447,13 @@ function renderShippingOptions() {
 
 function clearShippingQuote(message = 'Informe o CEP para ver as opções de entrega.') {
   quoteSeq += 1;
+  quoting = false;
   shippingQuote = null;
   shippingChoice = null;
   $('shipping-options').hidden = true;
   $('shipping-sort').hidden = true;
   $('shipping-refresh').hidden = true;
+  $('shipping-sec').hidden = true; // volta quando houver CEP
   setShippingStatus(message);
   renderAsideTotals();
 }
@@ -346,9 +463,11 @@ async function fetchShippingQuote() {
   const digits = String($('checkout-form').elements.namedItem('cep')?.value || '').replace(/\D/g, '');
   if (!cart.length || digits.length !== 8) return;
   const seq = ++quoteSeq;
+  quoting = true;
   shippingQuote = null;
   shippingChoice = null;
   $('shipping-options').hidden = true;
+  $('shipping-sec').hidden = false;
   setShippingStatus('Calculando o frete…');
   let res;
   let data;
@@ -361,9 +480,11 @@ async function fetchShippingQuote() {
     res = { ok: false, status: 0 };
   }
   if (seq !== quoteSeq) return;
+  quoting = false;
   if (res.status === 401) { goToLogin(); return; }
   if (res.ok && data?.success) {
     shippingQuote = data.data;
+    shippingChoice = [...(shippingQuote.options || [])].sort((a, b) => a.priceCents - b.priceCents)[0]?.key || null;
     renderShippingOptions();
     return;
   }
@@ -426,26 +547,50 @@ function removeCoupon() {
   $('coupon-code').focus();
 }
 
-function renderAsideTotals() {
-  const box = $('aside-totals');
-  if (!box) return;
-  const opt = chosenOption();
-  const pickup = isPickup();
-  if (!appliedCoupon && !opt && !pickup) { box.innerHTML = ''; return; }
-  let html = '';
-  if (appliedCoupon) {
-    html += `<p><span>Peças</span><span>${esc(money(appliedCoupon.subtotalCents))}</span></p>`
-      + `<p class="is-discount"><span>Cupom ${esc(appliedCoupon.code)}</span><span>−${esc(money(appliedCoupon.discountCents))}</span></p>`;
+/* Soma das peças pelo catálogo; null enquanto falta o preço de alguma. */
+function cartSubtotalCents() {
+  const cart = readCart();
+  if (!cart.length) return null;
+  let sum = 0;
+  for (const i of cart) {
+    const p = catalogById.get(i.id);
+    if (!p) return null;
+    sum += Math.round(p.pricePix * 100) * i.qty;
   }
-  html += pickup
-    ? '<p><span>Retirada na loja</span><span>Sem frete</span></p>'
-    : opt
-    ? `<p><span>Frete · ${esc(opt.service)}</span><span>${esc(money(opt.priceCents))}</span></p>`
-    : '<p class="checkout-muted">O frete é somado depois da cotação.</p>';
-  box.innerHTML = html;
+  return sum;
 }
 
-let currentOrder = null;
+/* Depois de criado, valem os números do pedido; antes, é a prévia com catálogo, cupom e frete escolhido. */
+function summaryNumbers() {
+  if (currentOrder) {
+    return {
+      subtotal: currentOrder.subtotalCents ?? null,
+      discount: currentOrder.discountCents || 0,
+      shipping: currentOrder.shippingCents ?? null,
+      total: currentOrder.totalCents ?? null,
+    };
+  }
+  const subtotal = appliedCoupon?.subtotalCents ?? cartSubtotalCents();
+  const discount = appliedCoupon?.discountCents || 0;
+  const shipping = isPickup() ? 0 : chosenOption()?.priceCents ?? null;
+  return { subtotal, discount, shipping, total: subtotal === null ? null : subtotal - discount + (shipping ?? 0) };
+}
+
+function renderAsideTotals() {
+  const { subtotal, discount, shipping, total } = summaryNumbers();
+  const row = (label, value, cls = '') => `<p${cls ? ` class="${cls}"` : ''}><span>${esc(label)}</span><span>${esc(value)}</span></p>`;
+  const label = shipping === null ? 'Total sem o frete' : 'Total';
+  $('submit-total-label').textContent = label;
+  $('submit-total').textContent = total === null ? '…' : money(total);
+  if (subtotal === null) { $('aside-totals').innerHTML = ''; return; }
+  const service = chosenOption()?.service;
+  $('aside-totals').innerHTML = row('Peças', money(subtotal))
+    + (discount ? row(appliedCoupon ? `Cupom ${appliedCoupon.code}` : 'Cupom', `−${money(discount)}`, 'is-discount') : '')
+    + (isPickup() ? row('Retirada na loja', 'Sem frete')
+      : row(service ? `Frete (${service})` : 'Frete', shipping === null ? 'A calcular' : money(shipping)))
+    + (total === null ? '' : row(label, money(total), 'is-total'));
+}
+
 let currentPayment = null;
 let pollTimer = null;
 let orderPollTimer = null;
@@ -464,25 +609,17 @@ const ORDER_STATUS_TEXT = {
   CANCELED: 'Cancelado',
 };
 
-function orderStatusLine(order) {
-  if (order.canPay && order.status === 'PENDING') return '<span style="color:#1f5f37;font-weight:600;">Frete definido. Pagamento liberado.</span>';
-  if (order.shippingCents != null) return '';
-  return '<span style="color:#7a5b00;font-weight:600;">Aguardando cotação de frete pelo administrador. O pagamento ficará disponível depois disso.</span>';
-}
-
+/* Só aparece quando ainda não dá para pagar: frete a definir, conferência ou pedido cancelado. */
 function showOrderStatus(order) {
+  renderAsideTotals();
   const panel = $('order-status-panel');
-  const content = $('order-status-content');
-  panel.style.display = 'block';
-  content.innerHTML = `
-    <p><strong>Código:</strong> ${esc(order.code || order.id)}</p>
-    <p><strong>Status do pedido:</strong> ${esc(ORDER_STATUS_TEXT[order.status] || order.status || '-')}</p>
-    <p><strong>Status do pagamento:</strong> ${esc(PAY_STATUS_TEXT[order.paymentStatus] || order.paymentStatus || '-')}</p>
-    <p><strong>Subtotal:</strong> ${order.subtotalCents != null ? esc(money(order.subtotalCents)) : '-'}</p>
-    ${order.discountCents ? `<p><strong>Desconto do cupom:</strong> −${esc(money(order.discountCents))}</p>` : ''}
-    <p><strong>Frete:</strong> ${order.shippingCents != null ? esc(money(order.shippingCents)) : 'Aguardando cotação'}</p>
-    <p><strong>Total:</strong> ${order.totalCents != null ? esc(money(order.totalCents)) : 'Aguardando cálculo'}</p>
-    <p>${orderStatusLine(order)}</p>
+  panel.hidden = !!order.canPay || ['PENDING', 'PAID'].includes(order.status);
+  if (panel.hidden) return;
+  const waiting = order.status === 'AWAITING_SHIPPING';
+  $('order-status-content').innerHTML = `
+    <h2>${esc(waiting ? 'Pedido recebido. Falta definir o frete' : ORDER_STATUS_TEXT[order.status] || order.status || 'Pedido recebido')}</h2>
+    ${waiting ? '<p>A loja vai calcular o frete para o seu endereço. O pagamento é liberado aqui assim que o valor for definido.</p>' : ''}
+    <p class="checkout-muted">Pedido ${esc(order.code || order.id)}. Você também acompanha em <a href="/conta/pedidos/">Meus pedidos</a>.</p>
   `;
 }
 
@@ -506,13 +643,17 @@ async function pollOrderUntilPayable(orderId) {
 async function createOrder() {
   const cart = readCart();
   if (!cart.length) { showNotice('Sua sacola está vazia.', 'error'); return; }
-  const form = $('checkout-form');
-  if (!form.reportValidity()) return;
+  if (!validateForm()) return;
+  if (!isPickup() && quoting) {
+    setShippingStatus('Ainda estamos calculando o frete. Espere um instante e toque de novo.', 'warn');
+    $('shipping-sec').scrollIntoView({ block: 'center' });
+    return;
+  }
   const payload = getFormData();
   const idempotencyKey = globalThis.sessionStorage.getItem('myller_checkout_order_idem') || makeIdempotencyKey('order');
   globalThis.sessionStorage.setItem('myller_checkout_order_idem', idempotencyKey);
 
-  showNotice('Criando pedido...', '');
+  showNotice('');
   $('create-order-btn').disabled = true;
   if (!isPickup() && shippingQuote?.options?.length && !shippingChoice) {
     $('create-order-btn').disabled = false;
@@ -520,6 +661,7 @@ async function createOrder() {
     $('shipping-options-list').querySelector('input')?.focus();
     return;
   }
+  $('create-order-btn').textContent = 'Criando pedido…';
   const body = { ...payload, items: cartToOrderItems(cart), idempotencyKey };
   if (appliedCoupon) body.couponCode = appliedCoupon.code;
   if (isPickup()) {
@@ -534,12 +676,14 @@ async function createOrder() {
     body: JSON.stringify(body),
   });
   $('create-order-btn').disabled = false;
+  $('create-order-btn').textContent = 'Ir para o pagamento';
   if (res.status === 401) { goToLogin(); return; }
   if (!res.ok || !data?.success) {
     if (String(data?.error?.code || '').startsWith('COUPON_')) {
       appliedCoupon = null;
       showCouponApplied();
       setCouponStatus(data.error.message, 'error');
+      $('coupon-box').open = true;
     }
     if (/^(QUOTE_|OPTION_)/.test(String(data?.error?.code || ''))) fetchShippingQuote();
     if (data?.error?.code === 'PICKUP_UNAVAILABLE') {
@@ -552,7 +696,7 @@ async function createOrder() {
   }
   currentOrder = data.data.order;
   // Use a new order idempotency key next time only after successful completion/reset.
-  showNotice('Pedido criado. ' + (data.data.message || ''), 'success');
+  setStep('pay');
   showOrderStatus({ ...currentOrder, canPay: currentOrder.status !== 'AWAITING_SHIPPING' && currentOrder.totalCents !== null });
   await pollOrderUntilPayable(currentOrder.id);
 }
@@ -566,68 +710,37 @@ async function preparePayment() {
     showNotice(`Pagamento indisponível no momento. ${pix?.reason || ''}`, 'error');
     return;
   }
-  $('payment-panel').style.display = 'block';
-  const discountTxt = data.data.discountCents ? ` − cupom ${money(data.data.discountCents)}` : '';
-  $('payment-amount-label').textContent = `Total a pagar: ${money(pix.totalCents)} (peças ${money(pix.subtotalCents)}${discountTxt} + frete ${money(data.data.shippingCents)}).`;
-  payProviders = data.data.providers || [];
-  renderProviders();
-  $('payment-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  $('payment-panel').hidden = false;
+  $('payment-amount').textContent = money(pix.totalCents);
+  $('payment-amount-label').textContent = `Pedido ${currentOrder.code || currentOrder.id}`;
+  showPayForm(data.data.providers?.[0]);
 }
 
-/* ---------- PIX: Mercado Pago ou Asaas ---------- */
-let payProviders = [];
-const payKeys = {}; // uma chave por tentativa; repetir o clique reaproveita a mesma
+/* ---------- Pix pelo Mercado Pago ---------- */
+let payKey = ''; // uma chave por tentativa; repetir o clique reaproveita a mesma
 
 const PAY_STATUS_TEXT = {
   PENDING: 'Aguardando pagamento',
   PAID: 'Pagamento confirmado',
   FAILED: 'Pagamento recusado',
   CANCELED: 'Cobrança cancelada',
-  EXPIRED: 'PIX expirado',
+  EXPIRED: 'Pix expirado',
   REFUNDED: 'Pagamento devolvido',
 };
 
-function selectedProvider() {
-  const id = document.querySelector('input[name="payProvider"]:checked')?.value;
-  return payProviders.find((p) => p.id === id) || null;
+function showPayForm(provider) {
+  $('pay-off').hidden = !!provider?.available;
+  $('pay-form').hidden = !provider?.available;
+  $('pay-test').hidden = provider?.environment !== 'sandbox';
 }
 
-function renderProviders() {
-  const list = $('pay-providers');
-  const usable = payProviders.filter((p) => p.available);
-  if (!usable.length) {
-    list.innerHTML = '<p class="checkout-muted">O pagamento por PIX está indisponível no momento. Seu pedido foi salvo: fale com a loja para concluir.</p>';
-    $('pay-form').hidden = true;
-    return;
-  }
-  const previous = selectedProvider()?.id || (usable.length === 1 ? usable[0].id : '');
-  list.innerHTML = payProviders.map((p) => `
-    <label class="pay-provider${p.available ? '' : ' is-off'}">
-      <input type="radio" name="payProvider" value="${esc(p.id)}" ${p.available ? '' : 'disabled'} ${p.id === previous ? 'checked' : ''} />
-      <span class="pay-provider__text">
-        <strong>PIX — ${esc(p.name)}</strong>
-        <span>${p.available ? `Cobrança processada pelo ${esc(p.name)}` : 'Indisponível no momento'}</span>
-        ${p.environment === 'sandbox' ? '<span class="pay-provider__test">Ambiente de teste: não pague de verdade</span>' : ''}
-      </span>
-    </label>`).join('');
-  $('pay-form').hidden = false;
-  updatePayButton();
-}
-
-function updatePayButton() {
-  const p = selectedProvider();
-  const btn = $('pay-btn');
-  const open = currentPayment?.status === 'PENDING';
-  const same = open && currentPayment.provider === p?.id;
-  btn.disabled = !p || same;
-  if (!p) btn.textContent = 'Escolha uma opção de PIX';
-  else if (same) btn.textContent = `PIX gerado pelo ${p.name}`;
-  else btn.textContent = open ? `Trocar para ${p.name}` : `Gerar PIX pelo ${p.name}`;
+function setPayBusy(busy) {
+  $('pay-btn').disabled = busy;
+  $('pay-btn').textContent = busy ? 'Gerando Pix…' : 'Gerar Pix';
 }
 
 async function generatePix() {
-  const provider = selectedProvider();
-  if (!provider || !currentOrder) return;
+  if (!currentOrder || currentPayment?.status === 'PENDING') return;
   const documentInput = $('pay-document');
   const doc = documentInput.value.trim();
   if (doc.replace(/[^0-9A-Za-z]/g, '').length < 11) {
@@ -635,37 +748,32 @@ async function generatePix() {
     documentInput.focus();
     return;
   }
-  const switching = currentPayment?.status === 'PENDING' && currentPayment.provider !== provider.id;
-  if (switching && !globalThis.confirm(`O PIX do ${currentPayment.providerName} será cancelado e um novo será gerado pelo ${provider.name}. Se você já pagou o PIX anterior, não troque. Continuar?`)) return;
   showPayError('');
-  const btn = $('pay-btn');
-  btn.disabled = true;
-  btn.textContent = 'Gerando PIX…';
-  payKeys[provider.id] ||= makeIdempotencyKey('pay');
+  setPayBusy(true);
+  payKey ||= makeIdempotencyKey('pay');
   let result;
   try {
     result = await api(`/api/v1/checkout/orders/${encodeURIComponent(currentOrder.id)}/payments`, {
       method: 'POST',
-      body: JSON.stringify({ method: 'PIX', provider: provider.id, idempotencyKey: payKeys[provider.id], payerDocument: doc, switchProvider: switching }),
+      body: JSON.stringify({ method: 'PIX', idempotencyKey: payKey, payerDocument: doc }),
     });
   } catch {
-    updatePayButton();
+    setPayBusy(false);
     showPayError('Sem conexão com a loja. Tente de novo: nenhuma cobrança será repetida.');
     return;
   }
+  setPayBusy(false);
   const { res, data } = result;
   if (res.status === 401) { goToLogin(); return; }
   if (!res.ok || !data?.success) {
     const code = data?.error?.code;
-    if (['PAYMENT_PROVIDER_REJECTED', 'PAYMENT_CLOSED', 'PAYMENT_PROVIDER_UNAVAILABLE'].includes(code)) delete payKeys[provider.id];
-    if (code === 'ALREADY_PAID') { delete payKeys[provider.id]; await pollOrderUntilPaid(data?.data?.paymentId); return; }
-    if (code === 'ACTIVE_PAYMENT') currentPayment = { status: 'PENDING', provider: data.data.activeProvider, providerName: payProviders.find((p) => p.id === data.data.activeProvider)?.name || '' };
-    updatePayButton();
-    showPayError(data?.error?.message || 'Não foi possível gerar o PIX.');
+    if (['PAYMENT_PROVIDER_REJECTED', 'PAYMENT_CLOSED', 'PAYMENT_PROVIDER_UNAVAILABLE', 'ALREADY_PAID'].includes(code)) payKey = '';
+    if (code === 'ALREADY_PAID') { await pollOrderUntilPaid(data?.data?.paymentId); return; }
+    showPayError(data?.error?.message || 'Não foi possível gerar o Pix.');
     return;
   }
   showPayment(data.data.payment);
-  $('pix-result').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  globalThis.scrollTo(0, 0); // o código fica no topo da etapa
   startPaymentPolling(data.data.payment.id);
 }
 
@@ -682,8 +790,8 @@ function showPayment(payment) {
   const before = currentPayment?.status;
   currentPayment = payment;
   const open = payment.status === 'PENDING';
-  $('pix-result').style.display = 'block';
-  $('pix-provider').textContent = `Processado por ${payment.providerName}${payment.environment === 'sandbox' ? ' (ambiente de teste)' : ''}`;
+  $('pix-result').hidden = false;
+  $('pix-provider').textContent = `Processado por ${payment.providerName}${payment.environment === 'sandbox' ? ' (ambiente de teste)' : ''}. A confirmação é automática: esta página atualiza sozinha depois do pagamento.`;
   $('pix-code').hidden = !open;
   $('pix-status').textContent = PAY_STATUS_TEXT[payment.status] || payment.status;
   $('pix-status').dataset.status = payment.status;
@@ -691,7 +799,7 @@ function showPayment(payment) {
     const wrap = $('pix-qr-wrap');
     if (payment.qrCodeBase64) {
       const img = document.createElement('img');
-      img.alt = `QR Code do PIX, ${payment.providerName}`;
+      img.alt = `QR Code do Pix, ${payment.providerName}`;
       img.src = `data:image/png;base64,${payment.qrCodeBase64}`;
       wrap.replaceChildren(img);
     } else {
@@ -700,20 +808,29 @@ function showPayment(payment) {
     $('pix-copy').value = payment.qrCode || '';
   }
   updatePixTimer(open ? payment.expiresAt : null);
-  $('pay-form').hidden = payment.status === 'PAID';
-  document.querySelector('.pay-choice').hidden = payment.status === 'PAID';
-  if (!open) delete payKeys[payment.provider];
-  updatePayButton();
+  $('pix-bar').hidden = !open;
+  $('pix-ended').hidden = open;
+  $('pix-ended').textContent = open ? '' : 'Não pague o código anterior. Você pode gerar um novo Pix abaixo.';
+  $('pix-provider').hidden = !open;
+  $('pay-form').hidden = open; // sem Pix válido, o formulário volta para gerar outro
+  if (!open) payKey = '';
   if (before === payment.status) return;
   if (!open) refreshOrder();
   if (payment.status === 'PAID') {
-    showNotice('Pagamento confirmado. Seu pedido foi aprovado.', 'success');
+    showDone(payment);
     // O carrinho só é limpo depois da confirmação do servidor.
     clearCart();
     globalThis.sessionStorage.removeItem('myller_checkout_order_idem');
-  } else if (!open) {
-    showNotice(`${PAY_STATUS_TEXT[payment.status] || 'Pagamento não concluído'}. Você pode gerar um novo PIX.`, 'error');
   }
+}
+
+function showDone(payment) {
+  showNotice('');
+  $('done-order').textContent = `Pedido ${currentOrder.code || currentOrder.id}, no valor de ${money(payment.amountCents ?? currentOrder.totalCents)}`;
+  $('done-next').textContent = isPickup()
+    ? 'Avisamos pelo WhatsApp quando a peça estiver separada. Leve o código do pedido na retirada.'
+    : 'Agora a loja separa as suas peças. O andamento e o rastreio ficam em Meus pedidos.';
+  setStep('done');
 }
 
 async function refreshOrder() {
@@ -723,10 +840,12 @@ async function refreshOrder() {
   showOrderStatus(currentOrder);
 }
 
+const PIX_SECONDS = 30 * 60; // prazo do Pix e da reserva; só para desenhar a barra
 let pixTimer = null;
 function updatePixTimer(expiresAt) {
   clearInterval(pixTimer);
   const el = $('pix-timer');
+  const bar = $('pix-bar').firstElementChild;
   el.textContent = '';
   if (!expiresAt) return;
   const end = new Date(expiresAt).getTime();
@@ -734,9 +853,11 @@ function updatePixTimer(expiresAt) {
     const s = Math.floor((end - Date.now()) / 1000);
     if (s <= 0) {
       clearInterval(pixTimer);
-      el.textContent = 'O prazo deste PIX acabou. Não pague este código: gere um novo.';
+      bar.style.transform = 'scaleX(0)';
+      el.textContent = 'O prazo deste Pix acabou. Não pague este código: gere um novo.';
       return;
     }
+    bar.style.transform = `scaleX(${Math.min(1, s / PIX_SECONDS)})`;
     el.textContent = `Pague em até ${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
   };
   tick();
@@ -760,11 +881,20 @@ async function startPaymentPolling(paymentId) {
 }
 
 function setupCopy() {
+  let back = null;
   $('copy-pix-btn').addEventListener('click', async () => {
-    const text = $('pix-copy').value;
-    if (!text) return;
-    try { await globalThis.navigator.clipboard.writeText(text); showNotice('Código Pix copiado.', 'success'); }
-    catch { $('pix-copy').select(); document.execCommand('copy'); showNotice('Código Pix copiado.', 'success'); }
+    const field = $('pix-copy');
+    if (!field.value) return;
+    let ok = true;
+    try { await globalThis.navigator.clipboard.writeText(field.value); }
+    catch { field.select(); ok = document.execCommand('copy'); }
+    $('copy-pix-text').textContent = ok ? 'Código copiado' : 'Segure o código acima para copiar';
+    $('copy-pix-btn').querySelector('use').setAttribute('href', ok ? '#i-check' : '#i-copy');
+    clearTimeout(back);
+    back = setTimeout(() => {
+      $('copy-pix-text').textContent = 'Copiar código Pix';
+      $('copy-pix-btn').querySelector('use').setAttribute('href', '#i-copy');
+    }, 4000);
   });
 }
 
@@ -772,6 +902,7 @@ async function init() {
   account = await requireAccount();
   if (!account) return;
   fillFromAccount(account);
+  setupForm();
   setupCep();
   setupShipping();
   loadSavedAddresses();
@@ -787,7 +918,6 @@ async function init() {
     .then(({ products }) => { catalogById = new Map(products.map((p) => [p.id, p])); renderCart(); })
     .catch(() => { /* sem catálogo: mantém o código do produto; o servidor valida o pedido */ });
   setupCopy();
-  $('pay-providers').addEventListener('change', () => { showPayError(''); updatePayButton(); });
   $('pay-form').addEventListener('submit', (e) => { e.preventDefault(); generatePix(); });
   $('checkout-form').addEventListener('submit', async (e) => {
     e.preventDefault();

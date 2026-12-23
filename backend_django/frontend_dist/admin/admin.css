@@ -345,7 +345,12 @@ textarea {
   user-select: none;
   color: var(--mist-2);
 }
+.check .cell-main,
+.check .cell-sub {
+  display: block;
+}
 .check input {
+  flex: none;
   width: 16px;
   height: 16px;
   accent-color: var(--ocean-2);
@@ -464,6 +469,7 @@ textarea {
   position: sticky;
   top: 0;
   height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   background: var(--ink-900);
@@ -539,6 +545,23 @@ textarea {
   padding-top: 14px;
   display: grid;
   gap: 8px;
+}
+.sidebar-foot .nav-item {
+  min-height: 44px;
+}
+#notify-btn span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#notify-btn[data-state='granted'] svg {
+  color: var(--ok);
+  opacity: 1;
+}
+#notify-btn[data-state='denied'] svg {
+  color: var(--warn);
+  opacity: 1;
 }
 .user-chip {
   display: flex;
@@ -1762,45 +1785,7 @@ dialog::backdrop {
   grid-template-columns: minmax(0, 7rem) minmax(0, 1fr);
 }
 
-/* Integrações PIX: resumo dos provedores e passo a passo */
-.pix-cards {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 16px;
-}
-.pix-card {
-  display: grid;
-  justify-items: start;
-  gap: 8px;
-  padding: 16px 18px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: var(--ink-850);
-  color: var(--mist);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.pix-card:hover {
-  border-color: var(--line-2);
-}
-.pix-card[aria-selected='true'] {
-  border-color: var(--gold);
-  box-shadow: inset 0 0 0 1px var(--gold);
-}
-.pix-card:focus-visible {
-  outline: 3px solid var(--sky);
-  outline-offset: 2px;
-}
-.pix-card__name {
-  font-size: 15px;
-  font-weight: 700;
-}
-.pix-card__meta {
-  color: var(--mist-3);
-  font-size: 12px;
-}
+/* Integrações PIX: passo a passo */
 .pix-steps {
   display: grid;
   gap: 2px;
@@ -1885,11 +1870,6 @@ dialog::backdrop {
 }
 .pix-tech .grid-2-even {
   padding: 16px;
-}
-@media (max-width: 640px) {
-  .pix-cards {
-    grid-template-columns: 1fr;
-  }
 }
 
 /* Importar peças */

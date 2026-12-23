@@ -35,6 +35,8 @@ class Product(models.Model):
     section = models.CharField(max_length=32, choices=ProductSection.choices)
     price_pix_cents = models.IntegerField()
     price_normal_cents = models.IntegerField(null=True, blank=True)
+    # Custo de aquisição, só para o lucro no painel. Nunca sai na API pública.
+    cost_cents = models.PositiveIntegerField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
     # Medidas da peça embalada, usadas na cotação de frete. Vazias = frete cotado à mão.
     weight_grams = models.PositiveIntegerField(null=True, blank=True)

@@ -8,6 +8,7 @@ from django.utils import timezone
 from apps.accounts.authentication import AdminSessionAuthentication
 from apps.accounts.permissions import IsAdminAuthenticated
 from apps.core.security import is_trusted_origin
+from apps.inventory.sales import fill_missing_costs
 from .models import Category, Product, ProductImage, Size, ProductVariant
 from .slugify import generate_unique_slug
 from django.db import IntegrityError
@@ -203,7 +204,7 @@ def _create_product_with_children(data, name, category_id, prices, now):
             external_key = slug
         try:
             with transaction.atomic():
-                p=Product.objects.create(external_key=external_key,name=name,slug=slug,category_id=category_id,description=data.get('description'),section=data.get('section') or 'COLECAO',price_pix_cents=prices['pricePixCents'],price_normal_cents=prices.get('priceNormalCents'),is_active=bool(data.get('isActive',True)),created_at=now,updated_at=now)
+                p=Product.objects.create(external_key=external_key,name=name,slug=slug,category_id=category_id,description=data.get('description'),section=data.get('section') or 'COLECAO',price_pix_cents=prices['pricePixCents'],price_normal_cents=prices.get('priceNormalCents'),cost_cents=prices.get('costCents'),is_active=bool(data.get('isActive',True)),created_at=now,updated_at=now)
             break
         except IntegrityError:
             p=None
@@ -261,6 +262,15 @@ def _clean_prices(data, require_pix=False):
                 out['priceNormalCents'] = _parse_cents(raw)
             except (TypeError, ValueError):
                 return None, _invalid("Preço normal inválido.")
+    if 'costCents' in data:
+        raw = data.get('costCents')
+        if raw is None or raw == '':
+            out['costCents'] = None
+        else:
+            try:
+                out['costCents'] = _parse_cents(raw)
+            except (TypeError, ValueError):
+                return None, _invalid("Custo inválido.")
     return out, None
 
 
@@ -309,6 +319,8 @@ def admin_product_detail(request, product_id):
         return Response({"success":True,"data":{"product":{
             "id":str(p.id),"externalKey":p.external_key,"name":p.name,"slug":p.slug,"categoryId":str(p.category_id),"description":p.description,"section":p.section,
             "pricePixCents":p.price_pix_cents,"priceNormalCents":p.price_normal_cents,"isActive":p.is_active,
+            # Custo só para quem edita produto.
+            **({"costCents":p.cost_cents} if _perm(request,'products:update') else {}),
             "weightGrams":p.weight_grams,"lengthCm":p.length_cm,"widthCm":p.width_cm,"heightCm":p.height_cm,
             "category":{"id":str(p.category.id),"name":p.category.name,"slug":p.category.slug} if p.category_id else None,
             "images":[{"id":str(i.id),"url":i.url,"localPath":i.local_path,"altText":i.alt_text,"position":i.position,"isPrimary":i.is_primary} for i in p.images.all().order_by('position','created_at')],
@@ -333,6 +345,8 @@ def admin_product_detail(request, product_id):
     if measures_error: return measures_error
     with transaction.atomic():
         _apply_product_patch(p, data, prices)
+        if prices.get('costCents') is not None:
+            fill_missing_costs(p.id, prices['costCents'])
         if measures:
             Product.objects.filter(id=p.id).update(**measures)
     return Response({"success":True,"data":{"id":str(p.id)}})
@@ -351,6 +365,7 @@ def _apply_product_patch(p, data, prices):
     if 'section' in data: p.section=data.get('section') or p.section
     if 'pricePixCents' in prices: p.price_pix_cents=prices['pricePixCents']
     if 'priceNormalCents' in prices: p.price_normal_cents=prices['priceNormalCents']
+    if 'costCents' in prices: p.cost_cents=prices['costCents']
     if 'isActive' in data: p.is_active=bool(data['isActive'])
     p.updated_at=timezone.now(); p.save()
     if 'images' in data:

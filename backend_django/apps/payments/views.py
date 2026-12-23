@@ -253,7 +253,7 @@ def _reserve(order, provider, idempotency_key, amount_cents, environment):
         external_id=None, idempotency_key=idempotency_key, generated_at=now,
         expires_at=now + timedelta(minutes=RESERVATION_MINUTES), paid_at=None,
         metadata={"reservationMinutes": RESERVATION_MINUTES, "environment": environment,
-                  "providerCreateState": "creating", "creatingAt": now.timestamp(), "createAttempts": 1},
+                  "providerCreateState": "creating", "creatingAt": now.timestamp()},
         created_at=now, updated_at=now,
     )
     Order.objects.filter(id=order.id).update(payment_method="PIX", payment_status="PENDING", updated_at=now)
@@ -267,8 +267,7 @@ def _claim_retry(payment_id):
         md = dict(p.metadata or {})
         if p.status != "PENDING" or (md.get("providerCreateState") == "creating" and not flow.claim_expired(md)):
             return None
-        md.update({"providerCreateState": "creating", "creatingAt": timezone.now().timestamp(),
-                   "createAttempts": int(md.get("createAttempts") or 1) + 1})
+        md.update({"providerCreateState": "creating", "creatingAt": timezone.now().timestamp()})
         p.metadata = md
         p.updated_at = timezone.now()
         p.save(update_fields=["metadata", "updated_at"])
@@ -324,13 +323,11 @@ def create_payment(request, order_id):
     if order.payment_method and order.payment_method != method:
         return _error("PAYMENT_METHOD_MISMATCH", "Este pedido foi criado para outra forma de pagamento. Refaça o pedido.", 409)
     if not ps.is_enabled(gw.slug):
-        return _error("PAYMENT_PROVIDER_DISABLED", f"O PIX pelo {gw.name} não está disponível agora. Escolha outra opção.", 409)
+        return _error("PAYMENT_PROVIDER_DISABLED", f"O PIX pelo {gw.name} não está disponível agora. Fale com a loja.", 409)
 
     payer = _payer(order, data)
     if payer.document and not document_type(payer.document):
         return _error("INVALID_DOCUMENT", "CPF ou CNPJ inválido. Confira os números.", 400)
-    if gw.requires_document and not payer.document:
-        return _error("DOCUMENT_REQUIRED", f"O {gw.name} exige o CPF ou CNPJ de quem vai pagar.", 400)
     if not payer.email:
         return _error("EMAIL_REQUIRED", "Informe um e-mail para gerar o PIX.", 400)
 
@@ -356,18 +353,8 @@ def create_payment(request, order_id):
             return Response({"success": True, "data": {"payment": _public_payment(active), "reused": True}}, status=200)
         payment = active  # tentativa interrompida: retoma a mesma cobrança
     elif active:
-        other = get_gateway(active.provider)
-        if data.get("switchProvider") is not True:
-            return _error("ACTIVE_PAYMENT", f"Já existe um PIX em aberto pelo {other.name if other else active.provider}. Confirme a troca para cancelá-lo.",
-                          409, activeProvider=active.provider)
-        state = flow.shut_at_provider(active)
-        if state == "paid":
-            return _error("ALREADY_PAID", "O PIX anterior já foi pago. Não é preciso pagar de novo.", 409, paymentId=str(active.id))
-        if state != "closed":
-            return _error("SWITCH_UNAVAILABLE", "Não foi possível cancelar o PIX anterior agora. Para evitar pagamento em dobro, "
-                                                "use o código já gerado ou tente a troca em instantes.", 409)
-        flow.close_locally(active.id, "CANCELED", "provider_switch", canceledBy="provider_switch")
-        flow.log_event(active, "troca de provedor", "cancelado", f"Cliente escolheu {gw.name}")
+        # Cobrança antiga de um provedor que a loja não usa mais: espera vencer para não haver pagamento em dobro.
+        return _error("ACTIVE_PAYMENT", "Já existe um PIX em aberto para este pedido. Aguarde o vencimento (até 30 minutos) para gerar outro.", 409)
 
     if payment is None:
         try:
@@ -419,7 +406,7 @@ def _charge_at_provider(gw, payment, order, payer):
             # Recusa definitiva: não há cobrança a pagar no provedor. Devolve o estoque.
             flow.close_locally(payment.id, "FAILED", "provider_rejected", providerCreateState="rejected",
                                providerCreateError=exc.code or f"http_{exc.http_status}")
-            return _error("PAYMENT_PROVIDER_REJECTED", f"O {gw.name} recusou a criação do PIX. Confira seus dados ou escolha outra opção.", 502)
+            return _error("PAYMENT_PROVIDER_REJECTED", f"O {gw.name} recusou a criação do PIX. Confira seus dados e tente de novo.", 502)
         # Timeout/5xx/429: não dá para saber se a cobrança existe. Mantém a reserva para retomar a mesma.
         _set_metadata(payment.id, providerCreateState="uncertain", providerCreateError=flow.error_text(exc))
         return _error("PAYMENT_PROVIDER_ERROR", f"O {gw.name} não respondeu. Tente de novo: a mesma cobrança será retomada.", 502,
@@ -490,7 +477,7 @@ def _find_local(gw, external_id, charge):
 
 
 def _handle_webhook(gw, external_id, event):
-    """Comum aos dois provedores: a notificação só diz *o que* consultar; o estado vem da API."""
+    """A notificação só diz *o que* consultar; o estado vem da API."""
     try:
         charge = gw.get(external_id)
         local = _find_local(gw, external_id, charge)
@@ -529,28 +516,6 @@ def mercadopago_webhook(request):
     event, _done = flow.open_webhook_event(gw.code, f"{body.get('id') or request_id}:{data_id}", str(body.get("action") or topic), data_id)
     # Mesmo repetida, a consulta é refeita: aplicar o mesmo estado duas vezes não tem efeito.
     return _handle_webhook(gw, data_id, event)
-
-
-@api_view(["POST"])
-@authentication_classes([])
-@permission_classes([AllowAny])
-def asaas_webhook(request):
-    secret = ps.get_effective_config(ps.ASAAS).webhook_secret
-    provided = request.headers.get("asaas-access-token") or ""
-    if not secret or not hmac.compare_digest(provided.encode(), secret.encode()):
-        return _error("INVALID_TOKEN", "Invalid webhook token.", 401)
-    body = request.data if isinstance(request.data, dict) else {}
-    event_type = str(body.get("event") or "")
-    data = body.get("payment") if isinstance(body.get("payment"), dict) else {}
-    external_id = str(data.get("id") or "")
-    if not event_type.startswith("PAYMENT_") or not external_id or not body.get("id"):
-        return Response({"success": True, "data": {"ignored": True}}, status=200)
-
-    gw = GATEWAYS["ASAAS"]
-    event, done = flow.open_webhook_event(gw.code, str(body["id"]), event_type, external_id)
-    if done:
-        return Response({"success": True, "data": {"duplicate": True}}, status=200)
-    return _handle_webhook(gw, external_id, event)
 
 
 @api_view(["POST"])

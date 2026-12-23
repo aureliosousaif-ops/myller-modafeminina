@@ -1,6 +1,7 @@
 """Relatórios de vendas do painel (somente leitura).
 
-Período por data do pedido, no fuso da loja. Vendas = pedidos com pagamento PAID.
+Período por data do pedido, no fuso da loja. Vendas = pedidos com pagamento PAID mais as baixas
+pagas da loja (ManualSale), estas pela data original da baixa.
 Agregação em Python para não depender das tabelas de fuso do MySQL.
 """
 import csv
@@ -8,7 +9,6 @@ import io
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta
 
-from django.db.models import Sum
 from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
@@ -17,14 +17,14 @@ from rest_framework.response import Response
 from apps.accounts.authentication import AdminSessionAuthentication
 from apps.accounts.permissions import IsAdminAuthenticated
 from apps.customers.models import Customer
+from apps.inventory.models import ManualSale
 from apps.orders.models import CouponRedemption, Order, OrderItem
 
 from .views import _check
 
 MAX_DAYS = 366
 TOP_LIMIT = 10
-WHATSAPP_SALE_REASON = "Venda pelo WhatsApp"
-CHANNEL_LABELS = {"WEB": "Site", "WHATSAPP": "WhatsApp"}
+CHANNEL_LABELS = {"WEB": "Site", "WHATSAPP": "WhatsApp", "STORE": "Baixa no painel"}
 STATUS_LABELS = {
     "DRAFT": "Rascunho", "AWAITING_SHIPPING": "Aguardando frete", "PENDING": "Aguardando pagamento",
     "CONFIRMED": "Confirmado", "PAID": "Pago", "PICKING": "Em separação", "SHIPPED": "Enviado",
@@ -71,14 +71,24 @@ def _orders(start, end):
     return Order.objects.filter(created_at__gte=lo, created_at__lt=hi)
 
 
-def _totals(orders):
+def _manual_sales(start, end):
+    lo, hi = _bounds(start, end)
+    return list(ManualSale.objects.filter(sold_at__gte=lo, sold_at__lt=hi)
+                .select_related("movement__variant__product__category", "movement__variant__size")
+                .order_by("sold_at", "id"))
+
+
+def _totals(orders, sales):
     paid = [o for o in orders if o.payment_status == "PAID"]
     revenue = sum(int(o.total_cents or 0) for o in paid)
+    manual = sum(s.revenue_cents for s in sales)
     created = len(orders)
     return {
         "ordersCreated": created,
         "paidOrders": len(paid),
-        "revenueCents": revenue,
+        "revenueCents": revenue + manual,
+        "manualSalesCents": manual,
+        "manualSoldItems": sum(s.quantity for s in sales),
         "avgTicketCents": round(revenue / len(paid)) if paid else 0,
         "discountCents": sum(int(o.discount_cents or 0) for o in paid),
         "shippingCents": sum(int(o.shipping_cents or 0) for o in paid),
@@ -95,14 +105,15 @@ def _change(current, previous):
 
 def build_report(start, end):
     fields = ("id", "code", "status", "payment_status", "channel", "total_cents", "discount_cents",
-              "shipping_cents", "created_at")
+              "shipping_cents", "subtotal_cents", "created_at")
     orders = list(_orders(start, end).only(*fields))
-    totals = _totals(orders)
+    sales = _manual_sales(start, end)
+    totals = _totals(orders, sales)
 
     days = (end - start).days + 1
     prev_end = start - timedelta(days=1)
     prev_start = prev_end - timedelta(days=days - 1)
-    prev = _totals(list(_orders(prev_start, prev_end).only(*fields)))
+    prev = _totals(list(_orders(prev_start, prev_end).only(*fields)), _manual_sales(prev_start, prev_end))
     comparison = {k: _change(totals[k], prev[k]) for k in ("revenueCents", "paidOrders", "avgTicketCents", "ordersCreated")}
 
     tz = timezone.get_current_timezone()
@@ -122,12 +133,20 @@ def build_report(start, end):
             channels[o.channel]["paidOrders"] += 1
             channels[o.channel]["revenueCents"] += int(o.total_cents or 0)
 
+    for s in sales:
+        bucket = series.get(timezone.localtime(s.sold_at, tz).date())
+        if bucket is not None:
+            bucket["revenueCents"] += s.revenue_cents
+        channels["STORE"]["paidOrders"] += 1
+        channels["STORE"]["revenueCents"] += s.revenue_cents
+
     paid_ids = [o.id for o in orders if o.payment_status == "PAID"]
     products, categories, sizes = {}, defaultdict(lambda: {"quantity": 0, "revenueCents": 0}), defaultdict(int)
-    items_sold = 0
+    items_sold = cost = profit = without_cost = 0
+    discounts = {o.id: (int(o.discount_cents or 0), int(o.subtotal_cents or 0)) for o in orders}
     rows = (OrderItem.objects.filter(order_id__in=paid_ids)
             .values("product_id", "product_name_snapshot", "size_snapshot", "quantity", "line_total_cents",
-                    "product__category__name"))
+                    "product__category__name", "order_id", "product__cost_cents"))
     for r in rows.iterator():
         qty = int(r["quantity"] or 0)
         items_sold += qty
@@ -139,6 +158,30 @@ def build_report(start, end):
         cat["quantity"] += qty
         cat["revenueCents"] += int(r["line_total_cents"] or 0)
         sizes[(r["size_snapshot"] or "—").strip() or "—"] += qty
+        # Lucro da peça = valor pago (com a parte dela no desconto, sem frete) menos o custo cadastrado.
+        if r["product__cost_cents"] is None:
+            without_cost += qty
+        else:
+            line = int(r["line_total_cents"] or 0)
+            discount, subtotal = discounts[r["order_id"]]
+            share = round(discount * line / subtotal) if subtotal else 0
+            cost += r["product__cost_cents"] * qty
+            profit += line - share - r["product__cost_cents"] * qty
+    for s in sales:
+        variant = s.movement.variant
+        items_sold += s.quantity
+        p = products.setdefault(str(variant.product_id), {"name": variant.product.name, "quantity": 0, "revenueCents": 0})
+        p["quantity"] += s.quantity
+        p["revenueCents"] += s.revenue_cents
+        cat = categories[variant.product.category.name]
+        cat["quantity"] += s.quantity
+        cat["revenueCents"] += s.revenue_cents
+        sizes[variant.size.label.strip() or "—"] += s.quantity
+        if s.cost_cents is None:
+            without_cost += s.quantity
+        else:
+            cost += s.cost_cents
+            profit += s.revenue_cents - s.cost_cents
 
     coupons = defaultdict(lambda: {"uses": 0, "discountCents": 0})
     for r in CouponRedemption.objects.filter(order_id__in=paid_ids).values("code_snapshot", "discount_cents"):
@@ -146,14 +189,10 @@ def build_report(start, end):
         c["uses"] += 1
         c["discountCents"] += int(r["discount_cents"] or 0)
 
-    from apps.inventory.models import InventoryMovement
     lo, hi = _bounds(start, end)
-    whatsapp_qty = (InventoryMovement.objects
-                    .filter(type="OUT", reason=WHATSAPP_SALE_REASON, created_at__gte=lo, created_at__lt=hi)
-                    .aggregate(q=Sum("quantity"))["q"] or 0)
     new_customers = Customer.objects.filter(created_at__gte=lo, created_at__lt=hi).count()
 
-    totals["itemsSold"] = items_sold
+    totals.update(itemsSold=items_sold, costCents=cost, profitCents=profit, itemsWithoutCost=without_cost)
     return {
         "period": {"from": start.isoformat(), "to": end.isoformat(), "days": days,
                    "previousFrom": prev_start.isoformat(), "previousTo": prev_end.isoformat()},
@@ -168,7 +207,6 @@ def build_report(start, end):
         "byCategory": sorted(({"name": k, **v} for k, v in categories.items()), key=lambda c: -c["revenueCents"]),
         "bySize": sorted(({"size": k, "quantity": v} for k, v in sizes.items()), key=lambda s: -s["quantity"]),
         "coupons": sorted(({"code": k, **v} for k, v in coupons.items()), key=lambda c: -c["uses"]),
-        "whatsappSoldItems": int(whatsapp_qty),
         "newCustomers": new_customers,
     }
 
@@ -234,6 +272,13 @@ def sales_csv(request):
             _money(o.subtotal_cents), _money(o.discount_cents), _money(o.shipping_cents), _money(o.total_cents),
             codes.get(o.id, ""),
             STATUS_LABELS.get(o.status, o.status),
+        ]])
+    for s in _manual_sales(start, end):
+        variant = s.movement.variant
+        writer.writerow([_cell(c) for c in [
+            "Baixa", timezone.localtime(s.sold_at, tz).strftime("%d/%m/%Y %H:%M"), CHANNEL_LABELS["STORE"], "",
+            s.quantity, f"{variant.product.name} ({variant.size.label}) x{s.quantity}",
+            _money(s.revenue_cents), _money(0), _money(0), _money(s.revenue_cents), "", STATUS_LABELS["PAID"],
         ]])
     response = HttpResponse("\ufeff" + buf.getvalue(), content_type="text/csv; charset=utf-8")
     response["Content-Disposition"] = f'attachment; filename="vendas-myller-{start.isoformat()}-a-{end.isoformat()}.csv"'

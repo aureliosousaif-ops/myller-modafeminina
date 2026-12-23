@@ -1,4 +1,4 @@
-"""Regras do pagamento PIX, iguais para todos os provedores.
+"""Regras do pagamento PIX.
 
 Único lugar que muda o estado de um pagamento e do pedido. A informação sempre vem de uma
 consulta à API do provedor (``Charge``), nunca do navegador nem do corpo do webhook.
@@ -66,7 +66,7 @@ def close_webhook_event(event, payment, outcome):
 
 def describe(outcome: dict) -> str:
     for key, label in (("ignored", "ignorado"), ("idempotent", "sem mudança"), ("duplicatePayment", "pagamento em dobro"),
-                       ("refunded", "estorno"), ("lateApproval", "pago fora do prazo"), ("review", "revisão manual"), ("hold", "pago, aguardando liberação")):
+                       ("refunded", "estorno"), ("lateApproval", "pago fora do prazo"), ("review", "revisão manual")):
         if outcome.get(key):
             return label
     return outcome.get("status", "processado")
@@ -148,7 +148,7 @@ def _apply(order, p, charge, creating):
             _save(p, metadata=md)
         return {"review": True, "ignored": True}
 
-    # 2) A cobrança precisa ser deste pedido (Asaas: deste pagamento).
+    # 2) A cobrança precisa ser deste pedido e deste pagamento.
     expected = {str(p.order_id), str(p.id)}
     if charge.reference and charge.reference not in expected or (charge.payment_ref and charge.payment_ref != str(p.id)):
         if p.status != "PENDING":
@@ -175,13 +175,6 @@ def _apply(order, p, charge, creating):
         return {"review": True}
 
     if p.status == charge.status:
-        if paid and md.get("hold") and not charge.hold:
-            # O provedor liberou o dinheiro que estava bloqueado.
-            md.pop("hold")
-            _save(p, metadata=md)
-            if order.status == "PAYMENT_REVIEW" and not md.get("review") and not md.get("lateApproval"):
-                _order(p.order_id, status="PAID", admin_note=f"{gw.name}: valor do PIX liberado.")
-            return {"released": True}
         if (p.metadata or {}) != md:
             _save(p, metadata=md)
         return {"idempotent": True}
@@ -197,8 +190,6 @@ def _apply(order, p, charge, creating):
     if p.status != "PENDING":
         return {"ignored": True, "expired": p.status == "EXPIRED"}
 
-    if charge.payable:
-        md["closeState"] = "uncertain"  # vencida, mas o QR ainda aceita pagamento: encerrar na próxima rotina
     _close_unpaid(p, charge.status, md, charge.status.lower())
     return {}
 
@@ -228,16 +219,10 @@ def _approve(order, p, charge, md, gw):
         _order(p.order_id, payment_status="PAID", status="PAYMENT_REVIEW", admin_note=note)
         return {"review": True, "lateApproval": True}
 
-    if charge.hold:
-        md["hold"] = True
     _save(p, status="PAID", paid_at=approved_at, metadata=md)
-    if charge.hold:
-        why = "baixa manual em dinheiro no Asaas" if charge.raw_status == "RECEIVED_IN_CASH" else "valor ainda bloqueado pelo provedor"
-        _order(p.order_id, payment_status="PAID", status="PAYMENT_REVIEW", admin_note=f"PIX confirmado pelo {gw.name}, mas com {why}. Não enviar até liberar.")
-    else:
-        _order(p.order_id, payment_status="PAID", status="PAID")
+    _order(p.order_id, payment_status="PAID", status="PAID")
     consume_or_flag(p.order_id, p.id)
-    return {"hold": True} if charge.hold else {}
+    return {}
 
 
 def _refund(order, p, charge, md, gw):
@@ -288,10 +273,7 @@ def shut_at_provider(p) -> str:
         if not external_id:
             if md.get("providerCreateState") == "creating" and not claim_expired(md):
                 return "uncertain"
-            found = gw.find(p)
-            if found is None:
-                return "closed"  # sem QR Code entregue, não há o que pagar
-            external_id = found.external_id
+            return "closed"  # sem QR Code entregue, não há o que pagar
         charge = gw.get(external_id)
         if charge.payable:
             try:
@@ -334,7 +316,7 @@ def expire_payment_by_id(payment_id) -> bool:
     p = Payment.objects.filter(id=payment_id).first()
     if not p or p.status != "PENDING" or p.expires_at >= timezone.now():
         return False
-    state = shut_at_provider(p) if (p.external_id or p.provider == "ASAAS") else "closed"
+    state = shut_at_provider(p) if p.external_id else "closed"
     if state == "paid":
         return False
     extra = {"closeState": "uncertain"} if state == "uncertain" else {}

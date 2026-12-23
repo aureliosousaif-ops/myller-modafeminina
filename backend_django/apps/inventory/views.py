@@ -1,3 +1,4 @@
+import uuid
 from django.utils import timezone
 from apps.core.pagination import parse_page
 from django.db import transaction
@@ -9,6 +10,7 @@ from apps.accounts.permissions import IsAdminAuthenticated
 from apps.core.security import is_trusted_origin
 from apps.catalog.models import ProductVariant
 from .models import Inventory, InventoryMovement
+from .sales import SalesSelectionError, audit, record_sale_for, regularize
 
 
 def _deny(request):
@@ -106,4 +108,32 @@ def admin_inventory_movements(request):
             return Response({"success":False,"error":{"code":"BELOW_RESERVED","message":"Movimento deixaria estoque abaixo do reservado."}}, status=409)
         inv.quantity_on_hand = new_on_hand; inv.updated_at=timezone.now(); inv.save()
         mv=InventoryMovement.objects.create(variant=variant, order=None, payment=None, type=mtype, quantity=qty, reason=reason, created_by_admin_user_id=getattr(request.user,'id',None), idempotency_key=idem_key, created_at=timezone.now())
-    return Response({"success":True,"data":{"movement":{"id":str(mv.id),"type":mv.type,"quantity":mv.quantity},"inventory":{"variantId":str(variant.id),"quantityOnHand":inv.quantity_on_hand,"quantityReserved":inv.quantity_reserved,"quantityAvailable":inv.quantity_on_hand-inv.quantity_reserved,"minStock":inv.min_stock}}}, status=201)
+        sale=record_sale_for(mv, request.user)
+    return Response({"success":True,"data":{"movement":{"id":str(mv.id),"type":mv.type,"quantity":mv.quantity},"sale":({"revenueCents":sale.revenue_cents} if sale else None),"inventory":{"variantId":str(variant.id),"quantityOnHand":inv.quantity_on_hand,"quantityReserved":inv.quantity_reserved,"quantityAvailable":inv.quantity_on_hand-inv.quantity_reserved,"minStock":inv.min_stock}}}, status=201)
+
+
+@api_view(["GET", "POST"])
+@authentication_classes([AdminSessionAuthentication])
+@permission_classes([IsAdminAuthenticated])
+def admin_sales_audit(request):
+    """GET audita (só leitura); POST lança no financeiro as baixas escolhidas."""
+    denied = _deny(request)
+    if denied: return denied
+    if not _perm(request, "finance:regularize"): return _forbidden("finance:regularize")
+    result = None
+    if request.method == "POST":
+        data = request.data if isinstance(request.data, dict) else {}
+        ids = data.get("movementIds")
+        try:
+            if not isinstance(ids, list) or not 0 < len(ids) <= 5000:
+                raise ValueError
+            ids = {str(uuid.UUID(str(i))) for i in ids}
+        except ValueError:
+            return Response({"success": False, "error": {"code": "INVALID_INPUT", "message": "Selecione ao menos uma baixa."}}, status=400)
+        try:
+            result = regularize(ids)
+        except SalesSelectionError as exc:
+            return Response({"success": False, "error": {"code": "INVALID_SELECTION", "message": str(exc)}}, status=409)
+    response = Response({"success": True, "data": {"result": result, "audit": audit()}})
+    response["Cache-Control"] = "no-store"
+    return response

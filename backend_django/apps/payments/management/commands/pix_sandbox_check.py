@@ -1,11 +1,9 @@
 """Homologação do PIX no Sandbox, com as credenciais já configuradas (painel ou variáveis).
 
-Cria uma cobrança de teste no provedor, confere QR Code e copia e cola, consulta e cancela.
+Cria uma cobrança de teste no Mercado Pago, confere QR Code e copia e cola, consulta e cancela.
 Não grava nada no banco e se recusa a rodar com o ambiente em Produção.
 
-    python manage.py pix_sandbox_check mercadopago
-    python manage.py pix_sandbox_check asaas
-    python manage.py pix_sandbox_check asaas --confirm   # simula o pagamento em vez de cancelar
+    python manage.py pix_sandbox_check
 """
 import uuid
 from datetime import timedelta
@@ -14,9 +12,8 @@ from types import SimpleNamespace
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
-from apps.payments import asaas
 from apps.payments.errors import ProviderApiError, ProviderConfigError
-from apps.payments.gateways import GATEWAYS, Payer
+from apps.payments.gateways import DEFAULT, Payer, get_gateway
 
 TEST_DOCUMENT = "52998224725"  # CPF fictício, só com dígitos verificadores válidos
 
@@ -24,14 +21,8 @@ TEST_DOCUMENT = "52998224725"  # CPF fictício, só com dígitos verificadores v
 class Command(BaseCommand):
     help = "Testa criação, QR Code, consulta e cancelamento de um PIX no Sandbox."
 
-    def add_arguments(self, parser):
-        parser.add_argument("provider", choices=[g.slug for g in GATEWAYS.values()])
-        parser.add_argument("--confirm", action="store_true", help="Só Asaas: simula o pagamento no Sandbox.")
-
     def handle(self, *args, **opts):
-        gateway = next(g for g in GATEWAYS.values() if g.slug == opts["provider"])
-        if opts["confirm"] and gateway.slug != "asaas":
-            raise CommandError("--confirm só existe no Asaas. No Mercado Pago, pague com uma conta de teste.")
+        gateway = get_gateway(DEFAULT)
         created = []
         try:
             if gateway.check_config() != "sandbox":
@@ -50,14 +41,9 @@ class Command(BaseCommand):
             if read.amount_cents != 1000 or read.reference != str(payment.id):
                 raise CommandError("A consulta devolveu valor ou referência diferentes.")
             self.ok("Consulta", read.raw_status)
-            if opts["confirm"]:
-                asaas.confirm_sandbox_payment(charge.external_id)
-                created.clear()
-                self.ok("Pagamento simulado", gateway.get(charge.external_id).raw_status)
-            else:
-                gateway.cancel(charge.external_id)
-                created.clear()
-                self.ok("Cancelamento", gateway.get(charge.external_id).raw_status)
+            gateway.cancel(charge.external_id)
+            created.clear()
+            self.ok("Cancelamento", gateway.get(charge.external_id).raw_status)
         except (ProviderConfigError, ProviderApiError) as exc:
             code = getattr(exc, "code", "") or ""
             raise CommandError(f"{exc} {code}".strip()) from None

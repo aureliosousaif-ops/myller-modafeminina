@@ -52,3 +52,30 @@ class InventoryMovement(models.Model):
         constraints = [
             models.CheckConstraint(condition=models.Q(type__in=[c[0] for c in InventoryMovementType.choices]), name="chk_inventory_movements_type"),
         ]
+
+
+class ManualSale(models.Model):
+    """Lançamento financeiro de uma baixa manual paga; no máximo um por movimentação."""
+    AUTO = "AUTO"
+    RETROACTIVE = "RETROACTIVE"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    movement = models.OneToOneField(InventoryMovement, db_column="movement_id", on_delete=models.PROTECT, related_name="sale")
+    quantity = models.PositiveIntegerField()
+    unit_price_cents = models.PositiveIntegerField()
+    revenue_cents = models.PositiveIntegerField()
+    # Vazio = custo de aquisição ainda não cadastrado; o lucro só é calculado quando existir.
+    unit_cost_cents = models.PositiveIntegerField(null=True, blank=True)
+    # Data original da baixa; created_at guarda quando o lançamento foi feito.
+    sold_at = models.DateTimeField()
+    origin = models.CharField(max_length=16, choices=[(AUTO, AUTO), (RETROACTIVE, RETROACTIVE)])
+    created_at = models.DateTimeField()
+
+    class Meta:
+        managed = True
+        db_table = "manual_sales"
+        indexes = [models.Index(fields=["sold_at"], name="manual_sales_sold_at_idx")]
+
+    @property
+    def cost_cents(self):
+        return None if self.unit_cost_cents is None else self.unit_cost_cents * self.quantity

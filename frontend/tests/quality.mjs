@@ -432,12 +432,12 @@ assert.equal(model.count(), 0, 'remoção deve limpar o estado da sacola');
   // Frete Melhor Envio + Correios: cotação no servidor, escolha obrigatória e etiqueta só com confirmação
   const co = await readFile('js/pages/checkout.js', 'utf8');
   assert.match(co, /\/api\/v1\/checkout\/shipping-quotes/, 'checkout cota o frete no servidor');
+  assert.match(co, /!isPickup\(\) && quoting/, 'checkout não fecha o pedido com a cotação em andamento');
   assert.match(co, /shippingQuoteId/, 'pedido envia a cotação escolhida');
   assert.doesNotMatch(co, /shippingCents\s*:/, 'checkout não envia valor de frete');
   const payHtml = await readFile('checkout/index.html', 'utf8');
-  assert.match(co, /switchProvider: switching/, 'troca de provedor de PIX só com confirmação');
-  assert.match(co, /PIX — \$\{esc\(p\.name\)\}/, 'checkout mostra a instituição de cada PIX');
-  assert.match(payHtml, /id="pay-providers"/, 'checkout tem a escolha do provedor de PIX');
+  assert.match(payHtml, /id="pay-form"/, 'checkout gera o Pix com o documento de quem paga');
+  assert.doesNotMatch(co + payHtml + (await readFile('admin/dashboard.js', 'utf8')), /asaas/i, 'só existe Pix pelo Mercado Pago');
   assert.doesNotMatch(co, /amountCents\s*:/, 'checkout não envia valor do pagamento');
   assert.doesNotMatch(co + payHtml, /ACCESS_TOKEN|access_token|aact_|APP_USR/, 'nenhuma credencial de pagamento no checkout');
   assert.doesNotMatch(co, /MELHORENVIO_|CORREIOS_/, 'nenhuma credencial no navegador');

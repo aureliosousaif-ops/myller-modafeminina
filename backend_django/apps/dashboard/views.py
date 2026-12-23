@@ -8,7 +8,7 @@ from apps.accounts.permissions import IsAdminAuthenticated
 from apps.catalog.models import Product
 from apps.customers.models import Customer
 from apps.orders.models import Order
-from apps.inventory.models import Inventory
+from apps.inventory.models import Inventory, ManualSale
 
 
 def _check(request, key):
@@ -46,6 +46,11 @@ def _orders_by_day(days):
             buckets[day]["orders"] += 1
             if payment_status == 'PAID' and total_cents:
                 buckets[day]["paidRevenueCents"] += int(total_cents)
+    # Baixas pagas da loja entram no dia em que a peça saiu.
+    for sold_at, revenue in ManualSale.objects.filter(sold_at__gte=start).values_list('sold_at', 'revenue_cents').iterator():
+        day = timezone.localtime(sold_at, tz).date()
+        if day in buckets:
+            buckets[day]["paidRevenueCents"] += int(revenue)
     return [{"date": d.isoformat(), **v} for d, v in sorted(buckets.items())]
 
 
@@ -64,6 +69,7 @@ def summary(request):
     if days not in (7, 30, 90):
         days = 30
     paid_revenue = Order.objects.filter(payment_status='PAID', total_cents__isnull=False).aggregate(s=Sum('total_cents'))['s'] or 0
+    manual = ManualSale.objects.aggregate(revenue=Sum('revenue_cents'), pieces=Sum('quantity'))
     series = _orders_by_day(days)
     data = {
         "totalProducts": Product.objects.count(),
@@ -74,7 +80,9 @@ def summary(request):
         "paidOrders": Order.objects.filter(payment_status='PAID').count(),
         "shippedOrders": Order.objects.filter(status='SHIPPED').count(),
         "canceledOrders": Order.objects.filter(status='CANCELED').count(),
-        "paidRevenueCents": int(paid_revenue),
+        "paidRevenueCents": int(paid_revenue) + int(manual["revenue"] or 0),
+        "manualSalesCents": int(manual["revenue"] or 0),
+        "manualSoldItems": int(manual["pieces"] or 0),
         "recentOrdersCount": Order.objects.filter(created_at__gte=seven_days_ago).count(),
         "totalCustomers": Customer.objects.count(),
         "lowStockCount": _low_stock_count(),

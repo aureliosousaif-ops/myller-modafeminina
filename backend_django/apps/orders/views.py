@@ -177,15 +177,15 @@ def admin_order_status(request, order_id):
             return Response({"success":False,"error":{"code":e.code,"message":e.message}}, status=409)
     if new_status == 'CANCELED':
         if o.payment_status == 'PAID':
-            return Response({"success":False,"error":{"code":"PAID_ORDER_CANCEL_BLOCKED","message":"Pedido pago não pode ser cancelado por aqui: o estorno precisa ser feito no provedor do pagamento (Mercado Pago ou Asaas)."}}, status=409)
+            return Response({"success":False,"error":{"code":"PAID_ORDER_CANCEL_BLOCKED","message":"Pedido pago não pode ser cancelado por aqui: o estorno precisa ser feito no Mercado Pago."}}, status=409)
         paid_payment = o.payments.filter(status='PAID').first()
         if paid_payment:
-            return Response({"success":False,"error":{"code":"PAID_ORDER_CANCEL_BLOCKED","message":"Pedido com pagamento confirmado: o estorno precisa ser feito no provedor do pagamento (Mercado Pago ou Asaas)."}}, status=409)
+            return Response({"success":False,"error":{"code":"PAID_ORDER_CANCEL_BLOCKED","message":"Pedido com pagamento confirmado: o estorno precisa ser feito no Mercado Pago."}}, status=409)
         # Release reservations safely (idempotent). Do not fake refunds.
         # Antes de cancelar, encerra o PIX no provedor para a cliente não pagar um pedido cancelado.
         from apps.payments import flow
         for p in o.payments.filter(status='PENDING').order_by('-created_at'):
-            state = flow.shut_at_provider(p) if (p.external_id or p.provider == 'ASAAS') else 'closed'
+            state = flow.shut_at_provider(p) if p.external_id else 'closed'
             if state == 'paid':
                 return Response({"success":False,"error":{"code":"PAID_ORDER_CANCEL_BLOCKED","message":"O PIX deste pedido acabou de ser pago. Atualize a página; o estorno precisa ser feito no provedor."}}, status=409)
             flow.close_locally(p.id, 'CANCELED', 'admin_cancel', **({"closeState":"uncertain"} if state == 'uncertain' else {}))

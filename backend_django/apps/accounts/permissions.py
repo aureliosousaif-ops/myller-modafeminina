@@ -15,6 +15,8 @@ ROLE_PERMISSIONS = {
     "products:toggle": ["ADMIN", "MANAGER"],
     "inventory:read": ["ADMIN", "MANAGER", "OPERATOR"],
     "inventory:write": ["ADMIN", "MANAGER"],
+    # Auditoria e lançamento retroativo das baixas no financeiro: só a proprietária.
+    "finance:regularize": ["ADMIN"],
     "orders:read": ["ADMIN", "MANAGER", "OPERATOR"],
     "orders:update": ["ADMIN", "MANAGER"],
     "deliveries:read": ["ADMIN", "MANAGER", "OPERATOR"],

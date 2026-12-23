@@ -1,4 +1,4 @@
-"""API da central de pagamentos: Mercado Pago e Asaas (somente ADMIN). Nunca devolve valores de credenciais."""
+"""API da central de pagamentos: Mercado Pago (somente ADMIN). Nunca devolve valores de credenciais."""
 import re
 
 from django.conf import settings
@@ -12,14 +12,12 @@ from apps.accounts.permissions import IsAdminAuthenticated, ROLE_PERMISSIONS
 from apps.core.security import is_trusted_origin
 
 from . import provider_settings as ps
-from .asaas import KEY_PREFIXES
 from .errors import ProviderConfigError
 from .gateways import get_gateway
 from .models import PaymentProviderSetting, PaymentSettingAudit
 
 PERM = "integrations:manage"
 _SAFE = re.compile(r"^[A-Za-z0-9_\-\.]+$")
-_PRINTABLE = re.compile(r"^[\x21-\x7e]+$")  # chave do Asaas usa $ e :; o token do webhook é livre
 ENV_LABELS = {"sandbox": "Sandbox", "production": "Produção"}
 MAX_LEN = {"access_token": 500, "public_key": 200, "webhook_secret": 300}
 
@@ -66,7 +64,7 @@ def _row_for_update(provider):
 
 def _status(provider):
     row = ps.get_setting_row(provider)
-    env = ps.env_config(provider)
+    env = ps.env_config()
     effective = ps.get_effective_config(provider)
     try:
         get_gateway(provider).check_config()
@@ -116,19 +114,11 @@ def _status(provider):
     }
 
 
-def _clean_secret(provider, field, value, environment):
-    label = ps.fields_for(provider)[field]
+def _clean_secret(field, value, environment):
+    label = ps.FIELD_LABELS[field]
     if not isinstance(value, str):
         raise ValueError(f"{label}: valor inválido.")
     value = value.strip()
-    if provider == ps.ASAAS:
-        if len(value) > MAX_LEN[field] or not _PRINTABLE.match(value):
-            raise ValueError(f"{label}: formato inválido. Cole o valor exatamente como aparece no Asaas.")
-        if field == "access_token" and not value.startswith(KEY_PREFIXES[environment]):
-            raise ValueError(f"{label}: não é uma chave de {ENV_LABELS[environment]} (deve começar com {KEY_PREFIXES[environment]}).")
-        if field == "webhook_secret" and (not 32 <= len(value) <= 255 or value.startswith("$aact_")):
-            raise ValueError(f"{label}: use de 32 a 255 caracteres, sem espaços, e nunca a própria API Key.")
-        return value
     if len(value) < 8 or len(value) > MAX_LEN[field] or not _SAFE.match(value):
         raise ValueError(f"{label}: formato inválido. Cole o valor exatamente como aparece no Mercado Pago.")
     if field in ("access_token", "public_key"):
@@ -138,12 +128,6 @@ def _clean_secret(provider, field, value, environment):
         if not value.startswith(allowed):
             raise ValueError(f"{label}: não é uma credencial de {ENV_LABELS[environment]} (deve começar com {' ou '.join(allowed)}).")
     return value
-
-
-def _run_test(provider, access_token, public_key, environment):
-    if provider == ps.ASAAS:
-        return ps.test_asaas_connection(access_token, environment)
-    return ps.test_connection(access_token, public_key, environment)
 
 
 @api_view(["GET", "PUT"])
@@ -157,7 +141,7 @@ def admin_provider_settings(request, provider):
         return _no_store(Response({"success": True, "data": _status(provider)}))
 
     body = request.data if isinstance(request.data, dict) else {}
-    labels = ps.fields_for(provider)
+    labels = ps.FIELD_LABELS
     enabled = body.get("enabled")
     if enabled is not None and not isinstance(enabled, bool):
         return _no_store(_err("INVALID_INPUT", "Valor inválido para ativar ou desativar.", 400))
@@ -174,9 +158,9 @@ def admin_provider_settings(request, provider):
     try:
         for api_key, field in keymap.items():
             v = body.get(api_key)
-            if field not in labels or v is None or (isinstance(v, str) and not v.strip()):
+            if v is None or (isinstance(v, str) and not v.strip()):
                 continue  # campo vazio = manter o que está guardado
-            updates[field] = _clean_secret(provider, field, v, target_env)
+            updates[field] = _clean_secret(field, v, target_env)
     except ValueError as e:
         return _no_store(_err("INVALID_INPUT", str(e), 400))
     if not updates and environment is None and enabled is None:
@@ -227,7 +211,7 @@ def admin_provider_settings_remove(request, field, provider):
         return denied
     mapping = {"access-token": "access_token", "public-key": "public_key", "webhook-secret": "webhook_secret"}
     f = mapping.get(field)
-    if not f or f not in ps.fields_for(provider):
+    if not f:
         return _err("NOT_FOUND", "Credencial não encontrada.", 404)
     actor = _actor(request)
     with transaction.atomic():
@@ -240,7 +224,7 @@ def admin_provider_settings_remove(request, field, provider):
             row.updated_by = actor
             row.updated_at = timezone.now()
             row.save()
-            _audit(provider, "REMOVE", f"Removido: {ps.fields_for(provider)[f]}", actor)
+            _audit(provider, "REMOVE", f"Removido: {ps.FIELD_LABELS[f]}", actor)
     return _no_store(Response({"success": True, "data": _status(provider)}))
 
 
@@ -263,10 +247,10 @@ def admin_provider_settings_test(request, provider):
             return _no_store(_err("ENCRYPTION_UNAVAILABLE", "Não foi possível ler as credenciais salvas (chave de criptografia ausente ou trocada).", 409))
         tested_fp = ps.fingerprint(vals["access_token"], vals["public_key"])
         tested_env = row.environment
-        result = _run_test(provider, vals["access_token"], vals["public_key"], tested_env)
+        result = ps.test_connection(vals["access_token"], vals["public_key"], tested_env)
     else:
-        env = ps.env_config(provider)
-        result = _run_test(provider, env.access_token, env.public_key, env.environment)
+        env = ps.env_config()
+        result = ps.test_connection(env.access_token, env.public_key, env.environment)
 
     if tested == "panel":
         with transaction.atomic():
