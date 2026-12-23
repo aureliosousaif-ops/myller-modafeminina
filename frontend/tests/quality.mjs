@@ -452,6 +452,18 @@ assert.equal(model.count(), 0, 'remoção deve limpar o estado da sacola');
   assert.match(dash, /type="password" autocomplete="new-password"/, 'credenciais de frete em campo de senha, sem valor preenchido');
 }
 
+// Vídeos (/galeria/): página à parte, sem link na loja e sem citar a rede de origem.
+{
+  const page = await readFile('galeria/index.html', 'utf8');
+  const script = await readFile('js/pages/gallery.js', 'utf8');
+  const home = await readFile('index.html', 'utf8');
+  assert.match(page, /name="robots" content="noindex"/, 'galeria só pelo endereço direto');
+  assert.doesNotMatch(home, /\/galeria/, 'a galeria não aparece na página inicial, no menu nem no rodapé');
+  assert.doesNotMatch(page.replace(/<!--[\s\S]*?-->/g, ''), /TikTok|Instagram|<iframe|embed\.js/i, 'nada das redes antes de o vídeo aparecer');
+  assert.doesNotMatch(script, /(?:fail|noticeHtml)\([^)]*(?:TikTok|Instagram)/, 'mensagens para a cliente não citam a rede');
+  assert.match(script, /e\.origin !== TIKTOK_ORIGIN/, 'só aceita mensagens do player oficial');
+}
+
 const audit = spawnSync(process.execPath, ['scripts/audit-source.mjs', 'index.html'], {
   encoding: 'utf8',
 });

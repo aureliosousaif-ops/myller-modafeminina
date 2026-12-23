@@ -40,6 +40,7 @@ const ICONS = {
   bell: '<path d="M6 9a6 6 0 0 1 12 0c0 6 2 7 2 8H4c0-1 2-2 2-8M10 21h4"/>',
   inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2M5.5 5h13L22 12v7a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-7z"/>',
   image: '<path d="M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6M15.5 9.5h.01"/>',
+  video: '<path d="M3 6h12v12H3zM15 10.5l6-3.5v10l-6-3.5"/>',
   upload: '<path d="M12 16V4M7 9l5-5 5 5M4 20h16"/>',
   arrowUp: '<path d="M12 19V5M5 12l7-7 7 7"/>',
   arrowDown: '<path d="M12 5v14M19 12l-7 7-7-7"/>',
@@ -584,6 +585,15 @@ const VIEWS = [
     group: 'Configurações',
     subtitle: 'Textos da loja: edite, confira na prévia e publique.',
     render: renderTexts,
+  },
+  {
+    id: 'gallery',
+    label: 'Galeria de vídeos',
+    icon: 'video',
+    perm: 'content:read',
+    group: 'Configurações',
+    subtitle: 'Vídeos do TikTok e do Instagram mostrados na página /galeria/.',
+    render: renderGallery,
   },
   {
     id: 'cms',
@@ -4612,6 +4622,152 @@ const MP_FIELDS = [
     'Assinatura secreta das notificações (painel do Mercado Pago › Webhooks).',
   ],
 ];
+// ---------------------------------------------------------------------------
+// Galeria de vídeos (/galeria/)
+// ---------------------------------------------------------------------------
+const GALLERY_API = '/api/v1/admin/cms/gallery';
+const VIDEO_PLATFORM = { TIKTOK: 'TikTok', INSTAGRAM: 'Instagram' };
+
+async function renderGallery(root, alive) {
+  const res = await api(GALLERY_API);
+  if (!alive()) return;
+  if (!res.ok) {
+    root.innerHTML = `<div class="panel">${errorState(res.error, 'gv-retry')}</div>`;
+    $('#gv-retry')?.addEventListener('click', () => renderGallery(root, alive));
+    return;
+  }
+  const { items, canWrite } = res.data;
+  const rerender = () => renderGallery(root, alive);
+  const move = (i, dir, name, off) =>
+    `<button class="btn btn-ghost btn-sm" type="button" data-gv-move="${i}" data-dir="${dir}" ${off ? 'disabled' : ''} aria-label="${dir < 0 ? 'Subir' : 'Descer'} ${esc(name)}">${icon(dir < 0 ? 'arrowUp' : 'arrowDown')}</button>`;
+  const row = (v, i) => {
+    const product = !v.product
+      ? 'Sem peça ligada'
+      : `Peça: ${v.product.name}${v.product.isActive ? '' : ' (fora da loja: o botão não aparece)'}`;
+    return `<li class="gv-row">
+      <span class="gv-row__pos">${i + 1}</span>
+      ${v.product?.imageUrl ? `<img class="gv-row__photo" src="${esc(v.product.imageUrl)}" alt="" loading="lazy" />` : `<span class="gv-row__photo">${icon('video')}</span>`}
+      <div class="grow"><div class="title">${esc(v.title)}</div><div class="cell-sub">${esc(product)}</div>
+        <div class="gv-row__tags"><span class="badge">${VIDEO_PLATFORM[v.platform]}</span><span class="badge ${v.isActive ? 'ok' : 'warn'}">${v.isActive ? 'Na galeria' : 'Oculto'}</span></div></div>
+      <div class="gv-row__actions">
+        ${v.isActive ? `<a class="btn btn-ghost btn-sm" href="/galeria/?video=${esc(v.id)}" target="_blank" rel="noopener">Assistir</a>` : ''}
+        ${canWrite ? `${move(i, -1, v.title, i === 0)}${move(i, 1, v.title, i === items.length - 1)}<button class="btn btn-ghost btn-sm" type="button" data-gv-edit="${esc(v.id)}">Editar</button>` : ''}
+      </div></li>`;
+  };
+  root.innerHTML = `
+    <div class="notice info">${icon('info')}<div><strong>Como funciona</strong>Cole o link do vídeo, escreva o nome do vestido e salve. As clientes rolam a tela e assistem um por um em <a href="/galeria/" target="_blank" rel="noopener">${esc(location.host)}/galeria/</a>. A página não aparece no menu da loja.${canWrite ? '' : ' Só a proprietária pode alterar a galeria.'}</div></div>
+    <section class="panel">
+      <div class="panel-head"><div><h2>Vídeos</h2><p>${items.length ? `${num(items.length)} na ordem em que aparecem na galeria.` : 'Nenhum vídeo cadastrado.'}</p></div>
+        ${canWrite ? `<button class="btn btn-primary" type="button" id="gv-new">${icon('plus')}Adicionar vídeo</button>` : ''}</div>
+      ${items.length ? `<ul class="list" id="gv-list">${items.map(row).join('')}</ul>` : stateBox('empty', 'A galeria está vazia', canWrite ? 'Cole o primeiro link em “Adicionar vídeo”.' : '')}
+    </section>`;
+  $('#gv-new')?.addEventListener('click', () => openGalleryForm(null, rerender));
+  $$('[data-gv-edit]', root).forEach((b) =>
+    b.addEventListener('click', () =>
+      openGalleryForm(
+        items.find((v) => v.id === b.dataset.gvEdit),
+        rerender,
+      ),
+    ),
+  );
+  $$('[data-gv-move]', root).forEach((b) =>
+    b.addEventListener('click', async () => {
+      const from = Number(b.dataset.gvMove);
+      const to = from + Number(b.dataset.dir);
+      const ids = items.map((v) => v.id);
+      ids.splice(to, 0, ...ids.splice(from, 1));
+      $$('[data-gv-move]', root).forEach((x) => (x.disabled = true));
+      const saved = await api(`${GALLERY_API}/order`, { method: 'POST', body: { ids } });
+      if (!saved.ok) toast(saved.error, 'err');
+      await rerender();
+      // O foco acompanha o vídeo, para dar para tocar várias vezes seguidas.
+      const same = $$(`[data-gv-move="${to}"]`, root);
+      (same.find((x) => x.dataset.dir === b.dataset.dir && !x.disabled) || same.find((x) => !x.disabled))?.focus();
+    }),
+  );
+}
+
+async function loadProductOptions() {
+  const products = [];
+  for (let page = 1; page <= 10; page += 1) {
+    const res = await api(`/api/v1/admin/products?page=${page}&pageSize=50`);
+    if (!res.ok) return null;
+    products.push(...(res.data.items || []));
+    if (page >= (res.data.pagination?.totalPages || 1)) break;
+  }
+  return products.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+}
+
+async function openGalleryForm(video, onSaved) {
+  const v = video || { isActive: true };
+  drawer.open({
+    title: video ? 'Editar vídeo' : 'Adicionar vídeo',
+    subtitle: video ? v.title : 'O vídeo novo entra em primeiro lugar.',
+    body: `<form id="gv-form" class="form-grid" novalidate>
+      <label class="field span-2"><span>Link do vídeo *</span><input class="input" name="url" type="url" required maxlength="2000" autocomplete="off" value="${esc(v.url || '')}" placeholder="Cole aqui o link do TikTok ou do Reel" /><span class="hint">No TikTok ou no Instagram: Compartilhar, depois Copiar link. A conta precisa ser pública.</span></label>
+      <label class="field span-2"><span>Peça da loja <span class="hint">(opcional)</span></span><select class="select" name="productId" disabled><option value="">Carregando as peças…</option></select><span class="hint">Mostra o preço e o botão “Ver vestido na loja”. A foto da peça aparece enquanto o vídeo abre.</span></label>
+      <label class="field span-2"><span>Nome do vestido *</span><input class="input" name="title" required maxlength="120" autocomplete="off" value="${esc(v.title || '')}" /></label>
+      <label class="field span-2"><span>Descrição <span class="hint">(opcional)</span></span><textarea class="textarea" name="description" rows="3" maxlength="400" placeholder="Ex.: Lastex com brilho, veste do 36 ao 42.">${esc(v.description || '')}</textarea></label>
+      <label class="check span-2"><input type="checkbox" name="isActive" ${v.isActive ? 'checked' : ''} /><span>Mostrar na galeria</span></label>
+    </form>`,
+    foot: `${video ? '<button class="btn btn-danger" type="button" id="gv-remove">Remover</button>' : ''}<button class="btn btn-ghost" type="button" data-close-drawer>Cancelar</button><button class="btn btn-primary" type="submit" form="gv-form" id="gv-save">${video ? 'Salvar alterações' : 'Adicionar vídeo'}</button>`,
+  });
+  const form = $('#gv-form');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!form.url.value.trim()) return fieldError(form.url, 'Cole o link do vídeo.');
+    if (!form.title.value.trim()) return fieldError(form.title, 'Informe o nome do vestido.');
+    const body = {
+      url: form.url.value.trim(),
+      title: form.title.value,
+      description: form.description.value,
+      isActive: form.isActive.checked,
+    };
+    // Lista de peças ainda carregando ou com erro: não mexe na peça já ligada.
+    if (!form.productId.disabled) body.productId = form.productId.value || null;
+    const btn = $('#gv-save');
+    setBusy(btn, true);
+    const res = await api(video ? `${GALLERY_API}/${encodeURIComponent(v.id)}` : GALLERY_API, {
+      method: video ? 'PATCH' : 'POST',
+      body,
+    });
+    setBusy(btn, false);
+    if (!res.ok) return toast(res.error, 'err');
+    drawer.close();
+    toast(video ? 'Vídeo atualizado.' : 'Vídeo adicionado à galeria.');
+    onSaved();
+  });
+  $('#gv-remove')?.addEventListener('click', async (e) => {
+    const yes = await confirmDialog({
+      title: 'Remover este vídeo?',
+      text: `“${v.title}” sai da galeria. A publicação no ${VIDEO_PLATFORM[v.platform]} não é apagada.`,
+      okLabel: 'Remover',
+      danger: true,
+    });
+    if (!yes) return;
+    setBusy(e.target, true);
+    const res = await api(`${GALLERY_API}/${encodeURIComponent(v.id)}`, { method: 'DELETE' });
+    setBusy(e.target, false);
+    if (!res.ok) return toast(res.error, 'err');
+    drawer.close();
+    toast('Vídeo removido da galeria.');
+    onSaved();
+  });
+  const products = await loadProductOptions();
+  if (!form.isConnected) return;
+  const select = form.productId;
+  if (!products) {
+    select.innerHTML = '<option value="">Não foi possível carregar as peças</option>';
+    return;
+  }
+  select.innerHTML = `<option value="">Nenhuma</option>${products.map((p) => `<option value="${esc(p.id)}" ${p.id === v.product?.id ? 'selected' : ''}>${esc(p.name)}${p.isActive ? '' : ' (fora da loja)'}</option>`).join('')}`;
+  select.disabled = false;
+  select.addEventListener('change', () => {
+    const p = products.find((x) => x.id === select.value);
+    if (p && !form.title.value.trim()) form.title.value = p.name;
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Cupons de desconto
 // ---------------------------------------------------------------------------

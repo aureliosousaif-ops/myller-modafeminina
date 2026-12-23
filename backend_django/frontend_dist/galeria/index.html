@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Vestidos em movimento | MYLLER</title>
+    <meta name="description" content="Vídeos dos vestidos da MYLLER: role e veja o caimento de cada peça." />
+    <!-- Página aberta só pelo endereço direto: não entra na busca do Google. -->
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#285C80" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Vestidos em movimento | MYLLER" />
+    <meta property="og:description" content="Veja o caimento de cada vestido antes de escolher o seu." />
+    <meta property="og:url" content="https://myller-modafeminina.cubehost.dev/galeria/" />
+    <meta property="og:image" content="https://myller-modafeminina.cubehost.dev/assets/brand/myller-mark-transparent.png" />
+    <!-- Mesmo tema (claro ou escuro) escolhido na loja, antes da primeira pintura. -->
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('myller_theme_v1');
+          var dark =
+            saved === 'dark' ||
+            (saved !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          if (dark) document.documentElement.dataset.theme = 'dark';
+        } catch (err) {}
+      })();
+    </script>
+    <link rel="icon" href="/assets/brand/myller-favicon-32.png" sizes="32x32" type="image/png" />
+    <link rel="icon" href="/assets/brand/myller-favicon-192.png" sizes="192x192" type="image/png" />
+    <link rel="preload" href="/assets/fonts/cormorant-garamond-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/assets/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/api/v1/public/gallery" as="fetch" crossorigin />
+    <link rel="stylesheet" href="/css/fonts.css?v=2751d41a7e" />
+    <link rel="stylesheet" href="/css/main.css?v=17e5ecb2e4" />
+    <link rel="stylesheet" href="/css/gallery.css?v=38b4a06063" />
+  </head>
+  <body class="gv-page">
+    <svg class="svg-sprite" width="0" height="0" aria-hidden="true" focusable="false">
+      <symbol id="i-left" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></symbol>
+      <symbol id="i-up" viewBox="0 0 24 24"><path d="M5 15l7-7 7 7" /></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="M5 9l7 7 7-7" /></symbol>
+      <symbol id="i-muted" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18V6L7.5 9.5zM16 10l4.5 4.5M20.5 10L16 14.5" /></symbol>
+      <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18V6L7.5 9.5zM15.5 9.5a3.6 3.6 0 0 1 0 5M18 7a7 7 0 0 1 0 10" /></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M8.5 5.6v12.8L19 12z" /></symbol>
+      <!-- Um raio do sol da logo, repetido em volta do botão de tocar. -->
+      <symbol id="i-sun" viewBox="192 9 200 200">
+        <path id="gv-ray" d="M274 18.5C273.3 19 272.5 19.3 272 20C270.8 21.4 270 23.2 269.6 25C269.1 27.3 269.1 29.7 269.4 32C269.8 34.1 270.7 36.1 271.7 38C273.5 41.6 276.5 44.5 278.5 48C279.3 49.6 280.2 51.2 280.6 53C281.2 55.9 281.3 59 280.8 62C280.6 63 279.9 64 279.8 65C279.6 66 279.7 67 279.7 68L282 68.3C282.3 68 282.7 67.8 283 67.5C284.2 66.4 285.4 65.3 286.4 64C287.1 63.1 287.8 62.1 288.3 61C288.8 59.7 289.2 58.4 289.4 57C289.8 54.4 290.1 51.6 289.6 49C289.1 46.5 287.9 44.2 286.5 42C285.6 40.5 284.2 39.4 283.2 38C281.1 35.1 279 32.2 277.4 29C277 28 276.5 27 276.3 26C275.8 23.7 275.9 21.3 275.7 19L274 18.5Z" />
+        <use href="#gv-ray" transform="rotate(36 292 109)" /><use href="#gv-ray" transform="rotate(72 292 109)" /><use href="#gv-ray" transform="rotate(108 292 109)" /><use href="#gv-ray" transform="rotate(144 292 109)" /><use href="#gv-ray" transform="rotate(180 292 109)" /><use href="#gv-ray" transform="rotate(216 292 109)" /><use href="#gv-ray" transform="rotate(252 292 109)" /><use href="#gv-ray" transform="rotate(288 292 109)" /><use href="#gv-ray" transform="rotate(324 292 109)" />
+      </symbol>
+    </svg>
+
+    <header class="gv-head">
+      <a class="gv-back" href="/"><svg class="ico" aria-hidden="true"><use href="#i-left" /></svg>Loja</a>
+      <a class="gv-brand" href="/" aria-label="MYLLER, ir para a loja"></a>
+      <div class="header__actions gv-head__end"></div>
+    </header>
+
+    <main class="gv-feed" id="gv-feed" aria-busy="true">
+      <h1 class="sr-only">Vídeos dos vestidos da MYLLER</h1>
+      <div class="gv-slide" data-state="loading">
+        <div class="gv-stage">
+          <div class="gv-screen">
+            <span class="gv-tap"><span class="gv-play"><svg class="gv-play__sun" aria-hidden="true"><use href="#i-sun" /></svg></span></span>
+          </div>
+        </div>
+        <div class="gv-info"><p role="status">Carregando os vídeos</p></div>
+      </div>
+      <noscript><p class="gv-end">Ative o JavaScript do navegador para ver os vídeos.</p></noscript>
+    </main>
+
+    <p class="sr-only" id="gv-now" role="status"></p>
+    <nav class="gv-nav" id="gv-nav" aria-label="Trocar de vídeo" hidden>
+      <button type="button" class="gv-round" id="gv-prev" aria-label="Vídeo anterior"><svg class="ico" aria-hidden="true"><use href="#i-up" /></svg></button>
+      <button type="button" class="gv-round" id="gv-next" aria-label="Próximo vídeo"><svg class="ico" aria-hidden="true"><use href="#i-down" /></svg></button>
+    </nav>
+
+    <script type="module" src="/js/modules/theme.js?v=51ee38b87b"></script>
+    <script type="module" src="/js/pages/gallery.js?v=ff0a03f8fb"></script>
+  </body>
+</html>

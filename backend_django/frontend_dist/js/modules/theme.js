@@ -95,7 +95,7 @@ function changeTheme(theme, toggle) {
 function createToggle() {
   const actions = document.querySelector('.header__actions');
   const cart = document.querySelector('#cartBtn');
-  if (!actions || !cart || document.querySelector('#themeToggle')) return;
+  if (!actions || document.querySelector('#themeToggle')) return;
   const wrapper = document.createElement('div');
   wrapper.className = 'toggleWrapper';
   wrapper.innerHTML = `

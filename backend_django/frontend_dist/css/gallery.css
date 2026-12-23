@@ -1,0 +1,495 @@
+/* Vídeos (/galeria/): um por tela, de rolar. Usa as cores e fontes da loja (tokens.css). */
+.gv-page {
+  --gv-head: 56px;
+  --gv-gold: #7d641f;
+  --gv-line: rgb(40 92 128 / 75%);
+
+  display: grid;
+  grid-template-rows: var(--gv-head) minmax(0, 1fr);
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background: radial-gradient(90% 60% at 80% 0, var(--surface-soft), transparent) no-repeat var(--surface);
+  color: var(--text);
+}
+:root[data-theme='dark'] .gv-page {
+  --gv-gold: var(--gold);
+  --gv-line: rgb(168 213 234 / 48%);
+
+  background: radial-gradient(90% 60% at 80% 0, #16303f, transparent) no-repeat var(--surface);
+}
+
+/* ---------- Topo ---------- */
+.gv-head {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  padding: 0 16px;
+}
+.gv-back {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 6px;
+  min-height: 44px;
+  color: var(--text-muted);
+  font-size: 0.88rem;
+  text-decoration: none;
+}
+.gv-back:hover {
+  color: var(--text);
+}
+.gv-back .ico {
+  width: 16px;
+  height: 16px;
+}
+.gv-brand {
+  width: 108px;
+  height: 44px;
+  background: var(--accent-text);
+  mask: url('../assets/brand/myller-wordmark-white.png') center/contain no-repeat;
+}
+.gv-head__end {
+  justify-self: end;
+}
+
+/* ---------- Rolagem: cada gesto para em um vídeo ---------- */
+.gv-feed {
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scroll-snap-type: y mandatory;
+  scrollbar-width: none;
+}
+.gv-feed::-webkit-scrollbar {
+  display: none;
+}
+.gv-slide {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  height: 100%;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+.gv-stage {
+  display: grid;
+  min-height: 0;
+  container-type: size;
+  place-items: center;
+}
+
+/* O maior 9:16 que cabe; sem foto da peça, pregas de tecido em azul petróleo. */
+.gv-screen {
+  position: relative;
+  width: min(100cqw, 100cqh * 9 / 16);
+  aspect-ratio: 9 / 16;
+  overflow: hidden;
+  border-radius: var(--r);
+  background:
+    repeating-linear-gradient(
+      97deg,
+      transparent 0 9%,
+      rgb(11 16 23 / 42%) 15%,
+      rgb(168 213 234 / 20%) 17%,
+      transparent 27%
+    ),
+    repeating-linear-gradient(
+      93deg,
+      transparent 0 14%,
+      rgb(11 16 23 / 30%) 21%,
+      rgb(168 213 234 / 12%) 23%,
+      transparent 37%
+    ),
+    linear-gradient(170deg, #31709c, #285c80 35%, #1b3547);
+}
+.gv-cover,
+.gv-media,
+.gv-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.gv-cover {
+  object-fit: cover;
+  object-position: center top;
+}
+.gv-media {
+  display: grid;
+  grid-template: 100% / 100%;
+  place-items: center;
+  transition: opacity 0.35s;
+}
+[data-state='loading'] .gv-media {
+  opacity: 0;
+}
+
+/* Cartão do Instagram: ocupa a tela toda e se ajusta sozinho (ver fitCard). */
+[data-kind='card'][data-state='playing'] .gv-screen {
+  width: 100cqw;
+  height: 100cqh;
+  aspect-ratio: auto;
+  border-radius: 0;
+  background: none;
+}
+[data-kind='card'][data-state='playing'] .gv-cover {
+  display: none;
+}
+.gv-insta {
+  flex: none;
+  width: 400px;
+}
+.gv-insta .instagram-media {
+  width: 100% !important;
+  min-width: 0 !important;
+  margin: 0 !important;
+}
+
+/* ---------- Toque: pausar, tocar e som ---------- */
+.gv-tap {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  width: 100%;
+  place-items: center;
+}
+/* No topo do vídeo ficam a autora e a marca da publicação, que continuam clicáveis. */
+[data-state='playing'] .gv-tap,
+[data-state='paused'] .gv-tap {
+  top: 64px;
+  height: calc(100% - 64px);
+  padding-bottom: 64px;
+}
+[data-state='loading'] .gv-tap,
+[data-state='idle'] .gv-tap {
+  pointer-events: none;
+}
+[data-state='failed'] .gv-tap,
+[data-kind='card'][data-state='playing'] .gv-tap {
+  display: none;
+}
+.gv-play {
+  display: grid;
+  width: 104px;
+  aspect-ratio: 1;
+  color: var(--gold);
+  place-items: center;
+  transition:
+    opacity 0.25s,
+    transform 0.5s var(--ease);
+}
+.gv-play > svg {
+  grid-area: 1 / 1;
+}
+.gv-play__sun {
+  width: 100%;
+  height: 100%;
+  fill: currentcolor;
+  filter: drop-shadow(0 1px 5px rgb(11 16 23 / 55%));
+}
+.gv-play__go {
+  width: 40%;
+  height: 40%;
+  padding: 9%;
+  border-radius: 50%;
+  background: rgb(11 16 23 / 62%);
+  fill: var(--on-dark);
+}
+[data-state='playing'] .gv-play {
+  opacity: 0;
+  transform: scale(1.25) rotate(36deg);
+}
+[data-state='loading'] .gv-play__sun {
+  animation: gv-turn 7s linear infinite;
+}
+[data-state='loading'] .gv-play__go,
+[data-state='idle'] .gv-play__go {
+  opacity: 0;
+}
+.gv-sound {
+  position: absolute;
+  bottom: 14px;
+  left: 14px;
+  display: none;
+  align-items: center;
+  gap: 8px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid rgb(220 232 239 / 30%);
+  border-radius: 999px;
+  background: rgb(11 16 23 / 62%);
+  color: var(--on-dark);
+  font-size: 0.86rem;
+}
+[data-kind='full'][data-state='playing'] .gv-sound,
+[data-kind='full'][data-state='paused'] .gv-sound {
+  display: inline-flex;
+}
+.gv-sound .ico {
+  width: 20px;
+  height: 20px;
+}
+[data-sound='on'] .gv-sound :is(span, .gv-sound__off),
+[data-sound='off'] .gv-sound__on {
+  display: none;
+}
+.gv-fallback {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  width: 100%;
+  height: 100%;
+  padding: 16px;
+  background: rgb(11 16 23 / 88%);
+  color: var(--on-dark);
+  font-size: 0.95rem;
+  text-align: center;
+}
+.gv-screen .gv-fallback .btn {
+  padding: 6px 16px;
+  white-space: normal;
+}
+.gv-fallback p {
+  max-width: 28ch;
+}
+
+/* ---------- Nome, preço e botão da loja ---------- */
+.gv-info {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 4px 16px;
+  min-height: 72px;
+  padding: 10px 16px max(16px, env(safe-area-inset-bottom));
+}
+.gv-info > :not(h2, .gv-price) {
+  grid-column: 1 / -1;
+}
+.gv-info:not(:has(.btn)) {
+  padding-right: 78px;
+}
+.gv-info h2 {
+  display: -webkit-box;
+  overflow: hidden;
+  font-family: var(--serif);
+  font-size: 1.4rem;
+  font-weight: 600;
+  line-height: 1.1;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+.gv-price {
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+.gv-text {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 0.88rem;
+  line-height: 1.4;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.gv-page .btn {
+  min-height: 48px;
+  padding: 0 20px;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.gv-info .btn {
+  min-height: 46px;
+  margin: 4px 62px 0 0;
+}
+@media (max-height: 700px) {
+  .gv-text {
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+  }
+}
+.gv-shop {
+  background: var(--gold);
+  color: #0b1017;
+}
+.gv-shop:hover {
+  background: #e4cb78;
+}
+.gv-quiet {
+  border-color: currentcolor;
+  color: inherit;
+}
+
+/* ---------- Setas ---------- */
+.gv-nav {
+  position: fixed;
+  z-index: 2;
+  right: 16px;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  display: grid;
+  gap: 10px;
+}
+.gv-nav[hidden] {
+  display: none;
+}
+.gv-round {
+  display: grid;
+  width: 46px;
+  height: 46px;
+  border: 1px solid var(--gv-line);
+  border-radius: 50%;
+  color: var(--text);
+  place-items: center;
+  transition:
+    background-color 0.2s,
+    border-color 0.2s;
+}
+.gv-round:hover {
+  border-color: var(--gv-gold);
+}
+.gv-round:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+.gv-round .ico {
+  width: 20px;
+  height: 20px;
+}
+/* No celular a cliente volta deslizando; a seta de baixo mostra que há mais vídeos. */
+#gv-prev,
+#gv-next:disabled {
+  display: none;
+}
+
+/* ---------- Fim, galeria vazia ou erro ---------- */
+.gv-end {
+  grid-template-rows: none;
+  align-content: center;
+  justify-items: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+}
+.gv-end h2 {
+  font-family: var(--serif);
+  font-size: clamp(1.9rem, 5vw, 2.8rem);
+  font-weight: 500;
+  line-height: 1.1;
+  text-wrap: balance;
+}
+.gv-end p {
+  color: var(--text-muted);
+}
+.gv-end__sun {
+  width: 88px;
+  height: 88px;
+  fill: var(--gv-gold);
+}
+.gv-end__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+.gv-page :focus-visible {
+  outline: 3px solid var(--gv-gold);
+  outline-offset: 2px;
+}
+.gv-screen :focus-visible {
+  outline-color: var(--gold);
+  outline-offset: -4px;
+}
+
+/* Tablet em pé: a mesma tela, com folga em volta do vídeo. */
+@media (min-width: 600px) {
+  .gv-page {
+    --gv-head: 68px;
+  }
+  .gv-head {
+    padding: 0 clamp(20px, 3vw, 48px);
+  }
+  .gv-info {
+    justify-self: center;
+    width: min(100%, 560px);
+  }
+}
+/* Computador ou celular deitado: vídeo de um lado, informações do outro. */
+@media (min-width: 860px), (orientation: landscape) and (max-height: 520px) {
+  .gv-slide:not(.gv-end) {
+    grid-template: minmax(0, 1fr) / minmax(0, 1.15fr) minmax(0, 1fr);
+    padding-bottom: clamp(8px, 3vh, 28px);
+  }
+  .gv-screen {
+    border-radius: var(--r-lg);
+  }
+  .gv-stage {
+    justify-items: end;
+  }
+  [data-kind='card'][data-state='playing'] .gv-media {
+    justify-items: end;
+  }
+  .gv-insta {
+    transform-origin: right center;
+  }
+  .gv-info {
+    align-content: center;
+    align-self: center;
+    justify-self: start;
+    gap: 14px;
+    width: auto;
+    max-width: 560px;
+    padding: 0 108px 6vh clamp(24px, 4vw, 64px);
+  }
+  .gv-info > * {
+    grid-column: 1 / -1;
+  }
+  .gv-info h2 {
+    font-size: clamp(1.7rem, 3.6vw, 3.2rem);
+    font-weight: 500;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+  }
+  .gv-price {
+    font-size: 1.05rem;
+  }
+  .gv-text {
+    font-size: 1rem;
+    line-height: 1.6;
+    -webkit-line-clamp: 10;
+    line-clamp: 10;
+  }
+  .gv-info .btn {
+    justify-self: start;
+    margin: 10px 0 0;
+  }
+  .gv-nav {
+    top: 50%;
+    right: clamp(16px, 3vw, 48px);
+    bottom: auto;
+    transform: translateY(-50%);
+  }
+  #gv-prev,
+  #gv-next:disabled {
+    display: grid;
+  }
+}
+
+@keyframes gv-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gv-page *,
+  .gv-page *::before,
+  .gv-page *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -32,6 +32,7 @@ ALLOWED_DIRS = {
     "checkout",
     "conta",
     "css",
+    "galeria",
     "js",
 }
 # Explicit deny names/patterns (defense in depth)

@@ -120,3 +120,36 @@ class ContentRevision(models.Model):
         indexes = [
             models.Index(fields=["block", "-created_at"], name="cms_rev_block_created_idx"),
         ]
+
+
+class GalleryVideo(models.Model):
+    """Vídeo da página /galeria/: só o link da publicação; o vídeo fica no TikTok ou no Instagram."""
+
+    TIKTOK = "TIKTOK"
+    INSTAGRAM = "INSTAGRAM"
+    PLATFORMS = [(TIKTOK, "TikTok"), (INSTAGRAM, "Instagram")]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    platform = models.CharField(max_length=16, choices=PLATFORMS)
+    external_id = models.CharField(max_length=64)  # número do vídeo no TikTok, código da publicação no Instagram
+    url = models.CharField(max_length=255)  # endereço oficial, já sem parâmetros de rastreio
+    title = models.CharField(max_length=120)
+    description = models.CharField(max_length=400, blank=True, default="")
+    product = models.ForeignKey(
+        "catalog.Product", db_column="product_id", null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="+",
+    )
+    position = models.IntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField()
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        managed = True
+        db_table = "cms_gallery_videos"
+        constraints = [
+            models.UniqueConstraint(fields=["platform", "external_id"], name="uniq_gallery_video_post"),
+        ]
+        indexes = [
+            models.Index(fields=["is_active", "position"], name="gallery_active_pos_idx"),
+        ]

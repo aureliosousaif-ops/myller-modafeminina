@@ -2309,3 +2309,48 @@ dialog::backdrop {
 #sf-ship-tabs {
   margin-bottom: 12px;
 }
+
+/* Galeria de vídeos */
+.gv-row__pos {
+  min-width: 1.5em;
+  color: var(--mist-3);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.gv-row__photo {
+  display: grid;
+  flex: none;
+  width: 45px;
+  height: 80px;
+  border-radius: 8px;
+  background: var(--line);
+  color: var(--mist-3);
+  object-fit: cover;
+  object-position: center top;
+  place-items: center;
+}
+.gv-row__photo svg {
+  width: 20px;
+  height: 20px;
+}
+.gv-row__tags,
+.gv-row__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.gv-row__tags {
+  margin-top: 6px;
+}
+.gv-row__actions {
+  justify-content: flex-end;
+}
+@media (max-width: 760px) {
+  .list li.gv-row {
+    flex-wrap: wrap;
+    padding-inline: 14px;
+  }
+  .gv-row__actions {
+    flex-basis: 100%;
+  }
+}

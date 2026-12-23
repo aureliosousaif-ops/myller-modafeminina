@@ -1,6 +1,7 @@
 from django.urls import path
 from . import views
 from . import content_views as cv
+from . import gallery_views as gv
 
 urlpatterns = [
     path("cms/settings", views.admin_cms_settings),
@@ -14,4 +15,7 @@ urlpatterns = [
     path("cms/content/<str:key>/discard", cv.admin_content_discard),
     path("cms/content/<str:key>/restore", cv.admin_content_restore),
     path("cms/content/<str:key>/history", cv.admin_content_history),
+    path("cms/gallery", gv.admin_gallery),
+    path("cms/gallery/order", gv.admin_gallery_order),
+    path("cms/gallery/<str:video_id>", gv.admin_gallery_detail),
 ]
