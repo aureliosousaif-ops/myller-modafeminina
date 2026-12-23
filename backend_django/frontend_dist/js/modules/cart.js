@@ -1,4 +1,4 @@
-import { isOneSize } from './catalog.js?v=744eff0948';
+import { isOneSize } from './catalog.js?v=8cf8d0588b';
 
 export function createCart({ products, storage, storageKey }) {
   const productById = (id) => products.find((product) => product.id === id);

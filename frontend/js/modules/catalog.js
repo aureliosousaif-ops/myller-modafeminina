@@ -24,7 +24,14 @@ const ONE_SIZE = new Set(['u', 'unico', 'tamanho unico']);
 export const isOneSize = (label) => ONE_SIZE.has(normalizeText(label));
 
 /** Nome do tamanho para a cliente. O valor original continua indo para a sacola e o pedido. */
-export const sizeLabel = (label) => (isOneSize(label) ? 'Único' : label);
+export const sizeLabel = (label) => (isOneSize(label) ? 'Tamanho único' : label);
+
+/** Numeração que as peças de tamanho único vestem. */
+export const ONE_SIZE_FIT = 'Veste do 36 ao 42';
+
+/** Texto completo: "Tamanho M" ou "Tamanho único (veste do 36 ao 42)". */
+export const sizeText = (label) =>
+  isOneSize(label) ? `Tamanho único (${ONE_SIZE_FIT.toLowerCase()})` : `Tamanho ${label}`;
 
 /** Peças esgotadas vão para o fim, mantendo a ordem entre as demais. */
 const soldOutLast = (list) => list.sort((a, b) => Number(!!a.soldOut) - Number(!!b.soldOut));

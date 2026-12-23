@@ -10,6 +10,7 @@ from apps.accounts.permissions import IsAdminAuthenticated
 from apps.core.security import is_trusted_origin
 from apps.inventory.sales import fill_missing_costs
 from .models import Category, Product, ProductImage, Size, ProductVariant
+from .sizes import canonical_size
 from .slugify import generate_unique_slug
 from django.db import IntegrityError
 
@@ -215,7 +216,7 @@ def _create_product_with_children(data, name, category_id, prices, now):
         if isinstance(img,dict) and img.get('url'):
             ProductImage.objects.create(product=p,url=img['url'],local_path=img.get('localPath'),srcset=img.get('srcset'),alt_text=img.get('altText'),position=_safe_int(img.get('position'),idx),is_primary=bool(img.get('isPrimary', idx==0)),created_at=now,updated_at=now)
     for v in (data.get('variants') or []):
-        label=(v.get('sizeLabel') or '').strip()
+        label=canonical_size(v.get('sizeLabel'))
         if not label: continue
         size,_=Size.objects.get_or_create(label=label, defaults={'sort_order':0,'created_at':now,'updated_at':now})
         ProductVariant.objects.get_or_create(product=p,size=size, defaults={'is_active':bool(v.get('isActive',True)),'created_at':now,'updated_at':now})
@@ -378,12 +379,14 @@ def _apply_product_patch(p, data, prices):
         # replace variants (simple approach)
         now=timezone.now()
         keep_ids=[]
+        wanted={}  # Grafias do mesmo tamanho contam uma vez; vale "ativo" se alguma estiver ativa.
         for v in (data.get('variants') or []):
-            label=(v.get('sizeLabel') or '').strip()
-            if not label: continue
+            label=canonical_size(v.get('sizeLabel'))
+            if label: wanted[label]=wanted.get(label,False) or bool(v.get('isActive',True))
+        for label, active in wanted.items():
             size,_=Size.objects.get_or_create(label=label, defaults={'sort_order':0,'created_at':now,'updated_at':now})
-            obj, _ = ProductVariant.objects.get_or_create(product=p,size=size, defaults={'is_active':bool(v.get('isActive',True)),'created_at':now,'updated_at':now})
-            obj.is_active=bool(v.get('isActive',True)); obj.updated_at=now; obj.save(update_fields=['is_active','updated_at'])
+            obj, _ = ProductVariant.objects.get_or_create(product=p,size=size, defaults={'is_active':active,'created_at':now,'updated_at':now})
+            obj.is_active=active; obj.updated_at=now; obj.save(update_fields=['is_active','updated_at'])
             keep_ids.append(obj.id)
         # Variantes fora da lista são DESATIVADAS, nunca apagadas: apagar removeria o
         # estoque (CASCADE) e falharia/perderia vínculo com movimentações e pedidos.
@@ -601,7 +604,7 @@ def admin_sizes(request):
         return Response({"success":True,"data":{"items":items}})
     if not _perm(request,'categories:write'): return _forbidden('categories:write')
     data=request.data if isinstance(request.data,dict) else {}
-    label=(data.get('label') or '').strip()
+    label=canonical_size(data.get('label'))
     if not label: return Response({"success":False,"error":{"code":"INVALID_INPUT","message":"label é obrigatório."}}, status=400)
     now=timezone.now(); s,_=Size.objects.get_or_create(label=label, defaults={'sort_order':int(data.get('sortOrder') or 0),'created_at':now,'updated_at':now})
     return Response({"success":True,"data":{"id":str(s.id),"label":s.label,"sortOrder":s.sort_order}}, status=201)

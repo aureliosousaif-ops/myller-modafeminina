@@ -79,3 +79,15 @@ class ManualSale(models.Model):
     @property
     def cost_cents(self):
         return None if self.unit_cost_cents is None else self.unit_cost_cents * self.quantity
+
+
+class WriteOffDismissal(models.Model):
+    """Baixa que não foi venda (ex.: peça cadastrada em dobro): fica fora do financeiro."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    movement = models.OneToOneField(InventoryMovement, db_column="movement_id", on_delete=models.PROTECT, related_name="dismissal")
+    dismissed_by = models.ForeignKey(AdminUser, db_column="dismissed_by_admin_user_id", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    created_at = models.DateTimeField()
+
+    class Meta:
+        managed = True
+        db_table = "write_off_dismissals"

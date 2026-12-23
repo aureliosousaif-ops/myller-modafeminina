@@ -13,6 +13,8 @@ import zipfile
 from decimal import Decimal, InvalidOperation
 from xml.etree import ElementTree
 
+from .sizes import ONE_SIZE, canonical_size
+
 MAX_BYTES = 5 * 1024 * 1024
 MAX_PDF_BYTES = 25 * 1024 * 1024  # catálogo com fotos é pesado
 MAX_PDF_PAGES = 200
@@ -35,7 +37,7 @@ COLUMNS = {
     "largura": "width", "largura cm": "width",
     "altura": "height", "altura cm": "height",
 }
-SIZE_ORDER = ["PP", "P", "M", "G", "GG", "XG", "XGG", "EG", "EGG", "Único"]
+SIZE_ORDER = ["PP", "P", "M", "G", "GG", "XG", "XGG", "EG", "EGG", ONE_SIZE]
 
 
 class ImportFileError(ValueError):
@@ -299,10 +301,9 @@ def _int(value, low, high):
 
 
 def normalize_size(label: str) -> str:
-    label = re.sub(r"\s+", " ", str(label or "").strip())
-    plain = _plain(label).replace(" ", "")
-    if plain in ("unico", "u", "tamanhounico"):
-        return "Único"
+    label = canonical_size(label)
+    if label == ONE_SIZE:
+        return label
     return label.upper() if len(label) <= 4 else label
 
 
@@ -323,7 +324,7 @@ def parse_sizes(sizes, stock):
                     raise ValueError
                 out[token] = out.get(token, 0) + qty
     if not out:
-        out["Único"] = default
+        out[ONE_SIZE] = default
     order = {s: i for i, s in enumerate(SIZE_ORDER)}
     return sorted(out.items(), key=lambda kv: (order.get(kv[0], 99), kv[0]))
 

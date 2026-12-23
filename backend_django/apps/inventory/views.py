@@ -10,7 +10,7 @@ from apps.accounts.permissions import IsAdminAuthenticated
 from apps.core.security import is_trusted_origin
 from apps.catalog.models import ProductVariant
 from .models import Inventory, InventoryMovement
-from .sales import SalesSelectionError, audit, record_sale_for, regularize
+from .sales import SalesSelectionError, audit, dismiss, record_sale_for, regularize, restore
 
 
 def _deny(request):
@@ -116,14 +116,16 @@ def admin_inventory_movements(request):
 @authentication_classes([AdminSessionAuthentication])
 @permission_classes([IsAdminAuthenticated])
 def admin_sales_audit(request):
-    """GET audita (só leitura); POST lança no financeiro as baixas escolhidas."""
+    """GET audita (só leitura); POST lança as baixas escolhidas ou marca/desmarca "não é venda"."""
     denied = _deny(request)
     if denied: return denied
     if not _perm(request, "finance:regularize"): return _forbidden("finance:regularize")
     result = None
     if request.method == "POST":
         data = request.data if isinstance(request.data, dict) else {}
-        ids = data.get("movementIds")
+        ids, action = data.get("movementIds"), data.get("action", "record")
+        if action not in ("record", "dismiss", "restore"):
+            return Response({"success": False, "error": {"code": "INVALID_INPUT", "message": "Ação inválida."}}, status=400)
         try:
             if not isinstance(ids, list) or not 0 < len(ids) <= 5000:
                 raise ValueError
@@ -131,7 +133,12 @@ def admin_sales_audit(request):
         except ValueError:
             return Response({"success": False, "error": {"code": "INVALID_INPUT", "message": "Selecione ao menos uma baixa."}}, status=400)
         try:
-            result = regularize(ids)
+            if action == "dismiss":
+                dismiss(ids, request.user)
+            elif action == "restore":
+                restore(ids)
+            else:
+                result = regularize(ids)
         except SalesSelectionError as exc:
             return Response({"success": False, "error": {"code": "INVALID_SELECTION", "message": str(exc)}}, status=409)
     response = Response({"success": True, "data": {"result": result, "audit": audit()}})

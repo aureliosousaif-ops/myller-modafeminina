@@ -1,4 +1,5 @@
 import { fetchCatalog } from '../modules/catalog-api.js';
+import { sizeText } from '../modules/catalog.js';
 
 const CART_KEY = 'myller_cart_v1';
 let currentOrder = null;
@@ -142,7 +143,7 @@ function renderCart() {
     const price = p ? money(Math.round(p.pricePix * 100) * i.qty) : '';
     return `
     <div class="cart-line">${thumb}
-      <div><strong>${esc(p?.name || i.id)}</strong><small>Tamanho ${esc(i.size)}, ${i.qty} ${i.qty === 1 ? 'peça' : 'peças'}</small></div>
+      <div><strong>${esc(p?.name || i.id)}</strong><small>${esc(sizeText(i.size))}, ${i.qty} ${i.qty === 1 ? 'peça' : 'peças'}</small></div>
       <div class="cart-line__price">${price}</div>
     </div>`;
   }).join('');

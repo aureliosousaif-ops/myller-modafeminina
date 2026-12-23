@@ -1,5 +1,5 @@
 /* Meus favoritos: cruza a lista da conta com o catálogo atual da loja. */
-import { fetchCatalog } from '../modules/catalog-api.js?v=bf6b707267';
+import { fetchCatalog } from '../modules/catalog-api.js?v=7f89536cdc';
 import { createFavorites, loginUrl } from '../modules/favorites.js?v=60f0060d4c';
 
 const esc = (s) =>

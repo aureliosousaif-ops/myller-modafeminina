@@ -5,7 +5,7 @@ import { waLink } from './modules/whatsapp.js';
 import { createProductView, hasSingleSize, notifyLink } from './modules/product-view.js';
 import { createCart } from './modules/cart.js';
 import { initNewsletter } from './modules/newsletter.js';
-import { createCatalog, sizeLabel } from './modules/catalog.js';
+import { ONE_SIZE_FIT, createCatalog, isOneSize, sizeLabel, sizeText } from './modules/catalog.js';
 import { createSpotlight } from './modules/spotlight.js';
 import { createOverlayController } from './modules/overlays.js';
 import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favorites.js';
@@ -223,7 +223,7 @@ import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favor
     if (catalog.size && !sizes.includes(catalog.size)) catalog.setSize('');
     $('#catalogSize').innerHTML =
       '<option value="">Tamanho</option>' +
-      sizes.map((t) => `<option value="${esc(t)}">Tamanho ${esc(t)}</option>`).join('');
+      sizes.map((t) => `<option value="${esc(t)}">${esc(isOneSize(t) ? t : `Tamanho ${t}`)}</option>`).join('');
     $('#catalogSize').value = catalog.size;
     $('#catalogSize').closest('label').hidden = sizes.length === 0;
     $('#filters').innerHTML = FILTERS.map(
@@ -431,8 +431,8 @@ import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favor
       '• Peça: ' +
       p.name +
       '\n' +
-      '• Tamanho: ' +
-      (modal.size ? sizeLabel(modal.size) : '(a definir)') +
+      '• ' +
+      (modal.size ? sizeText(modal.size) : 'Tamanho a definir') +
       '\n' +
       '• Quantidade: ' +
       modal.qty +
@@ -486,6 +486,7 @@ import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favor
         <div class="sizes">
           ${(p.allSizes || p.sizes).map((s) => { const off = !p.sizes.includes(s); return `<label class="size${off ? ' is-off' : ''}"><input type="radio" name="size" value="${esc(s)}"${off ? ' disabled' : ''}${s === modal.size ? ' checked' : ''}><span>${esc(sizeLabel(s))}</span>${off ? '<span class="sr-only"> (esgotado)</span>' : ''}</label>`; }).join('')}
         </div>
+        ${(p.allSizes || p.sizes).some(isOneSize) ? `<p class="size-fit">${ONE_SIZE_FIT}</p>` : ''}
       </fieldset>
       <p class="qv__warn" id="qvWarn" role="status" hidden></p>
       ${p.soldOut ? `<p class="qv__soldout">Esgotado no momento.</p>
@@ -586,15 +587,15 @@ import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favor
       <div class="cart-item__thumb">${productView.cartThumbnail(p)}</div>
       <div>
         <p class="cart-item__name">${esc(p.name)}</p>
-        <p class="cart-item__meta">Tamanho: ${esc(sizeLabel(i.size))}</p>
+        <p class="cart-item__meta">${esc(sizeText(i.size))}</p>
         <p class="cart-item__price">${BRL(p.pricePix * i.qty)} <span class="cart-item__price-note">no Pix</span></p>
-        <div class="qty" role="group" aria-label="Quantidade de ${esc(p.name)}, tamanho ${esc(i.size)}">
+        <div class="qty" role="group" aria-label="Quantidade de ${esc(p.name)}, ${esc(sizeText(i.size))}">
           <button type="button" data-cart="minus" aria-label="Diminuir quantidade" ${i.qty <= 1 ? 'disabled' : ''}>−</button>
           <output>${i.qty}</output>
           <button type="button" data-cart="plus" aria-label="Aumentar quantidade">+</button>
         </div>
       </div>
-      <button type="button" class="remove" data-cart="remove" aria-label="Remover ${esc(p.name)} tamanho ${esc(i.size)} da sacola"><svg class="ico" aria-hidden="true"><use href="#i-trash"/></svg></button>
+      <button type="button" class="remove" data-cart="remove" aria-label="Remover ${esc(p.name)}, ${esc(sizeText(i.size))}, da sacola"><svg class="ico" aria-hidden="true"><use href="#i-trash"/></svg></button>
     </li>`;
         })
         .join('') +
@@ -603,7 +604,7 @@ import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favor
 
     const lines = items.map((i, n) => {
       const p = byId(i.id);
-      return `${n + 1}. ${p.name} — Tam. ${sizeLabel(i.size)} — ${i.qty}x — ${BRL(p.pricePix * i.qty)}`;
+      return `${n + 1}. ${p.name} — ${sizeText(i.size)} — ${i.qty}x — ${BRL(p.pricePix * i.qty)}`;
     });
     const msg =
       'Olá! Gostaria de finalizar meu pedido na MYLLER:\n\n' +

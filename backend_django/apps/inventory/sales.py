@@ -10,11 +10,11 @@ from django.utils import timezone
 
 from apps.accounts.models import AdminUser
 
-from .models import InventoryMovement, ManualSale
+from .models import InventoryMovement, ManualSale, WriteOffDismissal
 
 STORE_PROFILE_NAME = "MYLLER"
 
-PENDING, RECORDED, REVIEW = "PENDING", "RECORDED", "REVIEW"
+PENDING, RECORDED, REVIEW, DISMISSED = "PENDING", "RECORDED", "REVIEW", "DISMISSED"
 
 
 class SalesSelectionError(ValueError):
@@ -99,13 +99,13 @@ def _iso(value):
 def audit():
     """Fotografia somente leitura de todas as baixas e do que já está no financeiro."""
     profile = set(store_profile_ids())
-    movements = list(_manual_outs().select_related("variant__product", "variant__size", "created_by_admin_user", "sale")
+    movements = list(_manual_outs().select_related("variant__product", "variant__size", "created_by_admin_user", "sale", "dismissal")
                      .order_by("-created_at", "id"))
     mine = [m for m in movements if m.created_by_admin_user_id in profile]
     suspects = _paid_orders_without_stock_out([m for m in mine if not hasattr(m, "sale")])
 
     items = []
-    totals = {"movements": len(mine), "pieces": 0, "recordedPieces": 0, "pendingPieces": 0, "reviewPieces": 0,
+    totals = {"movements": len(mine), "pieces": 0, "recordedPieces": 0, "pendingPieces": 0, "reviewPieces": 0, "dismissedPieces": 0,
               "revenueCents": 0, "costCents": 0, "profitCents": 0, "piecesWithoutCost": 0, "pendingRevenueCents": 0}
     for m in mine:
         product, sale = m.variant.product, getattr(m, "sale", None)
@@ -117,7 +117,9 @@ def audit():
             status = PENDING
             price, revenue = product.price_pix_cents, product.price_pix_cents * m.quantity
             cost = product.cost_cents * m.quantity if product.cost_cents is not None else None
-            if m.id in suspects:
+            if hasattr(m, "dismissal"):
+                status = DISMISSED
+            elif m.id in suspects:
                 status, note = REVIEW, f"Pode ser a saída do pedido pago {suspects[m.id]}, que já conta no financeiro."
             elif product.price_pix_cents <= 0:
                 status, note = REVIEW, "Peça sem preço cadastrado."
@@ -133,6 +135,8 @@ def audit():
         elif status == PENDING:
             totals["pendingPieces"] += m.quantity
             totals["pendingRevenueCents"] += revenue
+        elif status == DISMISSED:
+            totals["dismissedPieces"] += m.quantity
         else:
             totals["reviewPieces"] += m.quantity
         items.append({
@@ -171,15 +175,39 @@ def _history(ids):
         "id", "variant_id", "type", "quantity", "reason", "created_by_admin_user_id", "order_id", "payment_id", "created_at"))
 
 
+def _lock_store_write_offs(ids):
+    locked = list(_manual_outs().select_for_update()
+                  .filter(id__in=ids, created_by_admin_user_id__in=store_profile_ids()).order_by("id"))
+    if len(locked) != len(ids):
+        raise SalesSelectionError("Há baixa selecionada que não é do perfil MYLLER. Atualize a lista e tente de novo.")
+
+
+def dismiss(movement_ids, admin):
+    """Marca como "não é venda" e tira do financeiro, se já estava. A baixa e o estoque não mudam."""
+    ids = {str(i) for i in movement_ids}
+    with transaction.atomic():
+        _lock_store_write_offs(ids)
+        ManualSale.objects.filter(movement_id__in=ids).delete()
+        for movement_id in sorted(ids):
+            WriteOffDismissal.objects.get_or_create(movement_id=movement_id, defaults={
+                "dismissed_by_id": getattr(admin, "id", None), "created_at": timezone.now()})
+
+
+def restore(movement_ids):
+    """Desfaz o "não é venda": a baixa volta para "falta lançar"."""
+    ids = {str(i) for i in movement_ids}
+    with transaction.atomic():
+        _lock_store_write_offs(ids)
+        WriteOffDismissal.objects.filter(movement_id__in=ids).delete()
+
+
 def regularize(movement_ids):
     """Lança as baixas escolhidas. Repetir a chamada não cria segundo lançamento."""
     ids = {str(i) for i in movement_ids}
     with transaction.atomic():
-        profile = store_profile_ids()
-        locked = list(_manual_outs().select_for_update().filter(id__in=ids, created_by_admin_user_id__in=profile)
-                      .order_by("id"))
-        if len(locked) != len(ids):
-            raise SalesSelectionError("Há baixa selecionada que não é do perfil MYLLER. Atualize a lista e tente de novo.")
+        _lock_store_write_offs(ids)
+        if WriteOffDismissal.objects.filter(movement_id__in=ids).exists():
+            raise SalesSelectionError("Há baixa marcada como “não é venda”. Atualize a lista e tente de novo.")
         before = _history(ids)
         existing = set(ManualSale.objects.filter(movement_id__in=ids).values_list("movement_id", flat=True))
         created = []

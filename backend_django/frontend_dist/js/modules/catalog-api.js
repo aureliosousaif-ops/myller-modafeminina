@@ -1,7 +1,7 @@
 /* Catálogo oficial: produtos ativos vindos da API Django (MySQL).
    Nenhum produto é definido no código: o painel administrativo controla a vitrine. */
 
-import { isOneSize } from './catalog.js?v=744eff0948';
+import { isOneSize } from './catalog.js?v=8cf8d0588b';
 
 export const CATALOG_ENDPOINT = '/api/v1/public/catalog/products';
 export const ALL_FILTER = 'Todos';

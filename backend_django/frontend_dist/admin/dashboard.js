@@ -251,6 +251,10 @@ function setBusy(btn, busy) {
   btn.classList.toggle('is-busy', busy);
 }
 
+/** "Tamanho M"; "Tamanho único" já traz a palavra. */
+const sizeText = (label) =>
+  /^tamanho /i.test(label || '') ? label : `Tamanho ${label || '—'}`;
+
 function confirmDialog({ title, text, okLabel = 'Confirmar', danger = false }) {
   const dlg = $('#confirm-modal');
   $('#confirm-title').textContent = title;
@@ -2283,7 +2287,7 @@ async function openOrder(id, onChange) {
   const items = (o.items || [])
     .map(
       (it) =>
-        `<div class="box-row"><div><div class="cell-main">${esc(it.productNameSnapshot)}</div><div class="cell-sub">Tamanho ${esc(it.sizeSnapshot || '—')} · ${num(it.quantity)} × ${esc(money(it.unitPriceCents))}</div></div><b class="tnum">${esc(money(it.lineTotalCents))}</b></div>`,
+        `<div class="box-row"><div><div class="cell-main">${esc(it.productNameSnapshot)}</div><div class="cell-sub">${esc(sizeText(it.sizeSnapshot))} · ${num(it.quantity)} × ${esc(money(it.unitPriceCents))}</div></div><b class="tnum">${esc(money(it.lineTotalCents))}</b></div>`,
     )
     .join('');
   const payments = (o.payments || [])
@@ -2983,7 +2987,7 @@ async function openImportForm(onDone) {
       <details class="imp-help"><summary>Quais colunas o arquivo pode ter?</summary>
         <p><strong>Obrigatórias:</strong> Nome, Categoria e Preço (ou Preço PIX).</p>
         <p><strong>Opcionais:</strong> Preço normal, Tamanhos, Estoque, Seção (Novidades, Nova coleção ou Estoque), Descrição, Código e Peso (g).</p>
-        <p><strong>Tamanhos:</strong> “P, M, G” usa o mesmo estoque para todos; “P:2, M:4” informa o estoque de cada um. Sem tamanho, a peça fica com tamanho único (U).</p>
+        <p><strong>Tamanhos:</strong> “P, M, G” usa o mesmo estoque para todos; “P:2, M:4” informa o estoque de cada um. Sem tamanho, a peça fica com “Tamanho único”.</p>
         <p><strong>PDF em tabela:</strong> uma peça por linha; a foto ao lado de cada linha vai para aquela peça.</p>
         <p><strong>PDF catálogo:</strong> uma peça por página, com o nome na primeira linha, o preço em R$ (“De R$ 209,90 por R$ 189,90” também vale) e, se quiser, “Tamanhos: P, M, G”, “Estoque: 3”, “Categoria: Vestidos” e “Ref: VST-01”. O resto do texto vira a descrição, com as mesmas quebras de linha; as fotos da página vão para a peça, a maior como principal.</p>
         <p>PDF escaneado (foto de papel) não tem texto para ler: use a planilha. Planilhas não trazem fotos.</p>
@@ -3543,7 +3547,7 @@ async function renderInventory(root, alive) {
           label: 'Produto',
           primary: true,
           render: (i) =>
-            `<div class="cell-main">${esc(i.productName)}</div><div class="cell-sub">Tamanho ${esc(i.sizeLabel)}</div>`,
+            `<div class="cell-main">${esc(i.productName)}</div><div class="cell-sub">${esc(sizeText(i.sizeLabel))}</div>`,
         },
         { label: 'Disponível', cls: 'num', render: (i) => `<b>${num(i.quantityAvailable)}</b>` },
         { label: 'Físico', cls: 'num', render: (i) => num(i.quantityOnHand) },
@@ -3638,7 +3642,7 @@ async function renderMovements(tab, alive) {
       {
         label: 'Produto',
         render: (m) =>
-          `${esc(m.variant?.product?.name || '—')}<div class="cell-sub">Tamanho ${esc(m.variant?.sizeLabel || '—')}</div>`,
+          `${esc(m.variant?.product?.name || '—')}<div class="cell-sub">${esc(sizeText(m.variant?.sizeLabel))}</div>`,
       },
       {
         label: 'Tipo',
@@ -3662,6 +3666,7 @@ async function renderMovements(tab, alive) {
 }
 
 const SALE_STATUS = {
+  DISMISSED: ['Não é venda', 'plain'],
   RECORDED: ['No financeiro', 'ok'],
   PENDING: ['Falta lançar', 'warn'],
   REVIEW: ['Conferir', 'danger'],
@@ -3688,13 +3693,14 @@ async function renderSalesAudit(tab, alive, loaded = null) {
   const row = (label, value, note = '') =>
     `<div><dt>${esc(label)}</dt><dd class="tnum">${esc(value)}${note ? `<div class="cell-sub">${esc(note)}</div>` : ''}</dd></div>`;
   const others = a.ignored.byAdmin.map((o) => `${o.name}: ${num(o.pieces)} ${o.pieces === 1 ? 'peça' : 'peças'}`).join(' · ');
-  const open = a.items.filter((i) => i.status !== 'RECORDED');
+  const open = a.items.filter((i) => i.status === 'PENDING' || i.status === 'REVIEW');
   tab.innerHTML = `<div class="panel-body">
       <dl class="dl">
         ${row('Peças baixadas pelo perfil MYLLER', num(t.pieces), `${num(t.movements)} baixas`)}
         ${row('Já no financeiro', num(t.recordedPieces))}
         ${row('Falta lançar', num(t.pendingPieces), money(t.pendingRevenueCents))}
         ${row('Para conferir', num(t.reviewPieces))}
+        ${row('Marcadas “não é venda”', num(t.dismissedPieces), t.dismissedPieces ? 'Fora do financeiro' : '')}
         ${row('Valor recebido', money(t.revenueCents))}
         ${row('Custo das peças', money(t.costCents), t.piecesWithoutCost ? `${num(t.piecesWithoutCost)} sem custo cadastrado` : '')}
         ${row('Lucro', money(t.profitCents), t.piecesWithoutCost ? 'Só das peças com custo' : '')}
@@ -3711,7 +3717,7 @@ async function renderSalesAudit(tab, alive, loaded = null) {
             label: 'Peça',
             primary: true,
             render: (i) =>
-              `<label class="check">${i.status === 'RECORDED' ? '' : `<input type="checkbox" data-sale="${esc(i.movementId)}" ${i.status === 'PENDING' ? 'checked' : ''} />`}<span><span class="cell-main">${esc(i.productName)}</span><span class="cell-sub">Tamanho ${esc(i.sizeLabel)}${i.reason ? ` · ${esc(i.reason)}` : ''}</span></span></label>`,
+              `<label class="check">${i.status === 'RECORDED' || i.status === 'DISMISSED' ? '' : `<input type="checkbox" data-sale="${esc(i.movementId)}" ${i.status === 'PENDING' ? 'checked' : ''} />`}<span><span class="cell-main">${esc(i.productName)}</span><span class="cell-sub">${esc(sizeText(i.sizeLabel))}${i.reason ? ` · ${esc(i.reason)}` : ''}</span></span></label>`,
           },
           { label: 'Data da baixa', render: (i) => esc(fmtDate(i.soldAt)) },
           { label: 'Qtd.', cls: 'num', render: (i) => num(i.quantity) },
@@ -3731,10 +3737,41 @@ async function renderSalesAudit(tab, alive, loaded = null) {
             render: (i) =>
               `${badge(SALE_STATUS, i.status)}${i.note ? `<div class="cell-sub">${esc(i.note)}</div>` : ''}`,
           },
+          {
+            label: '',
+            render: (i) =>
+              `<button class="btn btn-ghost btn-sm" type="button" data-dismiss="${esc(i.movementId)}" aria-label="${i.status === 'DISMISSED' ? 'Voltar a contar como venda' : 'Marcar como não é venda'}: ${esc(i.productName)}">${i.status === 'DISMISSED' ? 'Voltar a contar' : 'Não é venda'}</button>`,
+          },
         ],
         a.items,
       )
     : stateBox('empty', 'Nenhuma baixa do perfil MYLLER');
+  $$('[data-dismiss]', tab).forEach((button) => {
+    button.addEventListener('click', async () => {
+      const item = a.items.find((i) => i.movementId === button.dataset.dismiss);
+      const restoring = item.status === 'DISMISSED';
+      const ok =
+        restoring ||
+        (await confirmDialog({
+          title: 'Marcar como “não é venda”?',
+          text: `${item.productName}, ${money(item.revenueCents)}: ${item.status === 'RECORDED' ? 'sai do faturamento e do lucro' : 'não entra no faturamento'}. A baixa continua no histórico e o estoque não muda.`,
+          okLabel: 'Não é venda',
+        }));
+      if (!ok) return;
+      setBusy(button, true);
+      const res = await api('/api/v1/admin/inventory/sales-audit', {
+        method: 'POST',
+        body: { action: restoring ? 'restore' : 'dismiss', movementIds: [item.movementId] },
+      });
+      setBusy(button, false);
+      if (!res.ok) {
+        toast(res.error, 'err');
+        return;
+      }
+      toast(restoring ? 'A baixa voltou para “Falta lançar”.' : 'Marcada como “não é venda”.');
+      if (alive()) renderSalesAudit(tab, alive, res);
+    });
+  });
   if (!open.length) return;
 
   const chosen = () => {
@@ -3791,7 +3828,7 @@ function openMovementForm(item, onSaved, initialType = 'IN') {
   const sale = initialType === 'WHATSAPP_SALE';
   drawer.open({
     title: sale ? 'Venda pelo WhatsApp' : 'Movimentar estoque',
-    subtitle: `${item.productName} · tamanho ${item.sizeLabel}`,
+    subtitle: `${item.productName} · ${sizeText(item.sizeLabel)}`,
     body: `<dl class="dl"><div><dt>Disponível</dt><dd class="tnum">${num(item.quantityAvailable)}</dd></div><div><dt>Físico / reservado</dt><dd class="tnum">${num(item.quantityOnHand)} / ${num(item.quantityReserved)}</dd></div></dl>
       <form id="move-form" class="form-grid" novalidate>
         <label class="field"><span>Tipo</span><select class="select" name="type">
@@ -4085,7 +4122,7 @@ async function renderCategories(root, alive) {
     });
     setBusy(btn, false);
     if (!res.ok) return toast(res.error, 'err');
-    toast(`Tamanho ${res.data.label} disponível.`);
+    toast(`${sizeText(res.data.label)} disponível.`);
     rerender();
   });
   $$('[data-cat-toggle]', root).forEach((b) =>

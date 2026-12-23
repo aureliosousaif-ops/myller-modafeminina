@@ -1,11 +1,11 @@
 import { CONFIG } from './config.js?v=b0f1048ea4';
-import { ALL_FILTER, fetchCatalog } from './modules/catalog-api.js?v=bf6b707267';
+import { ALL_FILTER, fetchCatalog } from './modules/catalog-api.js?v=7f89536cdc';
 import { store } from './modules/storage.js?v=253307ea73';
 import { waLink } from './modules/whatsapp.js?v=af413551b0';
-import { createProductView, hasSingleSize, notifyLink } from './modules/product-view.js?v=fd69d53d1a';
-import { createCart } from './modules/cart.js?v=ea4b6520a2';
+import { createProductView, hasSingleSize, notifyLink } from './modules/product-view.js?v=67b34df374';
+import { createCart } from './modules/cart.js?v=8453a5a10b';
 import { initNewsletter } from './modules/newsletter.js?v=fdfbe28e03';
-import { createCatalog, sizeLabel } from './modules/catalog.js?v=744eff0948';
+import { ONE_SIZE_FIT, createCatalog, isOneSize, sizeLabel, sizeText } from './modules/catalog.js?v=8cf8d0588b';
 import { createSpotlight } from './modules/spotlight.js?v=0d11899820';
 import { createOverlayController } from './modules/overlays.js?v=cb2c8a94a7';
 import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favorites.js?v=60f0060d4c';
@@ -223,7 +223,7 @@ import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favor
     if (catalog.size && !sizes.includes(catalog.size)) catalog.setSize('');
     $('#catalogSize').innerHTML =
       '<option value="">Tamanho</option>' +
-      sizes.map((t) => `<option value="${esc(t)}">Tamanho ${esc(t)}</option>`).join('');
+      sizes.map((t) => `<option value="${esc(t)}">${esc(isOneSize(t) ? t : `Tamanho ${t}`)}</option>`).join('');
     $('#catalogSize').value = catalog.size;
     $('#catalogSize').closest('label').hidden = sizes.length === 0;
     $('#filters').innerHTML = FILTERS.map(
@@ -431,8 +431,8 @@ import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favor
       '• Peça: ' +
       p.name +
       '\n' +
-      '• Tamanho: ' +
-      (modal.size ? sizeLabel(modal.size) : '(a definir)') +
+      '• ' +
+      (modal.size ? sizeText(modal.size) : 'Tamanho a definir') +
       '\n' +
       '• Quantidade: ' +
       modal.qty +
@@ -486,6 +486,7 @@ import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favor
         <div class="sizes">
           ${(p.allSizes || p.sizes).map((s) => { const off = !p.sizes.includes(s); return `<label class="size${off ? ' is-off' : ''}"><input type="radio" name="size" value="${esc(s)}"${off ? ' disabled' : ''}${s === modal.size ? ' checked' : ''}><span>${esc(sizeLabel(s))}</span>${off ? '<span class="sr-only"> (esgotado)</span>' : ''}</label>`; }).join('')}
         </div>
+        ${(p.allSizes || p.sizes).some(isOneSize) ? `<p class="size-fit">${ONE_SIZE_FIT}</p>` : ''}
       </fieldset>
       <p class="qv__warn" id="qvWarn" role="status" hidden></p>
       ${p.soldOut ? `<p class="qv__soldout">Esgotado no momento.</p>
@@ -586,15 +587,15 @@ import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favor
       <div class="cart-item__thumb">${productView.cartThumbnail(p)}</div>
       <div>
         <p class="cart-item__name">${esc(p.name)}</p>
-        <p class="cart-item__meta">Tamanho: ${esc(sizeLabel(i.size))}</p>
+        <p class="cart-item__meta">${esc(sizeText(i.size))}</p>
         <p class="cart-item__price">${BRL(p.pricePix * i.qty)} <span class="cart-item__price-note">no Pix</span></p>
-        <div class="qty" role="group" aria-label="Quantidade de ${esc(p.name)}, tamanho ${esc(i.size)}">
+        <div class="qty" role="group" aria-label="Quantidade de ${esc(p.name)}, ${esc(sizeText(i.size))}">
           <button type="button" data-cart="minus" aria-label="Diminuir quantidade" ${i.qty <= 1 ? 'disabled' : ''}>−</button>
           <output>${i.qty}</output>
           <button type="button" data-cart="plus" aria-label="Aumentar quantidade">+</button>
         </div>
       </div>
-      <button type="button" class="remove" data-cart="remove" aria-label="Remover ${esc(p.name)} tamanho ${esc(i.size)} da sacola"><svg class="ico" aria-hidden="true"><use href="#i-trash"/></svg></button>
+      <button type="button" class="remove" data-cart="remove" aria-label="Remover ${esc(p.name)}, ${esc(sizeText(i.size))}, da sacola"><svg class="ico" aria-hidden="true"><use href="#i-trash"/></svg></button>
     </li>`;
         })
         .join('') +
@@ -603,7 +604,7 @@ import { createFavorites, loginUrl, paintFavoriteButtons } from './modules/favor
 
     const lines = items.map((i, n) => {
       const p = byId(i.id);
-      return `${n + 1}. ${p.name} — Tam. ${sizeLabel(i.size)} — ${i.qty}x — ${BRL(p.pricePix * i.qty)}`;
+      return `${n + 1}. ${p.name} — ${sizeText(i.size)} — ${i.qty}x — ${BRL(p.pricePix * i.qty)}`;
     });
     const msg =
       'Olá! Gostaria de finalizar meu pedido na MYLLER:\n\n' +

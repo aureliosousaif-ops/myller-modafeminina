@@ -45,8 +45,8 @@ class ManualSalesTests(TestCase):
         payload = {'variantId': str(self.variant.id), 'type': 'OUT', 'quantity': 1, **body}
         return (client or self.c).post(MOVES, data=json.dumps(payload), content_type='application/json', **SAME)
 
-    def _apply(self, *movements, client=None):
-        return (client or self.c).post(AUDIT, data=json.dumps({'movementIds': [str(m.id) for m in movements]}), content_type='application/json', **SAME)
+    def _apply(self, *movements, client=None, **extra):
+        return (client or self.c).post(AUDIT, data=json.dumps({'movementIds': [str(m.id) for m in movements], **extra}), content_type='application/json', **SAME)
 
     def _order(self, **kw):
         order = Order.objects.create(code='P-1', status='PAID', channel='WEB', subtotal_cents=10000, discount_cents=1000, shipping_cents=500, total_cents=9500, payment_method='PIX', payment_status='PAID', created_at=self.now - timedelta(days=12), updated_at=self.now)
@@ -124,6 +124,20 @@ class ManualSalesTests(TestCase):
         # Com a baixa automática do pedido registrada, a baixa manual é outra venda.
         self._old(None, order=order)
         self.assertEqual(self.c.get(AUDIT).json()['data']['audit']['items'][0]['status'], 'PENDING')
+
+    def test_not_a_sale_leaves_finance_and_can_be_restored(self):
+        mv = self._old(self.store)
+        self._apply(mv)
+        self.assertEqual(self._report()['totals']['revenueCents'], 10000)
+        data = self._apply(mv, action='dismiss').json()['data']['audit']
+        self.assertEqual((data['items'][0]['status'], data['totals']['dismissedPieces'], data['totals']['pendingPieces']), ('DISMISSED', 1, 0))
+        self.assertEqual(mv.dismissal.dismissed_by_id, self.store.id)
+        self.assertEqual(self._report()['totals']['revenueCents'], 0)
+        self.assertEqual(self._apply(mv).status_code, 409)  # marcada não entra por engano
+        self.assertEqual(self._apply(mv, action='restore').json()['data']['audit']['items'][0]['status'], 'PENDING')
+        self.assertEqual(self._apply(self._old(self.other), action='dismiss').status_code, 409)
+        self.assertEqual(self._apply(mv, action='apagar').status_code, 400)
+        self.assertTrue(InventoryMovement.objects.filter(id=mv.id).exists())
 
     def test_site_order_profit_uses_discount_and_ignores_shipping(self):
         self._order()

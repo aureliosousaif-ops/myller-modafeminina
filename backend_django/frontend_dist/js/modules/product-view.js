@@ -1,4 +1,4 @@
-import { isOneSize } from './catalog.js?v=744eff0948';
+import { isOneSize } from './catalog.js?v=8cf8d0588b';
 import { waLink } from './whatsapp.js?v=af413551b0';
 
 const defaultCurrency = (value) =>

@@ -327,9 +327,11 @@ assert.equal(model.count(), 0, 'remoção deve limpar o estado da sacola');
     products: [mk('u1', 'Um', 'X', 10, ['Único'], ['Único']), mk('u2', 'Dois', 'X', 10, ['Tamanho único'], ['Tamanho único'])],
     filters: ['Todos', 'X'],
   });
-  assert.deepEqual(uni.sizes, ['Único'], 'filtro sem tamanho único duplicado');
-  uni.setSize('Único');
-  assert.equal(uni.visibleProducts().length, 2, 'filtro Único encontra as duas grafias');
+  assert.deepEqual(uni.sizes, ['Tamanho único'], 'filtro sem tamanho único duplicado');
+  uni.setSize('Tamanho único');
+  assert.equal(uni.visibleProducts().length, 2, 'filtro Tamanho único encontra as duas grafias');
+  const { sizeText } = await import('../js/modules/catalog.js');
+  assert.deepEqual([sizeText('Único'), sizeText('M')], ['Tamanho único (veste do 36 ao 42)', 'Tamanho M'], 'texto do tamanho');
   const both = adaptProduct({
     externalKey: 'v', name: 'V', pricePixCents: 1000,
     variants: [
